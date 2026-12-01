@@ -35,6 +35,7 @@
     OBSERVE: {x: 132, y: 248, w: 196, h: 42, kind: 'machine', zh: '读取当前场景新观测', en: 'Read fresh observation'},
     PLAN:    {x: 132, y: 316, w: 196, h: 42, kind: 'machine', zh: 'Agent 分析任务与反馈', en: 'Agent analyses feedback'},
     CODE:    {x: 132, y: 384, w: 196, h: 42, kind: 'machine', zh: 'PRE-A → 写程序 → PRE-B', en: 'Write this version'},
+    REPAIR:  {kind: 'machine', zh: '未运动，同版改码，不扣额度', en: 'No motion: repair same version'},
     GATE:    {cx: 230, cy: 478, w: 168, h: 58, shape: 'diamond', kind: 'machine', zh: '机器检查通过？', en: 'Machine check passed?'},
     RUN:     {x: 132, y: 530, w: 196, h: 42, kind: 'machine', zh: 'Runtime 授权并执行', en: 'Authorize & execute'},
     RESULT:  {x: 132, y: 598, w: 196, h: 42, kind: 'machine', zh: '保存结果·轨迹·图像', en: 'Save results & evidence'},
@@ -52,11 +53,11 @@
     {id:'return', nodes:['RETURN'], zh:'返回臂爪初始状态', en:'Return arms & grippers', kind:'machine'},
     {id:'capture', nodes:['SNAP'], zh:'回位后记录初态（首轮）', en:'First run: capture after return', kind:'machine'},
     {id:'observe', nodes:['OBSERVE'], zh:'读取新观测', en:'Read fresh observation', kind:'machine'},
-    {id:'generate', nodes:['PLAN','CODE'], zh:'Agent 分析并写程序', en:'Analyse & write program', kind:'machine'},
+    {id:'generate', nodes:['PLAN','CODE','REPAIR'], zh:'Agent 写程序 · 未动则同版修改', en:'Write / repair without motion', kind:'machine'},
     {id:'check', nodes:['GATE'], zh:'机器检查', en:'Validate · revise if rejected', kind:'machine'},
     {id:'execute', nodes:['RUN'], zh:'Runtime 执行', en:'Execute the checked program', kind:'machine'},
     {id:'review', nodes:['RESULT','POST','SUCCESS'], zh:'保存反馈 · 评估结果', en:'Save feedback & assess outcome', kind:'machine'},
-    {id:'next', nodes:['BUDGET','NEXT'], zh:'未完成？进入下一版', en:'Next version · up to eight', kind:'machine'},
+    {id:'next', nodes:['BUDGET','NEXT'], zh:'已运动？计次，授权后下一版', en:'Motion counts · reset for next', kind:'machine'},
     {id:'done', nodes:['DONE','END'], zh:'归档实验结果', en:'Archive results', kind:'terminal'}
   ];
 
@@ -95,8 +96,10 @@
       make('polygon', {class:'exp-edge-head', points:'44,79 38,75 38,83'}),
       make('path', {class:'exp-edge exp-loop', d:'M316,429 H344 V529 H320'}),
       make('polygon', {class:'exp-edge-head', points:'316,529 322,525 322,533'}),
-      make('text', {class:'exp-branch-label', x:16, y:570}, '首次回位后记录初态，后续保留'),
-      make('text', {class:'exp-branch-en', x:16, y:585}, 'Capture once after initial return; preserve on retries.'));
+      make('path', {class:'exp-edge exp-loop', d:'M316,429 H334 V279 H320'}),
+      make('polygon', {class:'exp-edge-head', points:'316,279 322,275 322,283'}),
+      make('text', {class:'exp-branch-label', x:16, y:570}, '未运动：复用观测，同版改码；运动后计次'),
+      make('text', {class:'exp-branch-en', x:16, y:585}, 'No motion: same scene & version. Motion spends a try.'));
     $('exp-flow').replaceChildren(root);
   }
 
@@ -254,12 +257,14 @@
     crashed:  ['程序报错 / Program error', '程序抛出异常 / The program raised'],
     blocked:  ['需人工处理 / Blocked', 'Agent 请求人工协助 / The agent asked for help'],
     pending:  ['待复盘 / Awaiting review', '已执行，等待 Agent 判定 / Executed, awaiting the verdict'],
+    repairing: ['同版改码 / Same-version repair', '未达到运动边界，不扣额度 / Below motion boundary, no try spent'],
     running:  ['执行中 / Running', '正在执行 / Executing now'],
     empty:    ['尚未执行 / Not executed', '']
   };
 
   function verdict(version) {
     if (!version) return 'empty';
+    if (version.status === 'awaiting_program') return version.outcome === 'blocked' ? 'blocked' : 'repairing';
     if (version.status !== 'finished') return 'running';
     if (version.outcome === 'task_complete') return 'ok';
     if (version.outcome === 'blocked') return 'blocked';
@@ -282,10 +287,10 @@
       if (version) slot.onclick = () => { jumpTo = id; render(); };
       slots.append(slot);
     }
-    const used = Math.max(experiment.attempts || 0, versions.length);
+    const used = experiment.attempts || 0;
     const won = versions.filter(v => verdict(v) === 'ok').length;
     $('exp-budget-note').textContent = experiment.session_id && !workflowReset()
-      ? `已启动 ${used}${experiment.maximum_attempts == null ? "" : " / " + experiment.maximum_attempts} 版 · 完成 ${won} 版 · ${experiment.synthetic ? 'Mock 软件验证 / Synthetic' : '实机 / Physical'}`
+      ? `已用 ${used}${experiment.maximum_attempts == null ? "" : " / " + experiment.maximum_attempts} 次 · ${versions.reduce((n, v) => n + (v.programs?.length || 1), 0)} 份程序 · 完成 ${won} 版 · ${experiment.synthetic ? 'Mock 软件验证 / Synthetic' : '实机 / Physical'}`
       : '版本记录 / Program versions';
   }
 
@@ -307,6 +312,7 @@
     row.onclick = event => event.stopPropagation();
     const button = el('button', '', '复位重跑 / Rerun');
     button.type = 'button';
+    if (entry.program_id) button.textContent = `复位并重跑 ${entry.program_id} / Reset & replay ${entry.program_id}`;
     button.dataset.versionReplay = entry.version;
     button.dataset.replaySession = record.session_id;
     button.dataset.finished = String(entry.status === 'finished');
@@ -383,7 +389,7 @@
       const outcome = verdict(entry);
       const signature = JSON.stringify([outcome, entry.pre_a, entry.pre_b, entry.post, entry.rejected,
         entry.feedback?.call_summary?.total ?? entry.feedback?.calls?.length ?? 0,
-        (experiment.replays || []).filter(r => r.version === entry.version)]);
+        entry.programs, (experiment.replays || []).filter(r => r.version === entry.version)]);
       let box = host.querySelector(`[data-version="${entry.version}"]`);
       if (box && box.dataset.signature === signature) continue;
       const open = box ? box.open : false;
@@ -395,6 +401,13 @@
         el('span', `chat-tag ${['failed', 'crashed'].includes(outcome) ? 'error' : ''}`, VERDICTS[outcome][0]),
         el('span', 'exp-version-sum', entry.reason || ''), replayControls(entry, experiment));
       const body = el('div', 'exp-version-body');
+      if (entry.programs) {
+        body.append(programHistory(entry));
+        body.append(replayReceipts(experiment, entry.version));
+        box.replaceChildren(summary, body);
+        box.open = open;
+        continue;
+      }
       if (entry.rejected) body.append(el('p', 'exp-rejected',
         `机器检查退回 ${entry.rejected} 次后通过，未占用尝试次数 / Bounced by the machine check ${entry.rejected} time(s) before passing; no attempt spent`));
       for (const [key, label] of RECORDS) {
@@ -422,6 +435,25 @@
       if (target) { target.open = true; target.scrollIntoView({block: 'center', behavior: 'smooth'}); }
       jumpTo = null;
     }
+  }
+
+  function programHistory(entry) {
+    const history = el('div', 'exp-program-history');
+    history.append(el('p', '', `${entry.programs.length} 份代码 · ${entry.counted ? '已计 1 次 / One try spent' : '未扣额度 / No try spent'}`));
+    for (const program of entry.programs) {
+      const row = el('details', 'exp-source');
+      const count = program.counted === null ? '判定待完成 / Pending' : program.counted ? '计入额度 / Counted' : '不计额度 / Uncounted';
+      row.append(el('summary', '', `${entry.version} / ${program.program_id} · ${count}`));
+      for (const [key, label] of RECORDS) {
+        if (program[key]) row.append(el('strong', '', label), el('p', '', program[key]));
+      }
+      row.append(el('p', '', program.reason || ''), el('pre', '', program.source || ''));
+      if (program.feedback) row.append(feedbackBody(el('div', 'chat-body'), program.feedback));
+      if (program.motion) row.append(el('pre', '', JSON.stringify(program.motion, null, 2)));
+      history.append(row);
+    }
+    if (entry.post) history.append(el('strong', '', 'POST'), el('p', '', entry.post));
+    return history;
   }
 
   const FIELDS = [
@@ -1555,7 +1587,7 @@
       for (const tag of row.tags || []) summary.append(el('span', 'exp-record-tag', tag));
       if ((row.videos || []).length) summary.append(el('span', 'exp-record-meta', '🎥 ' + row.videos.length));
       summary.append(el('span', 'exp-record-meta',
-        `${row.versions} 版 · ${RECORD_STATUS[row.status] || row.status}${row.synthetic ? ' · Mock' : ''}${row.active ? ' · 当前 / current' : ''}`));
+        `已用 ${row.attempts} 次 · ${row.versions} 版${row.record_summary?.programs != null ? ' · ' + row.record_summary.programs + ' 份代码' : ''} · ${RECORD_STATUS[row.status] || row.status}${row.synthetic ? ' · Mock' : ''}${row.active ? ' · 当前 / current' : ''}`));
       const body = el('div', 'exp-version-body');
       if (summaryTerminal(row)) body.append(summaryEditor(row));
       body.append(el('p', 'exp-records-path', '路径 / Path: ' + row.directory));
@@ -1571,9 +1603,11 @@
             versionBox.append(el('summary', '', version.version + ' · ' + (version.reason || '')),
               replayControls(version, full), replayReceipts(full, version.version));
             body.append(versionBox);
-            for (const [camera, video] of Object.entries(version.videos || {})) {
+            if (version.programs) versionBox.append(programHistory(version));
+            for (const program of version.programs || [version]) {
+            for (const [camera, video] of Object.entries(program.videos || {})) {
               const clip = el('div', 'exp-video');
-              clip.append(el('strong', '', `${version.version} · ${camera}`));
+              clip.append(el('strong', '', `${version.version}${program.program_id ? ' / ' + program.program_id : ''} · ${camera}`));
               if (video.written) {
                 const player = document.createElement('video');
                 player.controls = true;
@@ -1584,7 +1618,8 @@
               } else {
                 clip.append(el('small', 'chat-error', '未写入 / not written' + (video.error ? ' · ' + video.error : '')));
               }
-              body.append(clip);
+              versionBox.append(clip);
+            }
             }
           }
           fold(body, '完整记录 / Full record', full, true);

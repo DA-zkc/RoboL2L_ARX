@@ -520,6 +520,37 @@
         "pyproject.toml"
       ],
       "runtime_deployed_by_publication": false
+    },
+    {
+      "date": "2026-12-01",
+      "description": "Recovery boundary/error propagation/non-reentrant SDK lock fix; measured-motion version accounting and archived program revisions",
+      "source_head": "88363c85757530aeaff1983216a715d1351366a7",
+      "includes_uncommitted_working_tree": true,
+      "source_files_sha256": {
+        "docs/arx-sdk-cap-only.md": "d3d632d72ef4ea9b0e0680199056864a3bdb11e25d108e7d1df7cdff77f7ce5b",
+        "docs/device-reliability.md": "b3567c9f134b326f66b1c22d7f2acdc2affe8c6f623122aa7cd412a6b8e959ea",
+        "docs/single-task-experiment.md": "c5f95cf4b9c6b8401b405ae2ea5dd0ff731d59e2506d47131971e028167e268f",
+        "robol2l_deploy/arx_owner.py": "80c360245909d0750eeca5eeb83841fa0b65cfa6f135898926d37a431ea9e289",
+        "robol2l_deploy/cap/experiment.py": "c2c12cd8294be864f870d266d6ec2172ff0804a41669f8fddb4012c3a6b7e3e9",
+        "robol2l_deploy/cap/prompt_history.py": "fa8b2f65d2875c31babfc1b962d0d532ca35b707b975c4b82f039ab3874ff401",
+        "robol2l_deploy/cap/record_summary.py": "c6522d6fb3baee8fc3d597d9e1c9c06145e193a755345e8faa122cd74ac72359",
+        "robol2l_deploy/cap/replay.py": "cb9c9b84b47ff88498ba81bf0dacac459f1b5ab5c60846fbf1d98b61a0d98f59",
+        "robol2l_deploy/cap/reset.py": "ef0f6ab261f37a36f1054a8ae14c5579e5070372f59068ab4923ffd052b7b1d6",
+        "robol2l_deploy/recovery.py": "9dc3737d67025aea99d4c136c2e57bab2e6646ac4780bca05b3538191dbf379d",
+        "robol2l_deploy/runtime.py": "139f9698f3e15c9703724f36ccb446dbe5cf63d5fc67877ce5b30bf4f9593251",
+        "robol2l_deploy/web/device-health.js": "37531bb15689bc04ef73fbd76243410256d79905b1acbed4169c09a03a8652d1",
+        "robol2l_deploy/web/experiment.js": "c5a9ef3c63e46354ae4f2fe5ca4f207fcc5da999df1356f8e59ace204be54b01",
+        "robol2l_deploy/web/index.html": "5f637bae0a8e1240e8d8716dd22a9aa20310038f69fbbd866aae022484e4732b",
+        "tests/test_arx_native_policy.py": "7425746d3ec82ffdad0e73bdde556a2eb805245f75f17aca658c84feadb88cf0",
+        "tests/test_device_health_ui.js": "37a416c33d3785f177faf1c643b7c45ce082164bfb3df7ba96e576d422b4a17d",
+        "tests/test_device_reliability.py": "3a93cf3223ec110165ec95588be81c4a14a50cd91c111ac54e72860f9d9b3b6d",
+        "tests/test_experiment_auto_reset.py": "2d02ed09dfcb4a409c90ac531776583c68c8282fd9623a840f8c407725df2bb6",
+        "tests/test_gripper_reset.py": "ae79d8bcb22303331c2b9c74f848ed1f51f739cb94d8e7fb75c1e1e3bf453df7",
+        "tests/test_operator_continuation.py": "d6b5a45a2bda5b26a84bd5cf9ac15a27d53c44c0b64d3f56dfd756fc2a8bd90f",
+        "robol2l_deploy/cap/motion_attempts.py": "854bff54584c578b14191933faf8853d216ba24b5d83537dfcd8e04f43c22132",
+        "tests/test_motion_attempts.py": "264394dcc6ce7dbf398bc780fa6022efa68105793d91833c629f7cd611f1be40",
+        "tests/test_motion_attempts_ui.js": "545e6b4769707d9c27e134221cf11ddd9ecf0b3381d633c8e941433fb10d34f8"
+      }
     }
   ]
 }

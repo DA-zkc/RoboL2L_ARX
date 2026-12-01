@@ -124,6 +124,9 @@ class StationRuntime:
                     self.teach_fault = dict(kind='verified',side=rechecking_side,receipt=event['receipt'],
                                             error='hold_verified_check_parked_feedback')
                     rechecking_side = None
+                elif (event['kind']=='recovery_rejected_before_dispatch'
+                      and event.get('operation')=='restore_current_hold'):
+                    pending=False
                 elif event['kind']=='execution':
                     pending=False;self.faulted|=stops_runtime(event['result'])
                     self.last_execution=feedback(event['result'])
@@ -194,6 +197,11 @@ class StationRuntime:
     def event(self, kind, **data):
         audit = getattr(self._local, 'motion_audit', None)
         if audit is not None: audit.event(kind, data)
+        if kind == 'execution' and getattr(audit, 'capture_terminal_state', False):
+            try:
+                self.get_robot_state()
+            except Exception:
+                audit.blockers.add('terminal_state_unavailable')
         with self._mutex:
             with (self.directory / 'events.jsonl').open('a') as stream:
                 stream.write(json.dumps(public(dict(kind=kind, timestamp_s=time.time(), **data)), allow_nan=False)+'\n')
@@ -879,7 +887,9 @@ class StationRuntime:
                 else:
                     summary = public(result)
                 job.update(status='completed', result=summary)
-            except OutcomeUnknown as error: job.update(status='outcome_unknown', error=str(error))
+            except OutcomeUnknown as error:
+                job.update(status='outcome_unknown', error=str(error))
+                if getattr(error,'details',None):job['error_details']=public(error.details)
             except Exception as error:
                 from .localization import chinese_error
                 job.update(status='failed', error=str(error),message_zh=chinese_error(error))

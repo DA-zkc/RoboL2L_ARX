@@ -173,20 +173,18 @@ class ResetTests(unittest.TestCase):
         self.controller.authorize_reset(s['session_id'], True, expected_attempt=s['attempts'] if attempt is None else attempt)
         return self.wait()
 
-    def test_no_motion_auto_retries_to_budget_and_never_replaces_initial(self):
+    def test_legacy_no_motion_never_automatically_resets(self):
         original = self.start()['initial']
         self.runtime.adapter.q[:] = .1
         state = self.authorize()
-        self.assertEqual(state['status'], 'exhausted')
-        self.assertEqual(state['attempts'], 8)
+        self.assertEqual(state['status'], 'waiting_reset')
+        self.assertEqual(state['attempts'], 1)  # legacy accounting is retained
         self.assertEqual(state['initial'], original)
         kinds = [i['kind'] for i in state['interventions']]
         self.assertEqual(kinds.count('human_authorized_reset'), 1)
-        self.assertEqual(kinds.count('automatic_small_motion_reset'), 7)
-        self.assertEqual(kinds.count('arm_return_result'), 8)
-        self.assertTrue(all(v['reset_motion']['eligible'] for v in state['versions']))
+        self.assertNotIn('automatic_small_motion_reset', kinds)
+        self.assertEqual(kinds.count('arm_return_result'), 1)
         self.assertFalse(self.runtime.allow_motion)
-        self.assertTrue(np.allclose(self.runtime.adapter.q, 0))
 
     def test_significant_motion_waits_and_next_authorization_returns_first_pose(self):
         self.start()
@@ -285,14 +283,12 @@ class ResetTests(unittest.TestCase):
         self.assertIn('joint_threshold_exceeded', audit.result()['blockers'])
         self.assertAlmostEqual(audit.result()['max_joint_travel_rad'], .2)
 
-    def test_scene_changed_during_review_requires_human(self):
+    def test_old_reset_policy_cannot_enable_automatic_return(self):
         self.start()
         self.controller.state['reset_policy'] = {'automatic_small_motion': True}
-        self.runtime.adapter.q[:] = .1
-        self.assertFalse(self.controller._restore_initial(automatic=True))
-        self.assertEqual(self.controller.state['reason'], 'scene_changed_before_automatic_reset')
+        self.controller._cycle()
+        self.assertEqual(self.controller.state['status'], 'waiting_reset')
         self.assertEqual(self.runtime.adapter.executions, 0)
-        self.assertFalse(self.runtime.allow_motion)
 
     def test_unknown_return_stops_without_next_program(self):
         self.start()
@@ -325,6 +321,9 @@ class ARXResetConsentTests(unittest.TestCase):
         self.controller = ExperimentController(self.runtime, lambda: self)
 
     def decide(self, messages):
+        ctx = json.loads(messages[-1]['content'][0]['text'])['experiment']
+        if ctx.get('same_scene_retry'):
+            return dict(kind='finish', reason='software fixture complete')
         return dict(kind='program', reason='software consent test', source=self.source)
 
     def tearDown(self):
@@ -355,7 +354,7 @@ class ARXResetConsentTests(unittest.TestCase):
             state = self.start() if attempt == 1 else self.authorize()
             self.assertEqual(state['status'], 'waiting_reset')
             self.assertEqual(state['attempts'], attempt)
-            self.assertIn('joint_threshold_exceeded', state['versions'][-1]['reset_motion']['blockers'])
+            self.assertIn('joint_threshold_exceeded', state['versions'][-1]['motion']['blockers'])
             np.testing.assert_allclose(self.runtime.adapter.q, 0)
             kinds = [entry['kind'] for entry in state['interventions']]
             self.assertEqual(kinds.count('human_authorized_reset'), attempt - 1)
@@ -363,37 +362,29 @@ class ARXResetConsentTests(unittest.TestCase):
             self.assertNotIn('automatic_small_motion_reset', kinds)
             self.assertFalse(self.runtime.allow_motion)
 
-    def test_below_threshold_motion_can_reuse_start_consent(self):
+    def test_below_threshold_motion_stays_in_same_version_without_reset(self):
         self.source = 'result = move_to_joints([0.001, 0, 0, 0, 0, 0])'
         state = self.start()
-        self.assertEqual(state['status'], 'exhausted')
-        self.assertEqual(state['attempts'], 8)
-        self.assertEqual(sum(i['kind'] == 'automatic_small_motion_reset' for i in state['interventions']), 7)
-        self.assertTrue(all(v['reset_motion']['eligible'] for v in state['versions']))
+        self.assertEqual(state['status'], 'completed')
+        self.assertEqual(state['attempts'], 0)
+        self.assertFalse(any(i['kind'] == 'automatic_small_motion_reset' for i in state['interventions']))
+        self.assertEqual(len(state['versions']), 1)
+        self.assertTrue(state['versions'][0]['motion']['eligible'])
 
-    def test_review_time_joint_or_tcp_change_blocks_automatic_return(self):
-        from robol2l_deploy.contracts import Pose
+    def test_generation_time_scene_change_blocks_repair_dispatch(self):
         original = self.decide
-        for joint, tcp in ((.03, 0.), (0., .006)):
-            with self.subTest(joint=joint, tcp=tcp):
-                if self.controller.state:
-                    self.controller.state['status'] = 'stopped'
-                self.runtime.adapter.q[:] = 0
-                self.runtime.adapter.pose = Pose([0, 0, .3], [1, 0, 0, 0], 'base')
-                def review_change(messages):
-                    ctx = json.loads(messages[-1]['content'][0]['text'])['experiment']
-                    if ctx['phase'] == 'review':
-                        self.runtime.adapter.q[:] = joint
-                        self.runtime.adapter.pose = Pose([tcp, 0, .3], [1, 0, 0, 0], 'base')
-                    return original(messages)
-                with patch.object(self, 'decide', side_effect=review_change):
-                    state = self.start()
-                self.assertEqual(state['attempts'], 1)
-                self.assertEqual(state['status'], 'waiting_reset')
-                self.assertTrue(state['versions'][0]['reset_motion']['eligible'])
-                self.assertEqual(state['reason'], 'scene_changed_before_automatic_reset')
-                self.assertEqual(self.runtime.adapter.executions, 0)
-                self.assertFalse(self.runtime.allow_motion)
+        def changed(messages):
+            ctx = json.loads(messages[-1]['content'][0]['text'])['experiment']
+            if ctx.get('same_scene_retry'):
+                self.runtime.adapter.q[0] = .03
+                return dict(kind='program', reason='repair', source=self.source)
+            return original(messages)
+        with patch.object(self, 'decide', side_effect=changed):
+            state = self.start()
+        self.assertEqual(state['status'], 'waiting_operator')
+        self.assertEqual(state['reason'], 'scene_changed_during_code_repair')
+        self.assertEqual(self.runtime.adapter.executions, 0)
+        self.assertEqual(len(state['versions'][0]['programs']), 1)
 
     def test_threshold_boundary_is_inclusive_for_arx(self):
         from robol2l_deploy.contracts import Pose

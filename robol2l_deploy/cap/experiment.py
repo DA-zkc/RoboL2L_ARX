@@ -33,12 +33,8 @@ then capture the FIRST experiment snapshot and generate the FIRST program.
 There is no second confirmation. Legacy experiments and mock runs without a
 fixed target captured their initial scene without returning. On subsequent retries,
 the host returns the arms to the frozen reset target using Runtime after operator authorization,
-then observes and asks for the next program. For an attempt with verified negligible arm
-movement and no gripper command, the host may automatically return and continue
-under the operator's reset policy. For new ARX experiments, Start already enables
-this bounded automatic retry policy, including after a read-only first attempt.
-Significant arm movement requires fresh operator
-reset authorization for that attempt; an earlier reset authorization does not cover it.
+then observes and asks for the next program. Each subsequent version requires fresh
+operator reset authorization; prior authorization is never reused automatically.
 The host never restores props. For ARX, a return first moves the arms and then
 commands the saved normalized gripper openings. Gripper command completion is
 not evidence of physical arrival or grasp; use fresh observations and feedback.
@@ -207,7 +203,14 @@ class ExperimentController(ExperimentReplay):
                 result['history'] = copy.deepcopy(prompt_history(self.state['history']))
                 result['versions'] = []
                 for version in self.state['versions']:
-                    row = copy.deepcopy({k: v for k, v in version.items() if k != 'feedback'})
+                    row = copy.deepcopy({k: v for k, v in version.items() if k not in ('feedback', 'programs')})
+                    if 'programs' in version:
+                        row['programs'] = []
+                        for program in version['programs']:
+                            item = copy.deepcopy({k: v for k, v in program.items() if k != 'feedback'})
+                            if 'feedback' in program:
+                                item['feedback'] = copy.deepcopy(bounded(feedback_summary(program['feedback']), 24_000))
+                            row['programs'].append(item)
                     if 'feedback' in version:
                         row['feedback'] = copy.deepcopy(bounded(feedback_summary(version['feedback']), 24_000))
                     result['versions'].append(row)
@@ -222,6 +225,8 @@ class ExperimentController(ExperimentReplay):
                 result['fixed_initial_pose_error'] = str(error)
             result['busy'] = self.busy()
             result['maximum_attempts'] = self.maximum_attempts
+            result['motion_attempts_supported'] = self.is_arx
+            result['new_experiment_attempt_policy'] = 'measured_motion_v1' if self.is_arx else 'legacy_executed_program'
             result['reset_authorization_supported'] = True
             result['gripper_reset_supported'] = self.is_arx
             result['independent_reset_speed_supported'] = self.is_arx
@@ -391,11 +396,9 @@ class ExperimentController(ExperimentReplay):
                 start_policy='return_then_capture' if fixed_pose else 'mock_capture_only',
                 model=getattr(model, 'settings', {'model': model.label}), task_metadata=task_metadata or {})
             if self.is_arx:
-                # Start includes the existing bounded automatic-retry policy.
-                # Do not require a second click after a read-only first attempt.
-                from .reset import JOINT_THRESHOLD_RAD, TCP_THRESHOLD_M
-                self.state['reset_policy'] = dict(automatic_small_motion=True,
-                    joint_threshold_rad=JOINT_THRESHOLD_RAD, tcp_threshold_m=TCP_THRESHOLD_M)
+                from .motion_attempts import POLICY_NAME
+                self.state['attempt_policy'] = POLICY_NAME
+                self.state['record_schema'] = 2
             self.save('returning' if fixed_pose else 'capturing')
             for node in ('START', 'SETUP', 'CLICK'): self.step(node)
             def capture():
@@ -461,7 +464,7 @@ class ExperimentController(ExperimentReplay):
         return compact(state) if latched else None
 
     def confirm_reset(self, session_id, confirmed, note='', expected_attempt=None):
-        if self.state and self.state.get('reset_policy', {}).get('automatic_small_motion'):
+        if self.state and (self.state.get('attempt_policy') or self.state.get('reset_policy', {}).get('automatic_small_motion')):
             return self.authorize_reset(session_id, confirmed, note, expected_attempt)
         with self.lock:
             self.check_session(session_id)
@@ -501,8 +504,10 @@ class ExperimentController(ExperimentReplay):
         """The exact payload sent to the model, so the console can show it."""
         executor = ProgramExecutor(self.runtime, self.context())
         request = messages(executor.api, observation, self.state['history'] if history is None else history, {})
-        policy = POLICY
-        if self.is_arx:
+        from .motion_attempts import POLICY_NAME, PROTOCOL
+        motion_counted = self.state.get('attempt_policy') == POLICY_NAME
+        policy = PROTOCOL if motion_counted else POLICY
+        if self.is_arx and not motion_counted:
             policy = policy.replace('after three rejections in\na row the host stops and waits for a human', 'the model may correct rejected programs until the operator stops the run')
             start = policy.index('ASSIST CONTRACT:')
             end = policy.index('During review, authorization', start)
@@ -566,6 +571,8 @@ class ExperimentController(ExperimentReplay):
                 and continuation['readiness'] in ('confirmed', 'return_command_completed'))
         # Keep the current operator decision outside the bounded history summary.
         context['experiment']['operator_continuation'] = continuation
+        context['experiment']['attempt_policy'] = self.state.get('attempt_policy', 'legacy_executed_program')
+        context['experiment']['same_scene_retry'] = self.state.get('same_scene_retry')
         # Operator-supplied reference library, carried as data next to the API.
         block = self.skills.prompt_block() if self.skills else None
         if block: context['skills'] = block
@@ -644,6 +651,9 @@ class ExperimentController(ExperimentReplay):
             # console must not colour it as one.
             self.state['versions'][-1].update(self._records(value, ('post',)),
                 outcome={'finish': 'task_complete', 'assist': 'blocked'}.get(value['kind'], 'task_incomplete'))
+            version = self.state['versions'][-1]
+            if version.get('programs'):
+                version['programs'][-1].update(self._records(value, ('post',)), outcome=version['outcome'])
             self.step('SUCCESS')
         if value['kind'] == 'finish':
             self.step('DONE'); self.step('END')
@@ -662,18 +672,12 @@ class ExperimentController(ExperimentReplay):
             self.save('waiting_reset', reason=value['reason'], pending=None)
 
     def _cycle(self):
-        while True:
-            self._cycle_once()
-            if (self.state['status'] != 'waiting_reset' or self._budget_exhausted()
-                    or not self.state.get('reset_policy', {}).get('automatic_small_motion')
-                    or self.stop.is_set() or self.runtime.paused or self.runtime.faulted or self.runtime.closed):
-                return
-            audit = self.state['versions'][-1].get('reset_motion', {})
-            if not audit.get('eligible'): return
-            self.state['interventions'].append(dict(time=time.time(), kind='automatic_small_motion_reset',
-                                                    before_attempt=self.state['attempts'], evidence=audit))
-            self.save()
-            if not self._restore_initial(automatic=True): return
+        from .motion_attempts import POLICY_NAME, run_cycle
+        if self.state.get('attempt_policy') == POLICY_NAME:
+            return run_cycle(self)
+        # Legacy archives retain their original counter, but an earlier reset
+        # authorization never grants an automatic return for a later version.
+        self._cycle_once()
 
     def _cycle_once(self):
         # Generation never inherits motion permission from an operator action.
@@ -765,7 +769,8 @@ class ExperimentController(ExperimentReplay):
                 physical_task_success=value.get('physical_task_success', False),
                 succeeded=any(v.get('outcome') == 'task_complete' for v in versions),
                 model=(value.get('model') or {}).get('model'), tags=value.get('tags', []),
-                videos=sorted({name for v in versions for name in (v.get('videos') or {})}),
+                videos=sorted({name for v in versions for p in v.get('programs', [v])
+                               for name in (p.get('videos') or {})}),
                 started_s=(value.get('events') or [{}])[0].get('time'),
                 updated_s=path.stat().st_mtime, directory=str(path.parent),
                 active=bool(self.state and value.get('session_id') == self.state.get('session_id')),
@@ -904,6 +909,9 @@ class ExperimentController(ExperimentReplay):
                                       authorization='', attempts=0, versions=[], history=[],
                                       interventions=[], events=[], steps=[], pending=None,
                                       initial=None, task_metadata={})
+                    if self.is_arx:
+                        from .motion_attempts import POLICY_NAME
+                        self.state['attempt_policy'] = POLICY_NAME
                 observation = self.runtime.get_observation()
                 request, context = self.build_request(observation, phase)
             finally:
@@ -930,9 +938,6 @@ class ExperimentController(ExperimentReplay):
                 raise ValueError('stale_reset_confirmation_refresh_panel')
             acknowledged = self._acknowledge('human_authorized_reset')
             self._record_operator_continuation(note, readiness='awaiting_return')
-            from .reset import JOINT_THRESHOLD_RAD, TCP_THRESHOLD_M
-            self.state['reset_policy'] = dict(automatic_small_motion=True,
-                joint_threshold_rad=JOINT_THRESHOLD_RAD, tcp_threshold_m=TCP_THRESHOLD_M)
             self.state['interventions'].append(dict(time=time.time(), kind='human_authorized_reset',
                 before_attempt=self.state['attempts'], note=note, acknowledged_robot_state=acknowledged))
             self.save('returning')
@@ -961,7 +966,7 @@ class ExperimentController(ExperimentReplay):
             return target['robot_state']
         return self.state['initial']['observation']['robot_state']
 
-    def _return_arms(self, *, initializing=False, automatic=False):
+    def _return_arms(self, *, initializing=False):
         """Shared return through Runtime, without changing experiment history."""
         self.check_session(self.state['session_id'], require_initial=not initializing)
         targets = self._reset_robot_state()['joint_positions']
@@ -972,11 +977,6 @@ class ExperimentController(ExperimentReplay):
             tools = ProgramExecutor(self.runtime, self.context()).api.tools()
             with self.runtime.program_lease(self.stop.is_set):
                 self.check_session(self.state['session_id'], require_initial=not initializing)
-                if automatic:
-                    from .reset import ResetMotionAudit
-                    current = self.runtime.get_robot_state()
-                    if not ResetMotionAudit(self._reset_robot_state(), current).result()['eligible']:
-                        return None
                 if hasattr(self.runtime.adapter, 'plan_recorded_return'):
                     result = self.runtime.return_recorded_joints(targets, **self._return_speed_options())
                 else:
@@ -1005,8 +1005,8 @@ class ExperimentController(ExperimentReplay):
         finally:
             self._revoke()
 
-    def _restore_initial(self, *, automatic=False, initializing=False):
-        """Shared automatic/manual return. Never clear faults or pause automatically."""
+    def _restore_initial(self, *, initializing=False):
+        """Explicitly authorized return. Never clear faults or pause automatically."""
         self.check_session(self.state['session_id'], require_initial=not initializing)
         if self.stop.is_set() or self.runtime.paused:
             self.save('paused'); return False
@@ -1017,9 +1017,7 @@ class ExperimentController(ExperimentReplay):
             self.step('RESET')
             self.step('CONFIRM')
         self.step('RETURN')
-        entry = self._return_arms(initializing=initializing, automatic=automatic)
-        if entry is None:
-            self.save('waiting_reset', reason='scene_changed_before_automatic_reset'); return False
+        entry = self._return_arms(initializing=initializing)
         self.state['interventions'].append(entry)
         self.state['history'].append({'reset_to_initial': entry})
         if self.stop.is_set() or self.runtime.paused:
@@ -1027,7 +1025,7 @@ class ExperimentController(ExperimentReplay):
         if self.runtime.faulted or not entry['command_completed']:
             self.save('waiting_operator', reason='initial_return_failed_or_unverified'); return False
         continuation = self.state.get('operator_continuation')
-        if (not automatic and continuation
+        if (continuation
                 and continuation['for_attempt'] == self.state['attempts']):
             continuation['readiness'] = 'return_command_completed'
         if not initializing:

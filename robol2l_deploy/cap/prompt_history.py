@@ -8,7 +8,7 @@ import math
 HISTORY_BYTES = 160_000
 MOTION = {'execute_trajectory', 'set_gripper', 'set_grippers', 'open_gripper',
           'close_gripper', 'step', 'go_home', 'move_to_pose', 'move_to_joints', 'move_synchronized'}
-PRIORITY = ('version', 'phase', 'ok', 'error', 'code', 'message', 'recoverable',
+PRIORITY = ('version', 'program_id', 'counted', 'motion', 'phase', 'ok', 'error', 'code', 'message', 'recoverable',
             'outcome', 'status', 'physical_task_success', 'feedback', 'key_results',
             'call_summary', 'result', 'calls', 'post', 'reason', 'source')
 

@@ -43,25 +43,25 @@ class GripperResetTests(unittest.TestCase):
     def failed(self):
         return ExecutionResult(False, 0, error=ApiError(ErrorCode.PLANNING_FAILED, 'test failure'))
 
-    def test_read_only_first_attempt_auto_retries_without_second_authorization(self):
-        with patch.object(self, 'decide', return_value=dict(
-                kind='program', reason='read only', source='result = get_robot_state()')):
+    def test_read_only_first_program_does_not_reset_or_spend(self):
+        with patch.object(self, 'decide', side_effect=[dict(
+                kind='program', reason='read only', source='result = get_robot_state()'),
+                dict(kind='finish', reason='fixture complete')]):
             state = self.start()
-        self.assertEqual(state['status'], 'exhausted')
-        self.assertEqual(state['attempts'], 8)
-        self.assertTrue(state['reset_policy']['automatic_small_motion'])
-        self.assertTrue(all(v['reset_motion']['eligible'] for v in state['versions']))
-        self.assertTrue(all(v['reset_motion']['dispatches'] == 0 for v in state['versions']))
+        self.assertEqual(state['status'], 'completed')
+        self.assertEqual(state['attempts'], 0)
+        self.assertNotIn('reset_policy', state)
+        self.assertTrue(state['versions'][0]['motion']['eligible'])
         kinds = [i['kind'] for i in state['interventions']]
         self.assertNotIn('human_authorized_reset', kinds)
-        self.assertEqual(kinds.count('automatic_small_motion_reset'), 7)
-        self.assertEqual(kinds.count('arm_return_result'), 8)  # Start plus retries.
+        self.assertNotIn('automatic_small_motion_reset', kinds)
+        self.assertEqual(kinds.count('arm_return_result'), 1)  # Start only
         self.assertFalse(self.runtime.allow_motion)
 
     def test_first_attempt_motion_or_gripper_still_requires_confirmation(self):
         for source, blocker in [
                 ('result = move_to_joints([0.1, 0, 0, 0, 0, 0, 0])', 'joint_threshold_exceeded'),
-                ('result = set_gripper(0.5)', 'gripper_or_other_motion')]:
+                ('result = set_gripper(0.5)', 'gripper_command')]:
             with self.subTest(source=source):
                 if self.controller.state:
                     self.controller.state['status'] = 'stopped'
@@ -70,38 +70,33 @@ class GripperResetTests(unittest.TestCase):
                     state = self.start()
                 self.assertEqual(state['status'], 'waiting_reset')
                 self.assertEqual(state['attempts'], 1)
-                self.assertIn(blocker, state['versions'][0]['reset_motion']['blockers'])
+                self.assertTrue(blocker in state['versions'][0]['motion']['blockers'] or blocker == state['versions'][0]['motion']['classification'])
                 self.assertFalse(any(i['kind'] == 'automatic_small_motion_reset'
                                      for i in state['interventions']))
 
     def test_assistance_after_read_only_first_attempt_still_waits(self):
         def decide(messages):
             ctx = json.loads(messages[-1]['content'][0]['text'])['experiment']
-            if ctx['phase'] == 'review':
+            if ctx.get('same_scene_retry'):
                 return dict(kind='assist', reason='Object obstructed',
                             assist_type='physical_intervention', assist_evidence='Fixture obstruction')
             return dict(kind='program', reason='read only', source='result = get_robot_state()')
         with patch.object(self, 'decide', side_effect=decide):
             state = self.start()
         self.assertEqual(state['status'], 'waiting_operator')
-        self.assertEqual(state['attempts'], 1)
-        self.assertTrue(state['versions'][0]['reset_motion']['eligible'])
+        self.assertEqual(state['attempts'], 0)
+        self.assertTrue(state['versions'][0]['motion']['eligible'])
         self.assertFalse(any(i['kind'] == 'automatic_small_motion_reset' for i in state['interventions']))
 
-    def test_first_automatic_return_failure_prevents_next_attempt(self):
-        returns = self.runtime.set_grippers
-        count = 0
-        def hands(*args, **kwargs):
-            nonlocal count
-            count += 1
-            return returns(*args, **kwargs) if count == 1 else self.failed()
+    def test_explicit_return_failure_prevents_next_attempt(self):
         with patch.object(self, 'decide', return_value=dict(
-                kind='program', reason='read only', source='result = get_robot_state()')), \
-                patch.object(self.runtime, 'set_grippers', side_effect=hands):
+                kind='program', reason='motion', source='result = move_to_joints([.1,0,0,0,0,0,0])')):
             state = self.start()
-        self.assertEqual(state['status'], 'waiting_operator')
-        self.assertEqual(state['attempts'], 1)
-        self.assertEqual(count, 2)
+        with patch.object(self.runtime, 'set_grippers', return_value=self.failed()):
+            self.controller.authorize_reset(state['session_id'], True, expected_attempt=1)
+            self.controller.thread.join(5)
+        self.assertEqual(self.controller.state['status'], 'waiting_operator')
+        self.assertEqual(self.controller.state['attempts'], 1)
         self.assertFalse(self.runtime.allow_motion)
 
     def test_start_restores_grippers_before_initial_capture(self):
@@ -150,11 +145,11 @@ class GripperResetTests(unittest.TestCase):
         hands.assert_not_called()
         self.assertEqual(state['status'], 'paused')
 
-    def test_manual_and_automatic_retry_restore_the_frozen_grippers(self):
+    def test_explicit_returns_restore_the_frozen_grippers(self):
         self.start()
-        for automatic in (False, True):
+        for _ in range(2):
             self.runtime.adapter.gripper = .8
-            self.assertTrue(self.controller._restore_initial(automatic=automatic))
+            self.assertTrue(self.controller._restore_initial())
             self.assertEqual(self.runtime.adapter.gripper, .4)
         self.controller.state['status'] = 'waiting_reset'
         self.runtime.adapter.gripper = .7

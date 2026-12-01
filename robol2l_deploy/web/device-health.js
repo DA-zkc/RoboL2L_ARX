@@ -41,12 +41,24 @@
     native_health_unavailable_inspect_owner_before_recovery:'无法确认控制器状态，请检查控制器连接 / Controller status unavailable; check its connection',
     camera_frame_timeout:'相机等待新画面超时 / Camera frame timeout', camera_capture_failed:'相机采集失败 / Camera capture failed', camera_disconnected:'相机已断开 / Camera disconnected',
     station_busy:'设备正在处理操作，请等待完成 / Device busy; wait for completion',
-    recovery_process_restarted_no_replay:'恢复服务已重启，先前恢复未自动继续 / Recovery service restarted; recovery was not replayed'
+    recovery_process_restarted_no_replay:'恢复服务已重启，先前恢复未自动继续 / Recovery service restarted; recovery was not replayed',
+    restore_current_hold_outcome_unknown_no_retry:'当前位置保持的执行结果未确认，需检查实物和原始故障后再恢复 / Hold outcome unconfirmed; inspect the arms and error details',
+    current_position_hold_not_accepted:'控制器未确认位置保持，请查看各臂回执 / Position hold not accepted; inspect per-arm receipts'
   };
-  const errorText = error => !error ? '' : typeof error === 'string' ? (errors[error] || error) : error.message_zh || errors[error.message] || error.message || JSON.stringify(error);
+  const errorText = error => {
+    if (!error) return '';
+    if (typeof error !== 'string') return error.message_zh || errorText(error.message) || JSON.stringify(error);
+    const code = error.replace(/^(safety_interlock|controller_failed):\s*/, '');
+    for (const side of ['left','right']) {
+      if (code === 'current_pose_outside_native_limits_'+side) return `${label(side)}：关节读数在 SDK 边界外，旧版恢复检查拒绝了请求，未派发保持；需要更新恢复代码 / Old recovery boundary check rejected the request before dispatch`;
+      if (code === 'native_fault_retained_'+side) return `${label(side)}：原生故障未解除，未派发保持 / Native fault retained; hold not dispatched`;
+      if (['invalid_joint_feedback_','invalid_gripper_feedback_'].some(prefix => code === prefix+side)) return `${label(side)}：设备读数无效，未派发保持 / Invalid feedback; hold not dispatched`;
+    }
+    return errors[code] || error;
+  };
   let epoch = 0;
   let session = '', latest = null, feedback = null, faultKey = '', busy = false, polling = false;
-  let pending = null, completion = '', dismissed = false, coordinatorAvailable = null;
+  let pending = null, completion = '', dismissed = false, coordinatorAvailable = null, recoveryFailure = null;
   const storageKey = 'robol2l-device-recovery-v2';
   try { pending = JSON.parse(sessionStorage.getItem(storageKey) || 'null'); } catch (_) {}
   function persist() { try { if (pending) sessionStorage.setItem(storageKey,JSON.stringify(pending)); else sessionStorage.removeItem(storageKey); } catch (_) {} }
@@ -121,7 +133,8 @@
     el('recover').textContent = d.inspection || d.support ? '确认并恢复 / Confirm & recover' : '重新检查并恢复 / Recheck & recover';
     el('cancel').hidden = !d.taskBusy || !d.hasProblem; el('cancel').disabled = busy || !!pending;
     el('dismiss').hidden = d.hasProblem || !!pending || !completion;
-    el('raw').textContent = JSON.stringify({failure:value.faulted ? feedback : undefined, read_error:value.data_fault || undefined,
+    el('raw').textContent = JSON.stringify({recovery_failure:recoveryFailure || undefined,
+      failure:value.faulted ? feedback : undefined, read_error:value.data_fault || undefined,
       devices:d.hasProblem ? {robot:value.robot,cameras:value.cameras} : undefined},null,2);
     alert.hidden = !d.hasProblem;
     alert.textContent = (d.issues[0] || '设备故障 / Device fault') + ' · 查看原因并恢复 / Review & recover';
@@ -136,7 +149,12 @@
       const state = await api('state'), job = state.jobs?.[pending.id];
       if (!job) { completion = '恢复请求尚未找到回执，正在核对；不会重复提交。 / Awaiting recovery receipt; request will not be replayed.'; return; }
       if (job.status === 'completed') finish('恢复完成。可由你松爪或选择下一步；实验未自动继续。 / Recovery complete. Choose the next action; experiment not resumed.');
-      else if (!['accepted','running'].includes(job.status)) finish('恢复未完成 / Recovery failed：'+errorText(job.error || job.result?.error || job.status));
+      else if (!['accepted','running'].includes(job.status)) {
+        recoveryFailure = job;
+        const cause = job.error_details?.details?.reason || job.error_details?.reason;
+        const messages = [errorText(job.error || job.result?.error || job.status), errorText(cause)].filter(Boolean);
+        finish('恢复未完成 / Recovery failed：'+[...new Set(messages)].join(' · '));
+      }
       else completion = '正在检查设备并等待恢复回执… / Checking devices; awaiting receipt…';
     } else {
       const result = await api('recovery');
@@ -150,7 +168,7 @@
     if (busy || pending || !latest || el('recover').disabled) return;
     const oldKey = faultKey, inspection = el('inspection').checked, support = el('support').checked;
     const before = conditions(latest);
-    if ((before.inspection && !inspection) || (before.support && !support)) { el('recovery').textContent = '请先勾选上方现场确认，然后恢复。 / Complete the site confirmation above first.'; return; }
+    if ((before.inspection && !inspection) || (before.support && !support)) { completion = '请先勾选上方现场确认，然后恢复。 / Complete the site confirmation above first.'; render(latest); return; }
     busy = true; epoch++; render(latest);
     try {
       const fresh = await api('health');
@@ -187,8 +205,12 @@
       if (generation !== epoch) return;
       // The normal screen stays quiet. Fetch detailed receipts only for a fault/recovery.
       if (value.faulted) {
-        try { const snapshot = await api('state'); if (generation !== epoch) return; feedback = snapshot.last_execution; } catch (_) { if (generation !== epoch) return; feedback = null; }
-      } else feedback = null;
+        try {
+          const snapshot = await api('state'); if (generation !== epoch) return;
+          feedback = snapshot.last_execution;
+          recoveryFailure = Object.values(snapshot.jobs || {}).reverse().find(job => job.operation === 'device_recovery' && ['failed','outcome_unknown'].includes(job.status)) || recoveryFailure;
+        } catch (_) { if (generation !== epoch) return; feedback = null; }
+      } else { feedback = null; recoveryFailure = null; }
       session = value.session_id || '';
       if (pending) { await checkPending(); value = await api('health'); }
       if (conditions(value).coordinator && !pending) {

@@ -201,6 +201,125 @@ class ReliabilityTests(unittest.TestCase):
             recover_devices(runtime,expected_abort_generation=generation)
         self.assertTrue(runtime._execution_abort.is_set())
 
+    def test_supported_hold_bounds_zero_boundary_feedback_without_new_tolerance(self):
+        station=fixture_station();self.addCleanup(station.close)
+        state=OwnerState(station)
+        self.assertEqual(state.status()['current_hold_recovery_version'],3)
+        token=state.handle(dict(op='attach',identity=state.identity))['token']
+        originals={}
+        for side,unit in station.arms.items():
+            unit.kin.q_min=np.array([-2.,0.,0.,-2.,-2.,-2.])
+            unit.driver.arm.q=np.array([0.,-.0001907378,-.0028610666,0.,0.,0.])
+            originals[side]=unit.driver.arm.q.copy()
+        state.emergency_stopped=True
+        result=state.handle(dict(op='restore_hold',token=token,hardware_supported=True))
+        self.assertTrue(result['accepted']);self.assertTrue(state.emergency_stopped)
+        self.assertFalse(state.authorized)
+        for side,row in result['per_arm'].items():
+            np.testing.assert_array_equal(row['measured'],originals[side])
+            np.testing.assert_array_equal(row['target'],np.zeros(6))
+            self.assertTrue(row['native_limit_adjusted'])
+
+    def test_supported_hold_preflights_both_arms_before_any_command(self):
+        station=fixture_station();self.addCleanup(station.close)
+        state=OwnerState(station)
+        token=state.handle(dict(op='attach',identity=state.identity))['token']
+        station.arms['right'].driver.arm.q[0]=np.nan
+        with self.assertRaisesRegex(ValueError,'invalid_joint_feedback_right'):
+            state.handle(dict(op='restore_hold',token=token,hardware_supported=True))
+        self.assertFalse(any(unit.driver.arm.commands for unit in station.arms.values()))
+
+    def test_supported_hold_uses_sdk_owned_nonreentrant_lock_and_gripper_first(self):
+        station=fixture_station();self.addCleanup(station.close)
+        state=OwnerState(station)
+        token=state.handle(dict(op='attach',identity=state.identity))['token']
+        calls=[]
+        for side,unit in station.arms.items():
+            arm=unit.driver.arm
+            arm.protected=True
+            arm._ctrl=SimpleNamespace(_cmd_lock=threading.Lock(),gripper_target=-99.)
+            def gripper(target,duration,arm=arm,side=side):
+                lock=arm._ctrl._cmd_lock
+                self.assertTrue(lock.acquire(timeout=.1),'caller already owns SDK command lock')
+                try:
+                    self.assertTrue(arm.protected)
+                    arm._ctrl.gripper_target=target
+                    calls.append((side,'gripper'))
+                    return True
+                finally: lock.release()
+            def joint(*,positions,joint_names,duration,arm=arm,side=side):
+                lock=arm._ctrl._cmd_lock
+                self.assertTrue(lock.acquire(timeout=.1),'caller already owns SDK command lock')
+                try:
+                    self.assertEqual(arm._ctrl.gripper_target,arm.gripper)
+                    arm.protected=False
+                    calls.append((side,'joint'))
+                    return True
+                finally: lock.release()
+            arm.set_gripper_pos=gripper
+            arm.set_joint_positions=joint
+        state.emergency_stopped=True
+        result=state.handle(dict(op='restore_hold',token=token,hardware_supported=True))
+        self.assertTrue(result['accepted'])
+        self.assertTrue(state.emergency_stopped)
+        self.assertFalse(state.authorized)
+        self.assertEqual(calls,[('left','gripper'),('left','joint'),('right','gripper'),('right','joint')])
+
+    def test_supported_hold_does_not_enable_joint_mode_if_gripper_target_refused(self):
+        station=fixture_station();self.addCleanup(station.close)
+        state=OwnerState(station)
+        token=state.handle(dict(op='attach',identity=state.identity))['token']
+        for unit in station.arms.values():
+            unit.driver.arm.protected=True
+            unit.driver.arm.set_gripper_pos=Mock(return_value=False)
+            unit.driver.arm.set_joint_positions=Mock(return_value=True)
+        result=state.handle(dict(op='restore_hold',token=token,hardware_supported=True))
+        self.assertFalse(result['accepted'])
+        for unit in station.arms.values():
+            unit.driver.arm.set_joint_positions.assert_not_called()
+            self.assertTrue(unit.driver.arm.protected)
+
+    def test_recovery_preflight_rejection_is_known_and_preserves_existing_fault(self):
+        from robol2l_deploy.arx_owner import OwnerRejected
+        for was_faulted in (False, True):
+            rt=self.runtime();rt.faulted=was_faulted;rt.recovery_requires_inspection=was_faulted
+            rt.adapter.owner_client=SimpleNamespace(call=Mock(side_effect=OwnerRejected('invalid_joint_feedback_right')))
+            self.addCleanup(setattr,rt.adapter,'owner_client',None)
+            rt._local.job='recover';rt.jobs['recover']={'id':'recover','status':'failed','dispatch':'not_sent'}
+            with self.assertRaises(ApiError) as caught:
+                recover_devices(rt,restore_hold=True,hardware_supported=True,inspection_confirmed=True)
+            self.assertEqual(caught.exception.message,'invalid_joint_feedback_right')
+            self.assertEqual(caught.exception.details['dispatch'],'not_sent')
+            self.assertEqual(rt.jobs['recover']['dispatch'],'not_sent')
+            self.assertEqual(rt.faulted,was_faulted)
+            self.assertEqual(rt.recovery_requires_inspection,was_faulted)
+            rt._persist()
+            reloaded=StationRuntime(fixture_station(),rt.directory,allow_motion=False)
+            self.addCleanup(reloaded.close)
+            self.assertFalse(reloaded.faulted,'known rejection must not become unknown on restart')
+
+    def test_recovery_lost_reply_stays_unknown_and_retains_cause(self):
+        rt=self.runtime()
+        rt.adapter.owner_client=SimpleNamespace(call=Mock(side_effect=RuntimeError('arx_owner_reply_unknown_no_retry')))
+        self.addCleanup(setattr,rt.adapter,'owner_client',None)
+        with self.assertRaises(OutcomeUnknown) as caught:
+            recover_devices(rt,restore_hold=True,hardware_supported=True)
+        self.assertEqual(caught.exception.details['reason'],'arx_owner_reply_unknown_no_retry')
+        self.assertTrue(rt.faulted);self.assertTrue(rt.recovery_requires_inspection)
+        self.assertEqual(rt.adapter.owner_client.call.call_count,1)
+
+    def test_recovery_partial_receipt_is_retained_and_requires_inspection(self):
+        rt=self.runtime()
+        receipt={'accepted':False,'per_arm':{'left':{'joint_accepted':True,'gripper_accepted':True},
+                                          'right':{'joint_accepted':False,'gripper_accepted':False}}}
+        rt.adapter.owner_client=SimpleNamespace(call=Mock(return_value=receipt))
+        self.addCleanup(setattr,rt.adapter,'owner_client',None)
+        with self.assertRaises(ApiError) as caught:
+            recover_devices(rt,restore_hold=True,hardware_supported=True)
+        self.assertEqual(caught.exception.message,'current_position_hold_not_accepted')
+        self.assertEqual(dict(caught.exception.details),receipt)
+        self.assertTrue(rt.faulted);self.assertTrue(rt.recovery_requires_inspection)
+
     def test_monitoring_configuration_keeps_calibration_and_reset_identity(self):
         runtime=self.runtime();station=runtime.adapter
         original=station.device_binding()

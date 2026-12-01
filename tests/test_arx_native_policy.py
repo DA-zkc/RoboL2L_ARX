@@ -128,26 +128,21 @@ class ExperimentPolicyTests(unittest.TestCase):
         self.fixture.start()
         self.controller = controller
 
-    def test_eight_program_limit_and_operator_speed_remains_advisory(self):
-        state = self.fixture.confirm()
-        self.assertEqual(state['attempts'], 8)
-        self.assertEqual(state['status'], 'exhausted')
-        self.assertEqual(sum(i['kind'] == 'automatic_small_motion_reset'
-                             for i in state['interventions']), 7)
-        with self.assertRaises(ValueError):
-            self.fixture.confirm()
+    def test_motion_limit_and_operator_speed_remain_separate(self):
+        from unittest.mock import patch
+        with patch.object(self.fixture.model, 'decide', return_value=dict(kind='program',
+                reason='motion', source='result = move_to_joints([.1,0,0,0,0,0,0])')):
+            for n in range(1, 9):
+                state = self.fixture.confirm()
+                self.assertEqual(state['attempts'], n)
+                self.assertEqual(state['status'], 'exhausted' if n == 8 else 'waiting_reset')
+        self.assertFalse(any(i['kind'] == 'automatic_small_motion_reset' for i in state['interventions']))
         self.assertEqual(len(state['versions']), 8)
-        self.assertFalse(self.fixture.runtime.allow_motion)
         request, context = self.controller.build_request(self.fixture.runtime.get_observation(), 'review')
         self.assertEqual(context['experiment']['remaining'], 0)
-        advice = context['experiment']['operator_speed_recommendation']
-        self.assertEqual(advice['time_dilation_factor'], self.controller.state['speed_factor'])
-        self.assertFalse(advice['enforced_by_host'])
-        self.assertNotIn('0<s<=1', advice['native_domain'])
-        self.assertIn('verified negligible', request[0]['content'])
-        self.assertIn('Significant arm movement requires fresh operator', request[0]['content'])
-        self.assertIn('ninth program is never dispatched', request[0]['content'])
-        self.assertIn('at most eight executed programs v00..v07', request[0]['content'])
+        self.assertFalse(context['experiment']['operator_speed_recommendation']['enforced_by_host'])
+        self.assertIn('MOTION-COUNTED EXPERIMENT PROTOCOL', request[0]['content'])
+        self.assertIn('no ninth is dispatched', request[0]['content'])
 
     def test_arx_recommendation_is_serialized_without_clamping(self):
         import json
@@ -195,8 +190,8 @@ class ExperimentPolicyTests(unittest.TestCase):
         runtime = self.fixture.runtime
         with patch.object(runtime.adapter, 'plan_recorded_return', create=True), \
              patch.object(runtime, 'return_recorded_joints', return_value=ExecutionResult(False, 0, error=ApiError(ErrorCode.PLANNING_FAILED, 'fixture'))) as move:
-            for automatic in (False, True):
-                self.controller._restore_initial(automatic=automatic)
+            for _ in range(2):
+                self.controller._restore_initial()
                 self.assertEqual(move.call_args.kwargs['speed_factor'], .2)
             self.controller.return_to_initial(self.controller.state['session_id'], True)
             self.fixture.wait()

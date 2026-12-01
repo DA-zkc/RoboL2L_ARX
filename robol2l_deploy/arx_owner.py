@@ -122,7 +122,8 @@ class OwnerState:
                     native_query_version=2, client_liveness='kernel_process_exit',
                     software_stop_version=1, emergency_stopped=self.emergency_stopped,
                     stop_receipt=self.stop_receipt, stop_generation=self.stop_generation,
-                    health_version=1, manual_override=self.manual_override.snapshot())
+                    health_version=1, current_hold_recovery_version=3,
+                    manual_override=self.manual_override.snapshot())
 
     def emergency_stop(self):
         """Called under the same lock as native submissions: no later target can pass."""
@@ -283,6 +284,7 @@ class OwnerState:
                 # Explicit supported recovery can re-establish current-position
                 # control while retaining the separate software-stop latch.
                 targets = {}
+                measured = {}
                 grippers = {}
                 for side, unit in self.station.arms.items():
                     arm = unit.driver.arm
@@ -291,27 +293,33 @@ class OwnerState:
                             status.get('offline') or status.get('overlimit') or status.get('gripper_offline')):
                         raise ValueError('native_fault_retained_'+side)
                     q = np.asarray(status['q'],dtype=float)
-                    if q.shape != (6,) or not np.isfinite(q).all() or np.any(q<unit.kin.q_min) or np.any(q>unit.kin.q_max):
-                        raise ValueError('current_pose_outside_native_limits_'+side)
-                    targets[side] = q
+                    if q.shape != (6,) or not np.isfinite(q).all():
+                        raise ValueError('invalid_joint_feedback_'+side)
+                    measured[side] = q.copy()
+                    # Match Stop/teach hold: encoder readings near a native
+                    # boundary may lie outside it. Bound the requested target
+                    # to the SDK limits; do not invent a tolerance or reject a
+                    # healthy controller solely because of that reading.
+                    targets[side] = np.clip(q, unit.kin.q_min, unit.kin.q_max)
                     grippers[side] = float(arm.get_gripper_pos())
                     if not np.isfinite(grippers[side]): raise ValueError('invalid_gripper_feedback_'+side)
                 from .adapters.arx import JOINT_NAMES
-                from contextlib import nullcontext
                 rows = {}
                 for side, q in targets.items():
                     arm = self.station.arms[side].driver.arm
-                    # Publish both measured targets before the native drive loop
-                    # can see JOINT mode, so an old gripper target cannot resume.
-                    controller = getattr(arm, '_ctrl', None)
-                    with controller._cmd_lock if controller else nullcontext():
-                        joint = bool(arm.set_joint_positions(positions=q,joint_names=JOINT_NAMES,duration=0.))
-                        gripper = bool(arm.set_gripper_pos(grippers[side],duration=None))
+                    # SDK public setters acquire their own non-reentrant command
+                    # lock. Never hold it around a setter. The gripper setter
+                    # preserves mode: replace the old target BEFORE the joint
+                    # setter can enable JOINT mode, and do not enable on refusal.
+                    gripper = bool(arm.set_gripper_pos(grippers[side],duration=None))
+                    joint = bool(arm.set_joint_positions(positions=q,joint_names=JOINT_NAMES,duration=0.)) if gripper else False
                     final_mode=arm.get_status().get('mode')
                     healthy=not (arm.fault or arm.offline_joints)
                     rows[side] = dict(accepted=joint and gripper and healthy and final_mode=='JOINT', joint_accepted=joint,
                                       native_mode=final_mode,
-                                      gripper_accepted=gripper, target=q.tolist(), gripper_target=grippers[side])
+                                      gripper_accepted=gripper, measured=measured[side].tolist(), target=q.tolist(),
+                                      native_limit_adjusted=bool(np.any(q != measured[side])),
+                                      gripper_target=grippers[side])
                 result = dict(accepted=all(v['accepted'] for v in rows.values()),per_arm=rows,hold_verified=False)
                 if result['accepted']:
                     self.teaching.clear()

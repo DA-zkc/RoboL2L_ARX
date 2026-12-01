@@ -81,3 +81,11 @@ The Python batch used `PYTHONPATH=.:tests:../ARX5_beta ../RoboL2L/.venv/bin/pyth
 The Meta documents and original source archive retain their upstream bytes and provenance. All seven original SHA-256 entries and both single-document import ZIPs were verified. All 58 copied files match the source hashes in `config/source-snapshot.json`. A repository-wide credential-pattern and artifact-name scan found no matching credentials, runtime directories, videos or weights; credential-like string assignments in the changed tests are explicit dummy values. This bounded scan is not an exhaustive secret-detection guarantee.
 
 No live controller, camera, model request, service reload or CAN installation is part of this publication. Mock/software verification is not physical acceptance, and the publication does not assert that each workstation has loaded these changes.
+
+## 2026-12-01 recovery lock and measured-motion accounting sync
+
+The source recovery fix passed 97 Python regression cases and two Node UI suites. An offline fixture invoking the installed SDK reproduced the old recovery deadlock with native non-reentrant locks; the corrected sequence returned from PROTECT, GRAVITY and JOINT starting modes without hardware connection. Earlier RLock-based fixtures did not cover this behavior. The measured-motion accounting change separately passed 247 distinct Python checks and eight Node suites, as recorded in the source workstation evidence; these counts overlap and must not be added.
+
+The recovery owner was loaded on the workstation with capability version 3 and read-only startup verification. This does not assert physical hold recovery or motion acceptance. Publication does not reload services or operate hardware. Runtime archives and workstation diagnostics remain excluded.
+
+The exact publication export for this sync passed 169 Python cases (recovery, owner, stop, manual override, measured-motion accounting, reset, gripper reset, continuation and native policy) and five Node suites (device health, stop, motion accounting, replay and archive summary). Copied runtime/test/config/reference files matched the working source byte for byte. No service or hardware action was invoked by this publication validation.

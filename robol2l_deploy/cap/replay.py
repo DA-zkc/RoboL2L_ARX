@@ -46,7 +46,11 @@ class ExperimentReplay:
                 raise ValueError('global_camera_unavailable')
             # Verify the exact original program before any return movement.
             source = entry['source']
-            original = self.directory / session_id / version / 'source.py'
+            relative = entry.get('source_file', version + '/source.py')
+            root = (self.directory / session_id).resolve()
+            original = (root / relative).resolve()
+            if not original.is_relative_to(root):
+                raise ValueError('invalid_archived_source_path')
             if not original.is_file() or original.read_text() != source:
                 raise ValueError('archived_source_missing_or_changed')
             digest = hashlib.sha256(source.encode()).hexdigest()
@@ -62,6 +66,7 @@ class ExperimentReplay:
             self.state = candidate
             self.folder = self.directory / session_id
             run = dict(id=uuid4().hex, version=version, source_sha256=digest,
+                       program_id=entry.get('program_id'), source_file=relative,
                        status='returning', requested_s=time.time(), record_global=record_global,
                        synthetic=self.runtime.adapter.synthetic, physical_task_success=False)
             self.state.setdefault('replays', []).append(run)

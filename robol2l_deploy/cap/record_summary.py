@@ -73,7 +73,10 @@ def summarize_record(value, references):
     code = {'exhausted':'budget_exhausted', 'stopped':'operator_ended', 'interrupted':'interrupted',
             'error':'error', 'waiting_operator':'waiting_operator', 'waiting_reset':'waiting_reset',
             'paused':'paused'}.get(status, 'in_progress' if status != 'completed' else 'completed')
-    return dict(schema=1, success_versions=success, references=references,
+    return dict(schema=2, success_versions=success, references=references,
+                attempt_policy=value.get('attempt_policy', 'legacy_executed_program'),
+                programs=sum(len(v.get('programs', [v])) for v in versions),
+                uncounted_programs=sum(p.get('counted') is False for v in versions for p in v.get('programs', [])),
                 reason_code=code, reason=value.get('reason') or '',
                 error_category=value.get('error_category'), attempts=value.get('attempts', len(versions)),
                 maximum_attempts=value.get('maximum_attempts'))

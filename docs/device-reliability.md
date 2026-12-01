@@ -1,5 +1,15 @@
 # 设备监控、读取失败与恢复
 
+2026-12-01 恢复死锁修复已加载：用户针对“必要时终止卡住的控制器并重载”明确回复“重载”，随后再次确认“完全安全”，此前已确认双臂实物支撑。正常8770维护退出返回409 timed out；核对无活动Runtime、旧owner PID1159520身份后，通过pidfd仅终止该死锁进程并确认退出。随后8770维护reload成功，新Runtime `73bbe508318d4c3ea0d571496511f7af`（PID1167134）、owner `c7ed6fabe9814bf0a63d51b4e997bd8a`（PID1167185）。在线status正常返回，`current_hold_recovery_version=3`、人工接管version=1。双臂/三路RGB-D启动读取完成、无活动实验、busy=false、motion_enabled=false。旧故障/检查要求保留，双臂仍PROTECT且holding=false，已明确通知用户刷新后勾选确认并手动触发恢复；没有自动重试保持、松爪或复位，也未声称实际恢复已验收。97项相关Python及2组Node、安装中SDK三种初态纯软件验证已通过。尚未推送GitHub。证据 `.franka-player/diagnostics/20261201-recovery-lock/verification.json`。本条覆盖下方未加载状态。
+
+
+2026-12-01 恢复死锁已定位并完成磁盘修复，尚未再次加载：owner v2 的 restore_hold 外层持有 SDK `_cmd_lock` 后调用 SDK 公共 setter，公共 setter 再次获取同一非重入锁。安装中 SDK 的无硬件构造确认命令锁/状态锁均为 threading.Lock；替换旧测试 RLock 后，旧恢复路径纯软件复现超时。改为先通过公共 setter 写入实测夹爪目标（保持模式不变），成功后再写入关节保持目标；不外层持有 SDK 私有锁，不在夹爪拒绝时切入 JOINT。owner 能力版本升为3。97项相关Python回归、2组Node通过；安装中SDK纯软件在PROTECT/GRAVITY/JOINT三种初态均通过，保留软件停止锁存和关闭运动授权。真实旧owner bfd10d2377254f64a847b728ad971446 在用户恢复请求后仍卡住、双臂PROTECT；正在等待允许必要时终止卡住进程的当次支撑确认，未强制终止或自动重试。此次修复未推送GitHub。证据 `.franka-player/diagnostics/20261201-recovery-lock/`。此前95项/SDK测试使用RLock未覆盖真实锁语义，不构成真机恢复成功证据。
+
+
+2026-12-01 恢复边界修复已在线：用户新近明确双臂实物支撑和现场安全后完成维护重载，owner确认`current_hold_recovery_version=2`、人工接管版本1；95项相关Python回归及2组Node全部通过。恢复前检现在保留实测读数，使用SDK原生边界内目标；页面去重相同原因。旧错误记录未清除，实际保持恢复仍须用户在页面确认后触发。此次未自动重试保持/松爪/复位，不代表已做实物恢复验收。证据 `.franka-player/diagnostics/20261201-recovery-fix-load/verification.json`。以下“尚待再次维护加载”为加载前记录。
+
+2026-12-01 恢复按钮失败修复（磁盘完成，尚待再次维护加载）：三个 `device_recovery` 请求均在 owner 返回 `OwnerRejected` 后被旧 Runtime 笼统包装为 `restore_current_hold_outcome_unknown_no_retry`，原始拒绝文本没有留存，不能声称历史拒绝原因已逐条取回。已复现独立恢复缺陷：启动实测左 J2=-0.0001907378 rad、右 J3=-0.0028610666 rad，SDK 对应下界为0，旧恢复前检因此拒绝；现在沿用既有 Stop/teach hold 的原生边界目标处理，回执同时保存实测值和边界内目标，不添加公差。已知派发前拒绝不再伪装为未知动作，真正失联/执行中异常仍锁定并保留具体原因；完整失败回执保留逐臂结果。页面显示可读错误和原始恢复回执，未勾选确认框的提示不会再被轮询擦掉。95项相关软件回归中94项首轮通过，一项测试替身持久化字段修正后补跑通过；2组Node通过，安装中SDK纯软件替身确认PROTECT→JOINT及夹爪实测目标保留，非真机验收。再次维护请求被自动审批拒绝，要求新的现场支撑确认，未执行重载或动作。证据 `.franka-player/diagnostics/20261201-recovery-failure/verification.json`。
+
 上线更新（2026-12-01）：经用户当次现场安全确认，Runtime及owner已维护重载，原生双臂14电机温度/电流监控和遥测留档已生效，三路相机可用。当前双臂PROTECT、非JOINT保持，运动授权关闭；未自动复位或续跑。launcher恢复代码和CAN恢复服务仍未完成加载/安装。证据 `.franka-player/diagnostics/20261201-native-monitor-load/verification.json`。下文“本轮未重载”为最初实现时记录。
 
 2026-12-01 实现。用户当前正在做实验，明确要求不要打断；本轮只改磁盘并做软件验证，不重载控制台或 owner，不安装/启动 CAN 服务，不进行真机动作。部署状态见同日 AGENTS.md 与诊断目录。

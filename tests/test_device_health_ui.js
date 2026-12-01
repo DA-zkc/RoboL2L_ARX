@@ -48,6 +48,7 @@ async function fixture(initial=healthy(),storage=new Map()) {
  assert.equal(f.el('inspection-row').hidden,false);assert.equal(f.el('support-row').hidden,true);
  assert.equal(f.node('hint').hidden,false);assert.equal(f.el('recover').disabled,false,'software fault recoverable without launcher');
  await f.el('recover').listeners.click();assert.equal(f.posts.length,0,'requires actual inspection confirmation');
+ await f.poll();assert.match(f.el('recovery').textContent,/请先勾选/,'missing confirmation message survives polling');
  f.el('inspection').checked=true;await f.el('recover').listeners.click();
  assert.equal(f.posts.length,1);assert.equal(f.posts[0].path,'recovery/devices');
  assert.deepEqual(f.posts[0].body,{request_id:'request-1',inspection_confirmed:true,hardware_supported:false,restore_hold:false});
@@ -75,5 +76,10 @@ async function fixture(initial=healthy(),storage=new Map()) {
  const off=await fixture();off.setOffline(true);await off.poll();assert.equal(off.node('panel').hidden,false);assert.equal(off.el('recover').disabled,true);assert.equal(off.node('alert').hidden,false);
  const malicious=structuredClone(camera);malicious.cameras.global.error.message='<img src=x onerror=alert(1)>';
  const x=await fixture(malicious);assert(!x.el('devices').innerHTML.includes('<img'),'errors rendered as text');
+ const rejected=await fixture(bad);rejected.el('inspection').checked=true;await rejected.el('recover').listeners.click();
+ Object.assign(rejected.pending()[0],{operation:'device_recovery',status:'failed',error:'safety_interlock: invalid_joint_feedback_right',error_details:{details:{reason:'invalid_joint_feedback_right',dispatch:'not_sent'}}});
+ await rejected.poll();assert.match(rejected.el('recovery').textContent,/右臂.*未派发保持/);
+ assert.equal((rejected.el('recovery').textContent.match(/右臂/g)||[]).length,1,'same reason is shown only once');
+ assert.match(rejected.el('raw').textContent,/invalid_joint_feedback_right/);assert.equal(rejected.posts.length,1);
  console.log('Fault recovery UI: quiet normal state, global Ruckig explanation, checked local recovery, maintenance routing, missing service, no replay, changed state, cameras, heat, cancel and offline passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

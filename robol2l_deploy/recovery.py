@@ -148,6 +148,10 @@ def recover_devices(runtime, *, restore_hold=False, hardware_supported=False, in
     if runtime.cancelled(): raise cancelled('recovery')
     hold=None
     if restore_hold:
+        from .arx_owner import OwnerRejected
+        from .errors import ApiError, ErrorCode
+        from .contracts import ExecutionResult
+        from .runtime import OutcomeUnknown
         runtime.operation_progress(component='robot',phase='restoring_current_hold')
         job_id=getattr(runtime._local,'job',None)
         runtime.event('dispatch',operation='restore_current_hold',job_id=job_id,dispatch='sent')
@@ -156,13 +160,35 @@ def recover_devices(runtime, *, restore_hold=False, hardware_supported=False, in
             runtime._persist()
         try:
             hold=runtime.adapter.owner_client.call('restore_hold',hardware_supported=True)
-            if not hold.get('accepted'): raise RuntimeError('current_position_hold_not_accepted')
         except Exception as error:
-            from .runtime import OutcomeUnknown
+            cause = dict(error_type=type(error).__name__, reason=str(error), stage='restore_current_hold')
+            # These owner checks run for BOTH arms before the first SDK write.
+            # A received preflight rejection is not a lost motion response.
+            if isinstance(error, OwnerRejected) and str(error).startswith((
+                    'native_fault_retained_', 'invalid_joint_feedback_', 'invalid_gripper_feedback_',
+                    'current_pose_outside_native_limits_', 'confirm_both_arms_physically_supported',
+                    'owner_request_expired_before_dispatch', 'arx_owner_lease_lost_new_session_required')):
+                cause['dispatch']='not_sent'
+                if job_id: runtime.jobs[job_id]['dispatch']='not_sent'
+                failure=ApiError(ErrorCode.SAFETY_INTERLOCK,str(error),details=cause)
+                runtime.event('recovery_rejected_before_dispatch',operation='restore_current_hold',
+                              job_id=job_id, error=str(error), diagnostics=cause)
+                raise failure from error
             runtime.faulted=runtime.recovery_requires_inspection=True
-            runtime.event('outcome_unknown',operation='restore_current_hold',error_type=type(error).__name__)
-            raise OutcomeUnknown('restore_current_hold_outcome_unknown_no_retry') from error
-        from .contracts import ExecutionResult
+            runtime.event('outcome_unknown',operation='restore_current_hold',diagnostics=cause)
+            unknown=OutcomeUnknown('restore_current_hold_outcome_unknown_no_retry')
+            unknown.details=cause
+            raise unknown from error
+        if not hold.get('accepted'):
+            # A complete rejection/partial receipt is known. Keep any required
+            # inspection lock, but preserve the per-arm reason instead of
+            # replacing it with a generic unknown-outcome message.
+            if any(row.get('joint_accepted') or row.get('gripper_accepted') for row in hold.get('per_arm',{}).values()):
+                runtime.faulted=runtime.recovery_requires_inspection=True
+            failure=ApiError(ErrorCode.CONTROLLER_FAILED,'current_position_hold_not_accepted',details=hold)
+            runtime.event('execution',operation='restore_current_hold',
+                          result=ExecutionResult(False,0,error=failure))
+            raise failure
         runtime.event('execution',operation='restore_current_hold',
                       result=ExecutionResult(True,0,diagnostics=dict(hold=hold)))
         # Explicit measured-position targets only; no Home or previous target.

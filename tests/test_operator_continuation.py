@@ -12,7 +12,7 @@ from robol2l_deploy.contracts import ExecutionResult
 from robol2l_deploy.errors import ApiError, ErrorCode
 
 
-PROGRAM = dict(kind='program', reason='Measure the scene', source='result = get_robot_state()')
+PROGRAM = dict(kind='program', reason='Measure the scene', source='result = move_to_joints([.1,0,0,0,0,0,0])')
 ASSIST = dict(kind='assist', reason='Prior cross-view center difference needs investigation')
 
 
@@ -105,6 +105,7 @@ class OperatorContinuationTests(unittest.TestCase):
     def test_legacy_confirm_reset_also_records_explicit_continue(self):
         # Legacy experiments predate the automatic retry policy now set by Start.
         self.controller.state.pop('reset_policy', None)
+        self.controller.state.pop('attempt_policy', None)
         self.model.decide.side_effect = [PROGRAM, dict(kind='finish', reason='Mock completion')]
         self.controller.confirm_reset(self.controller.state['session_id'], True, 'Continue', 1)
         self.wait()
@@ -112,7 +113,7 @@ class OperatorContinuationTests(unittest.TestCase):
         self.assertTrue(payload['experiment']['operator_continuation']['applies_to_this_generation'])
         self.assertEqual(payload['experiment']['operator_continuation']['readiness'], 'confirmed')
 
-    def test_automatic_return_does_not_invent_operator_decision(self):
+    def test_return_helper_does_not_invent_operator_decision(self):
         self.assertNotIn('operator_continuation', self.controller.state)
-        self.assertTrue(self.controller._restore_initial(automatic=True))
+        self.assertTrue(self.controller._restore_initial())
         self.assertNotIn('operator_continuation', self.controller.state)
