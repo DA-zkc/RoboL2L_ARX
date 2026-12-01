@@ -24,10 +24,12 @@ class OrbbecBus:
 
 
 class OrbbecSource:
-    def __init__(self, serial, bus, *, trace_directory=None):
+    def __init__(self, serial, bus, *, trace_directory=None, frame_timeout_s=5.):
         self.serial, self.bus = serial, bus
         self.pipe = None
         self.stop_requested = threading.Event()
+        self.disconnected = threading.Event()
+        self.frame_timeout_s = frame_timeout_s
         from ..depth_capture import DepthCapture
         self.depth_capture = None if trace_directory is None else DepthCapture(trace_directory, serial)
 
@@ -35,6 +37,19 @@ class OrbbecSource:
         import pyorbbecsdk as ob
         self.stop_requested.clear()
         pipe = self.bus.pipeline(self.serial)
+        self.disconnected.clear()
+        context = self.bus.context
+        def changed(removed, added):
+            for index in range(removed.get_count()):
+                try:
+                    if removed.get_device_serial_number_by_index(index) == self.serial:
+                        self.disconnected.set()
+                except Exception:
+                    # The frame deadline remains the fallback for SDK versions
+                    # without disconnected-device identity access.
+                    pass
+        if hasattr(context, 'set_device_changed_callback'):
+            context.set_device_changed_callback(changed)
         colors = pipe.get_stream_profile_list(ob.OBSensorType.COLOR_SENSOR)
         depths = pipe.get_stream_profile_list(ob.OBSensorType.DEPTH_SENSOR)
         config = ob.Config()
@@ -68,7 +83,14 @@ class OrbbecSource:
         self.pipe = pipe
 
     def read(self):
+        from ..reliability import camera_error
+        deadline = time.monotonic() + self.frame_timeout_s
         while not self.stop_requested.is_set():
+            if self.disconnected.is_set():
+                raise camera_error(self.serial, 'camera_disconnected')
+            if time.monotonic() >= deadline:
+                raise camera_error(self.serial, 'camera_frame_timeout', timeout=True,
+                                   budget_s=self.frame_timeout_s)
             pair = self.pipe.wait_for_frames(500)
             if pair is None:
                 continue

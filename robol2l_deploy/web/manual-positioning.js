@@ -4,6 +4,7 @@
   const panels = [...document.querySelectorAll('[data-manual-positioning]')];
   const api = '/api/hardware/manual-positioning/';
   let sessionId = '', pending = false, polling = false, state = null, message = '', statusError = '';
+  let returnRequest = null, returnMessage = '';
   const phases = {
     idle: '尚未开始 / Ready', armed: '正在准备 / Preparing',
     countdown: '请去持稳所选机械臂 / Go support the selected arm',
@@ -39,6 +40,18 @@
       if (active && teach.side) select.value = teach.side;
       select.disabled = pending || active;
       panel.querySelector('[data-start]').disabled = pending || !state || !!statusError || active || !!state.blocked_reason;
+      const reset = state?.reset;
+      panel.querySelector('[data-auto-reset]').disabled = pending || !!returnRequest || !!statusError || active ||
+        !!state?.blocked_reason || !reset?.available;
+      const speed = panel.querySelector('[data-reset-speed]');
+      speed.disabled = pending || !!returnRequest || reset?.kind === 'experiment';
+      if (reset?.kind === 'experiment') speed.value = reset.speed_multiplier;
+      panel.querySelector('[data-reset-state]').textContent = returnMessage || (active
+        ? '请先锁定当前位置，再自动复位 / Hold before resetting'
+        : reasons[state?.blocked_reason] || (reset?.available
+          ? reset.kind === 'experiment' ? '回到本实验起点，不续跑程序 / Return to this experiment target only'
+            : '回到保存的固定初始姿态 / Return to the saved fixed pose'
+          : reset?.error || '请先在实验页保存固定初始姿态 / Save a fixed pose in Experiments first'));
       const hold = panel.querySelector('[data-hold]');
       hold.disabled = pending || !active || teach.phase === 'locking';
       hold.textContent = ['armed', 'countdown'].includes(teach.phase)
@@ -58,7 +71,24 @@
   async function refresh() {
     if (polling) return;
     polling = true;
-    try { state = await request(api + 'status'); statusError = ''; }
+    try {
+      const query = returnRequest?.jobId ? '?return_job=' + encodeURIComponent(returnRequest.jobId) : '';
+      state = await request(api + 'status' + query); statusError = '';
+      if (returnRequest) {
+        const reset = state.reset, job = reset?.job;
+        const done = returnRequest.kind === 'fixed'
+          ? job && !['accepted', 'running'].includes(job.status)
+          : reset && !reset.busy;
+        if (done) {
+          const ok = returnRequest.kind === 'fixed'
+            ? job.status === 'completed' && job.result?.result?.ok
+            : reset.status === 'waiting_reset' && reset.receipt?.command_completed;
+          returnMessage = ok ? '复位命令完成，请核对实物位置 / Reset completed; check the physical pose'
+            : '复位未完成，请查看回执 / Reset incomplete: ' + (job?.message_zh || job?.error || reset?.status || '');
+          returnRequest = null;
+        }
+      }
+    }
     catch (error) { statusError = '状态读取失败，请继续持稳；关闭页面不会结束拖动 / Status unavailable; keep supporting. Closing the page does not end guidance. ' + error.message; }
     finally { polling = false; render(); }
   }
@@ -70,15 +100,41 @@
     finally { pending = false; await refresh(); render(); }
   }
   for (const panel of panels) {
-    panel.innerHTML = `<h3>手动摆位与锁位恢复 <small>Manual positioning & hold recovery</small></h3>
-      <p>点击后 10 秒进入重力补偿拖动，利用倒计时去持稳机械臂。无需按住鼠标，无自动结束时限。摆好后点击“锁定当前位置”。<br>Gravity-compensated guidance starts after 10 seconds. Support the arm during the countdown. No held key or time limit; click Hold when finished.</p>
-      <div class="actions"><label>机械臂 / Arm <select><option value="left">左臂 / Left</option><option value="right">右臂 / Right</option></select></label>
-      <button type="button" class="primary" data-start disabled>10 秒后手动摆位 / Guide after 10 s</button>
+    panel.innerHTML = `<div class="section-heading"><h3>摆位与复位 <small>Position & reset</small></h3></div>
+      <div class="positioning-grid"><div class="manual-guide-controls"><h4>手动摆位 <small>Manual guidance</small></h4>
+      <p>点击后 10 秒开始拖动，摆好后锁定。<small>Guide after the countdown, then hold.</small></p>
+      <label>机械臂 / Arm <select><option value="left">左臂 / Left</option><option value="right">右臂 / Right</option></select></label>
+      <div class="actions"><button type="button" class="primary" data-start disabled>10 秒后手动摆位 / Guide after 10 s</button>
       <button type="button" data-hold disabled>锁定当前位置 / Hold current position</button></div>
       <p data-state role="status" aria-live="polite"></p><p data-feedback role="status"></p>
       <div class="actions"><button type="button" data-recover="recheck-hold" hidden>复验当前位置锁位 / Recheck hold</button>
-      <button type="button" data-recover="acknowledge-parked" hidden>确认已支撑并复查 / Review supported arms</button></div>
-      <p>切换页面不结束拖动；锁位后程序运动保持关闭。 / Changing pages keeps guidance active; program motion stays disabled after hold.</p>`;
+      <button type="button" data-recover="acknowledge-parked" hidden>确认已支撑并复查 / Review supported arms</button></div></div>
+      <div class="manual-reset-controls"><h4>自动复位 <small>Auto reset</small></h4>
+      <p>返回保存的臂爪状态，不开始实验。<small>Restore saved arm and gripper targets only.</small></p>
+      <div class="actions"><button type="button" class="primary" data-auto-reset disabled>自动复位 / Auto reset</button></div>
+      <p data-reset-state role="status" aria-live="polite"></p>
+      <details class="exp-inline-options"><summary>复位速度 <small>Reset speed</small></summary><label>速度系数 / Multiplier <input data-reset-speed type="number" min="0" step="0.05" value="0.1"></label></details></div></div>
+      <details class="exp-inline-options"><summary>摆位与复位说明 <small>Positioning guide</small></summary>
+      <p>利用倒计时去持稳所选机械臂；无需按住按钮，没有自动结束时限。切换页面不会结束拖动，完成后点击锁定当前位置。<small>Support the selected arm during the countdown. Guidance continues until Hold, including across page changes.</small></p>
+      <p>自动复位恢复保存的双臂和夹爪目标；物品仍需手动整理。速度使用输入系数 × 默认倍率，未结束实验沿用其冻结倍率。<small>Arrange props manually. Reset uses multiplier × default speed; active experiments retain their frozen setting.</small></p></details>`;
+    panel.querySelector('[data-auto-reset]').onclick = async () => {
+      if (panel.querySelector('[data-auto-reset]').disabled || pending || returnRequest) return;
+      const reset = state.reset;
+      pending = true; returnMessage = '正在提交复位 / Requesting reset'; render();
+      try {
+        if (reset.kind === 'experiment') {
+          await request('/api/hardware/experiment/return', {session_id:reset.session_id, confirmed:true});
+          returnRequest = {kind:'experiment'};
+        } else {
+          const job = await request('/api/hardware/experiment/fixed-initial-return', {
+            confirmed:true, request_id:'manual-reset-' + crypto.randomUUID(), profile_id:reset.profile_id,
+            speed_multiplier:Number(panel.querySelector('[data-reset-speed]').value)});
+          returnRequest = {kind:'fixed', jobId:job.id};
+        }
+        returnMessage = '正在自动复位，请留意机械臂 / Resetting; watch the arms';
+      } catch (error) { returnMessage = error.message; }
+      finally { pending = false; await refresh(); render(); }
+    };
     panel.querySelector('[data-start]').onclick = () => act('start', {side: panel.querySelector('select').value});
     panel.querySelector('[data-hold]').onclick = () => act('hold', {});
     for (const button of panel.querySelectorAll('[data-recover]')) button.onclick = () => {

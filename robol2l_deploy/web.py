@@ -12,11 +12,13 @@ from .runtime import public
 ASSETS=Path(__file__).with_name('web')
 
 def hardware_handler(base,runtime,model_config=None,cap_controller=None,experiment_root=None):
+    runtime.start_health_monitor()
     from .cap.session import CapController
     cap = cap_controller or CapController(runtime)
     from .operator import OperatorConsole
     operator = OperatorConsole(runtime, cap)
     control_lock = threading.RLock()
+    model_test_lock = threading.Lock()
     from .cap.experiment import ExperimentController
     from .cap.experiment_models import ModelProfiles
     from .cap.skills import SkillLibrary
@@ -36,6 +38,10 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
     from .arx_gripper_calibration import GripperCalibration
     hands = GripperCalibration(runtime)
     calibration_assets = {'/hardware/calibration': ('calibration.html', 'text/html'),
+                          '/device-health.js': ('device-health.js', 'text/javascript'),
+                          '/device-health.css': ('device-health.css', 'text/css'),
+                          '/emergency-stop.js': ('emergency-stop.js', 'text/javascript'),
+                          '/emergency-stop.css': ('emergency-stop.css', 'text/css'),
                           '/manual-positioning.js': ('manual-positioning.js', 'text/javascript'),
                           '/arx-calibration.js': ('calibration.js', 'text/javascript'),
                           '/arx-calibration.css': ('calibration.css', 'text/css')}
@@ -99,6 +105,14 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
             for path in (runtime.directory/group).glob('*/*')
             if path.is_file() and path.suffix in ('.png','.npz','.json')],
             key=lambda p:p.stat().st_mtime,reverse=True)[:120]
+    def recovery_proxy(method, body=None):
+        import requests
+        with requests.Session() as client:
+            client.trust_env = False
+            url=os.environ.get('ROBOL2L_LAUNCHER_URL','http://127.0.0.1:8770')+'/api/launcher/recovery'
+            response=client.request(method,url,json=body,headers={'X-Console-Request':'1'},timeout=5.)
+            response.raise_for_status()
+            return response.json()
     class Handler(base):
         def do_GET(self):
             parsed=urlparse(self.path);route=parsed.path
@@ -109,6 +123,15 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                 if route in calibration_assets:
                     name, kind = calibration_assets[route]
                     return self.send(200, (ASSETS / name).read_bytes(), kind)
+                if route == '/api/hardware/emergency-stop':
+                    return self.send(200, dict(runtime.emergency_status(),
+                                              session_id=os.environ.get('ROBOL2L_MANAGED_SESSION')))
+                if route == '/api/hardware/health':
+                    return self.send(200, dict(public(runtime.health_snapshot()),
+                                              task_busy=experiment.busy() or bool(cap.thread and cap.thread.is_alive()),
+                                              session_id=os.environ.get('ROBOL2L_MANAGED_SESSION')))
+                if route == '/api/hardware/recovery':
+                    return self.send(200,recovery_proxy('GET'))
                 if route == '/api/hardware/calibration/status':
                     require_arx()
                     return self.send(200, dict(session=calibration.status(), teach=teach.status(),
@@ -123,7 +146,26 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                     owner = getattr(runtime.adapter, 'owner_client', None)
                     if not reason and owner and getattr(owner, 'manual_positioning_version', 0) < 1:
                         reason = 'manual_positioning_requires_owner_maintenance_update'
-                    return self.send(200, dict(teach=teach.status(), blocked_reason=reason))
+                    with experiment.lock:
+                        current = experiment.state or {}
+                        reset = dict(kind='experiment' if experiment.active() else 'fixed',
+                                     session_id=current.get('session_id'), status=current.get('status'),
+                                     busy=experiment.busy(), speed_multiplier=current.get('speed_factor', 1.), available=False)
+                        if experiment.active():
+                            reset['available'] = bool(current.get('initial')) and current.get('status') in (
+                                'waiting_reset', 'waiting_operator', 'paused', 'interrupted', 'error')
+                            reset['receipt'] = next((v for v in reversed(current.get('interventions', []))
+                                                     if v.get('kind') == 'arm_return_result'), None)
+                        else:
+                            try:
+                                profile = experiment.fixed_initial_pose.load()
+                                reset.update(available=bool(profile), profile_id=profile['id'] if profile else None)
+                            except (ValueError, KeyError, TypeError):
+                                reset['error'] = '固定初始姿态不可用，请重新保存 / Fixed pose unavailable'
+                        job_id = parse_qs(parsed.query).get('return_job', [''])[0]
+                        if job_id:
+                            reset['job'] = public(runtime.jobs.get(job_id))
+                    return self.send(200, dict(teach=teach.status(), blocked_reason=reason, reset=reset))
                 if route == '/api/hardware/calibration/report':
                     require_arx()
                     state = calibration.checked(parse_qs(parsed.query)['id'][0])
@@ -184,7 +226,8 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                     backend=runtime.adapter.describe().get('robot_backend','mock'),
                     busy=runtime.describe()['busy'],closed=runtime.closed,
                     hardware_lifecycle=(runtime.adapter.hardware_lifecycle() if hasattr(runtime.adapter,'hardware_lifecycle') else None),
-                    cap_running=bool((cap.thread and cap.thread.is_alive()) or experiment.active())))
+                    cap_running=bool((cap.thread and cap.thread.is_alive()) or
+                                     (experiment.active() and not runtime.recovery_prepared))))
                 if route=='/api/hardware/evidence':
                     path=runtime.directory/'events.jsonl'
                     events=[json.loads(line) for line in path.read_text().splitlines()[-100:]] if path.exists() else []
@@ -233,11 +276,96 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
             session_id=os.environ.get('ROBOL2L_MANAGED_SESSION')
             if session_id and self.headers.get('X-Session-Id')!=session_id:
                 return self.send(409,{'error':'session_changed; reopen the control panel'})
+            if route == '/api/hardware/cancel':
+                try:
+                    body=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))))
+                    if body != {}: raise ValueError('invalid_cancel_request')
+                    experiment.stop.set()
+                    if cap.session: cap.session.stop.set()
+                    runtime.paused=True
+                    runtime.request_execution_abort()
+                    return self.send(202,dict(cancel_requested=True,health=runtime.health_snapshot()))
+                except Exception as error:return self.send(409,{'error':str(error)})
+            if route == '/api/hardware/emergency-stop':
+                # Dedicated path: never wait behind the ordinary control lock,
+                # an executing program, model generation, or camera acquisition.
+                try:
+                    body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))))
+                    if body != {}:
+                        raise ValueError('invalid_software_stop_request')
+                    experiment.stop.set()
+                    if cap.session:
+                        cap.session.stop.set()
+                    # Cancel an outstanding teaching countdown without waiting
+                    # for its worker; owner latch rejects a racing gravity request.
+                    teach.released = True
+                    result = runtime.emergency_stop()
+                    # Wake a key-mode waiter only after dispatch has been stopped.
+                    if teach.lock.acquire(False):
+                        try:
+                            teach.lock.notify_all()
+                        finally:
+                            teach.lock.release()
+                    return self.send(200, public(result))
+                except Exception as error:
+                    return self.send(409, {'error': str(error)})
+            # A model probe never holds the robot control lock or changes the
+            # experiment. In particular, it must not delay Pause or Stop.
+            if route == '/api/hardware/experiment/test-api':
+                if not model_test_lock.acquire(blocking=False):
+                    return self.send(409, {'error': 'model_test_busy'})
+                try:
+                    length = int(self.headers.get('Content-Length', '0'))
+                    if not 0 < length <= 4096:
+                        raise ValueError('invalid_body_size')
+                    result = profiles.test_api(json.loads(self.rfile.read(length)))
+                    return self.send(200, result)
+                except (ValueError, TypeError):
+                    return self.send(400, {'error': 'invalid_model_test'})
+                finally:
+                    model_test_lock.release()
             control_lock.acquire()
             try:
                 length=int(self.headers.get('Content-Length','0'))
                 if length<=0:raise ValueError('invalid_body_size')
                 body=json.loads(self.rfile.read(length))
+                if route == '/api/hardware/experiment/summary' and set(body) == {'session_id','summary'}:
+                    # Archive annotation is independent of robot/control state.
+                    return self.send(200, experiment.set_operator_summary(**body))
+                if route == '/api/hardware/recovery':
+                    if set(body)-{'request_id','hardware_supported','inspection_confirmed'}:raise ValueError('invalid_recovery_request')
+                    return self.send(202,recovery_proxy('POST',body))
+                if route == '/api/hardware/recovery/prepare' and body == {}:
+                    if runtime.describe()['busy'] or experiment.busy() or teach.token:
+                        raise ValueError('cancel_active_operation_before_recovery')
+                    runtime.paused=True
+                    runtime.request_execution_abort()
+                    runtime.allow_motion=False
+                    runtime.adapter.allow_motion=False
+                    experiment.stop.set()
+                    if experiment.active():
+                        experiment.save('interrupted',reason='operator_requested_device_recovery')
+                    runtime.recovery_prepared=True
+                    return self.send(200,dict(prepared=True,resumes=False))
+                if route == '/api/hardware/recovery/devices':
+                    from .recovery import recover_devices
+                    if set(body) != {'request_id','restore_hold','hardware_supported','inspection_confirmed'}:
+                        raise ValueError('invalid_recovery_request')
+                    if any(type(body[k]) is not bool for k in ['restore_hold','hardware_supported','inspection_confirmed']):
+                        raise ValueError('invalid_recovery_request')
+                    if experiment.busy() or teach.token: raise ValueError('station_busy')
+                    abort_generation=runtime._abort_generation
+                    def recover(args):
+                        with runtime.operation('device_recovery'):
+                            return recover_devices(runtime,expected_abort_generation=abort_generation,**args)
+                    return self.send(202,runtime._submit(body['request_id'],'device_recovery',
+                        {k:body[k] for k in ['restore_hold','hardware_supported','inspection_confirmed']},invoke=recover))
+                if route == '/api/hardware/emergency-stop/release':
+                    if set(body) != {'confirmed', 'expected_stop_id'} or body['confirmed'] is not True:
+                        raise ValueError('operator_stop_release_confirmation_required')
+                    if experiment.busy() or (cap.thread and cap.thread.is_alive()) or teach.token:
+                        raise ValueError('stop_release_wait_for_workers')
+                    return self.send(200, public(runtime.release_emergency_stop(True, body['expected_stop_id'])))
                 if route.startswith('/api/hardware/manual-positioning/'):
                     require_arx()
                     action = route.rsplit('/', 1)[-1]
@@ -291,6 +419,11 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                 if route.startswith('/api/hardware/calibration/'):
                     require_arx()
                     action = route.rsplit('/', 1)[-1]
+                    if action == 'auto-cancel' and set(body) == {'id'}:
+                        calibration.checked(body['id'])
+                        if teach.mode != 'auto_capture':
+                            raise ValueError('no_automatic_capture_active')
+                        return self.send(200, teach.hold())
                     if action in ('heartbeat', 'release') and set(body) == {'token'}:
                         teach.signal(body['token'], action == 'release')
                         return self.send(200, teach.status())
@@ -313,10 +446,21 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                                 raise ValueError('station_faulted_or_paused')
                             # Start the key worker only after releasing this preflight lease.
                             value = None
+                        elif action == 'auto-start' and set(body) == {'side', 'id', 'window_s', 'joint_range_rad'}:
+                            from .arx_calibration_auto import settings
+                            calibration.checked(body['id'])
+                            settings(body['window_s'], body['joint_range_rad'])
+                            if runtime.faulted or runtime.paused or runtime.emergency_stopped:
+                                raise ValueError('station_faulted_or_paused')
+                            value = None
                         else:
                             raise ValueError('invalid_calibration_request')
                     if action == 'prepare':
                         value = teach.prepare(body['side'])
+                    elif action == 'auto-start':
+                        side, batch = body['side'], body['id']
+                        value = teach.prepare(side, auto_config={k: body[k] for k in ('window_s', 'joint_range_rad')},
+                            auto_capture=lambda context, cancelled: calibration.capture_automatic(side, batch, context, cancelled))
                     return self.send(200, value)
                 if teach.token and route != '/api/hardware/pause':
                     raise ValueError('手动摆位中，请先锁定当前位置 / Finish manual positioning first')
@@ -327,6 +471,13 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                     action=route.rsplit('/',1)[-1]
                     with control_lock:
                         operator.idle()
+                        if action == 'fixed-initial-capture' and body == {'confirmed': True}:
+                            if experiment.active():raise ValueError('end_experiment_before_changing_initial_pose')
+                            return self.send(200, experiment.fixed_initial_pose.capture())
+                        if action == 'fixed-initial-return' and set(body) == {'confirmed','request_id','profile_id','speed_multiplier'} and body['confirmed'] is True:
+                            if experiment.active():raise ValueError('end_experiment_before_fixed_initial_return')
+                            return self.send(202, experiment.fixed_initial_pose.submit_return(
+                                body['request_id'], body['profile_id'], body['speed_multiplier']))
                         if action=='settings':
                             if experiment.active():raise ValueError('end_experiment_before_changing_model')
                             settings=profiles.save(body)
@@ -337,12 +488,15 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                             settings=profiles.delete(body)
                             runtime.event('experiment_model_profile_deleted',settings=settings)
                             return self.send(200,settings)
-                        if action=='skills' and set(body)=={'name','archive_base64'}:
+                        if action=='skills' and set(body) in ({'name','archive_base64'}, {'markdown_files'}):
                             if experiment.active():raise ValueError('end_experiment_before_changing_skills')
-                            import base64,binascii
-                            try:data=base64.b64decode(body['archive_base64'],validate=True)
-                            except (binascii.Error,ValueError):raise ValueError('invalid_skill_library_upload')
-                            value=skills.install(body['name'],data)
+                            if 'markdown_files' in body:
+                                value=skills.install_markdown(body['markdown_files'])
+                            else:
+                                import base64,binascii
+                                try:data=base64.b64decode(body['archive_base64'],validate=True)
+                                except (binascii.Error,ValueError):raise ValueError('invalid_skill_library_upload')
+                                value=skills.install(body['name'],data)
                             runtime.event('experiment_skill_library_installed',
                                           name=value['name'],file_count=value['file_count'],bytes=value['bytes'])
                             return self.send(200,value)
@@ -379,6 +533,8 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                         if action=='start' and set(body)<={'goal','criteria','confirmed','speed_factor','record_cameras'} and {'goal','criteria','confirmed'}<=set(body):
                             if runtime.describe()['busy']:raise ValueError('station_busy')
                             return self.send(202,experiment.start(**body))
+                        if action=='replay' and set(body)=={'session_id','version','confirmed','expected_attempt','expected_replays','record_global'}:
+                            return self.send(202,experiment.replay_version(**body))
                         if action=='authorize-reset' and set(body)=={'session_id','confirmed','note','expected_attempt'}:
                             if runtime.describe()['busy']:raise ValueError('station_busy')
                             return self.send(202,experiment.authorize_reset(**body))
@@ -421,7 +577,8 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                 if (route=='/api/hardware/session/end' and body.get('confirmed') is True
                         and set(body) <= {'confirmed','hardware_supported'}):
                     with control_lock:
-                        if experiment.active():raise ValueError('end_experiment_before_disconnecting')
+                        if experiment.active() and not runtime.recovery_prepared:
+                            raise ValueError('end_experiment_before_disconnecting')
                         operator.idle()
                         with runtime.lease():
                             supported=body.get('hardware_supported') is True

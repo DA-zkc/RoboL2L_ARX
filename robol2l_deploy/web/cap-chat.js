@@ -12,6 +12,58 @@
     const box = el('details', 'chat-detail'); box.open = open;
     box.append(el('summary', '', title), el('pre', '', pretty(content))); parent.append(box);
   };
+  // Presentation only: retain the original diagnostic and never change Runtime state.
+  const rawError = value => {
+    if (value == null) return '';
+    if (typeof value === 'string') return value;
+    return String(value.message || value.error || value.message_zh || value.code || pretty(value));
+  };
+  const commonErrorText = value => {
+    const text = rawError(value);
+    const has = code => new RegExp('(^|[^a-zA-Z0-9_])' + code + '(?=$|[^a-zA-Z0-9_])', 'i').test(text)
+      || value?.code === code;
+    if (has('arx_fault_or_offline')) {
+      const sides = [...text.matchAll(/(?:^|[:;\s])(?:arm[=:]\s*)?(left|right)(?=[:;\s]|$)/gi)]
+        .map(match => match[1].toLowerCase());
+      const left = sides.includes('left'), right = sides.includes('right');
+      const zh = left && right ? '左右臂' : left ? '左臂' : right ? '右臂' : '机械臂';
+      const en = left && right ? 'Both arms' : left ? 'Left arm' : right ? 'Right arm' : 'The arm';
+      return `${zh}反馈异常或连接不可用，暂时无法继续操作。请查看详细反馈，确认是设备故障还是掉线。 / ${en}: fault reported or connection unavailable. Check detailed feedback to identify the cause.`;
+    }
+    const rules=[
+      ['Connection to FCI refused','请在 Franka Desk 开启 FCI，再点重新连接。 / Enable FCI in Desk, then reconnect.'],
+      ['session_changed','连接已切换，请重新打开面板。 / Connection changed; reopen the panel.'],
+      ['Failed to fetch','连接已断开。点击上方连接入口重新进入。 / Disconnected; use the Connection link above.'],
+      ['station_busy','正在处理上一项操作，请稍候。 / An operation is still running.'],
+      ['invalid_api_key_env','环境变量名只能包含英文字母、数字和下划线，且不能以数字开头。 / Use letters, digits and underscores; do not start with a digit.'],
+      ['station_faulted_or_paused','当前已暂停或出现控制故障，请查看状态。 / Paused or controller fault; check status.'],
+      ['gripper_sweep_collision','夹爪开合规划预测模型相交；本次未发送动作。 / Predicted geometry intersection; no command sent.'],
+      ['planning_collision_predicted','路径规划预测模型相交；本次未发送动作，具体部件与模型距离见反馈。 / Predicted geometry intersection; see planning evidence.'],
+      ['Collision/clearance violation at path fraction','路径规划预测模型相交；本次未发送动作。 / Predicted geometry intersection; no command sent.'],
+      ['library_curve_collision','轨迹规划预测模型相交；本次未发送动作。 / Predicted trajectory intersection; no command sent.'],
+      ['gripper_target_not_reached','夹爪未到达目标宽度；目标、实测值和偏差见详情。 / Gripper target not reached; see measurements.'],
+      ['Provider unavailable','感知服务未连接，请查看服务状态。 / Perception service unavailable.'],
+      ['IK did not reach','IK 未找到可达的关节姿态，请调整目标。 / IK could not reach the requested pose.'],
+      ['tuple index out of range','没有这个编号的识别结果，请先识别目标。 / No such candidate; detect an object first.'],
+      ['realtime_prerequisites_missing','实时控制环境未就绪。 / Realtime control is unavailable.']
+    ];
+
+    for (const [key, label] of rules) if (text.includes(key)) return label;
+    const categories = {
+      outcome_unknown: '无法确认上次动作的执行结果，请先核对实际状态。 / The previous action outcome is unknown; check the physical state first.',
+      safety_interlock: '当前设备状态不允许此操作，请查看详细反馈。 / The current device state prevents this operation; check the detailed feedback.',
+      no_segmentation: '未识别到符合描述的目标，请检查画面或调整目标描述。 / No matching object found; check the image or description.',
+      ik_unreachable: '未找到到达目标的关节姿态，请检查目标位置与朝向。 / No joint pose found for this target; check its position and orientation.',
+      ik_failed: '关节姿态求解未成功，请查看目标与求解反馈。 / Inverse kinematics failed; check the target and solver feedback.',
+      planning_failed: '未能生成运动路径，请查看规划反馈。 / Motion planning failed; check the planning feedback.',
+      goal_tolerance_not_met: '反馈位置与目标仍有偏差，未满足本次调用的到位要求。 / The measured position did not meet this call’s target tolerance.',
+      provider_unavailable: '所需服务暂不可用，请查看服务连接状态。 / A required service is unavailable; check its connection.',
+      stale_plan: '当前运动计划已失效，需要重新规划。 / This motion plan is stale; generate a new plan.',
+      unsupported: '当前设备或服务不支持此操作。 / This operation is not supported by the current device or service.'
+    };
+    for (const [code, label] of Object.entries(categories)) if (has(code)) return label;
+    return null;
+  };
   const errorText = value => {
     const labels = {
       model_assistance_protocol_error:'模型协助请求格式错误：未提供有效的外部问题类别与证据。不是运动授权失败；请检查模型输出。 / Invalid assistance decision: missing external-problem type or evidence. This is not a motion authorization failure.',
@@ -34,12 +86,31 @@
       confirm_initial_scene_before_first_attempt:'已冻结初始状态，等你确认场景后再写第一版。 / Initial state frozen; confirm the scene and the first version gets written.',
       reset_confirmed:'复位已确认。 / Reset confirmed.'
     };
-    return value?.message_zh || labels[value?.message] || value?.message || pretty(value);
+    const raw = rawError(value);
+    if (!raw) return '';
+    return value?.message_zh || labels[raw] || commonErrorText(value)
+      || (/[\u4e00-\u9fff]/.test(raw) && !/[a-z]+_[a-z_]+/.test(raw) ? raw
+        : '操作未完成，请查看下方原始报错以定位原因。 / The operation did not complete; see the original error below.');
   };
+  const renderError = (node, value, summary = '') => {
+    const raw = rawError(value);
+    node.replaceChildren();
+    node.hidden = !raw && !summary;
+    if (node.hidden) return node;
+    node.append(el('span', 'error-explanation', summary || errorText(value)));
+    if (raw) {
+      const detail = el('small', 'error-original');
+      detail.append(el('span', 'error-original-label', '原始报错 / Original error'),
+        el('span', 'error-original-text', raw));
+      node.append(detail);
+    }
+    return node;
+  };
+  const errorNode = value => renderError(el('p', 'chat-error'), value);
   /* Execution receipts: one card per public API call, with the failing line. */
   function feedbackBody(body, value) {
     const feedback = value || {};
-    if (feedback.error) body.append(el('p', 'chat-error', errorText(feedback.error)));
+    if (feedback.error) body.append(errorNode(feedback.error));
     if (feedback.key_results) fold(body, '定位、几何与IK结果 / Localization, geometry & IK results', feedback.key_results);
     const calls = feedback.calls || [];
     if (calls.length) {
@@ -51,7 +122,7 @@
         const label = `${call.ok ? '✓' : '!'} ${call.tool} · ${call.line ? '第 ' + call.line + ' 行 / line ' + call.line + ' · ' : ''}${call.ok ? '返回成功 / OK' : '失败 / Failed'}${speed}`;
         box.append(el('summary', '', label));
         const error = call.output?.error || call.error;
-        if (error) box.append(el('p', 'chat-error', errorText(error)));
+        if (error) box.append(errorNode(error));
         fold(box, '调用参数 / Arguments', call.inputs || {});
         fold(box, '返回结果 / Returned value', call.output ?? call.error);
         list.append(box);
@@ -64,7 +135,7 @@
     return body;
   }
   /* Shared with the experiment panel so both views read receipts identically. */
-  window.capRender = {el, fold, pretty, errorText, feedbackBody};
+  window.capRender = {el, fold, pretty, errorText, renderError, errorNode, feedbackBody};
   function fill(body, role, data) {
     body.replaceChildren();
     if (role === 'input') {
@@ -118,7 +189,7 @@ input:'我们提供的信息 / Context', ai:row.kind === 'assist' ? 'AI 请求�
         if (!details.has(token)) details.set(token, request(`cap/turn?session=${encodeURIComponent(cap.session_id)}&turn=${row.turn}`));
         const data = await details.get(token); fill(body, role, data); loaded = true;
       } catch (error) {
-        details.delete(token); body.replaceChildren(el('p', 'chat-error', error.message));
+        details.delete(token); body.replaceChildren(errorNode(error));
         const retry = el('button', '', '重新加载记录 / Reload record'); retry.onclick = () => load(); body.append(retry);
       } finally { loading = false; }
     }

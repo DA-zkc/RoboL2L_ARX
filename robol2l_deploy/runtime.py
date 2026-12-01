@@ -65,6 +65,18 @@ class StationRuntime:
         self.physical_session = None
         self.paused = False; self.faulted = False; self.closed = False
         self._execution_abort = threading.Event()
+        self._abort_generation = 0
+        self._cancel_lock = threading.Lock()
+        self._emergency_stopped = False
+        self.stop_receipt = None
+        self._stop_lock = threading.Lock()
+        self._health_stop = threading.Event()
+        self._health_thread = None
+        self._device_health = {}
+        self.active_operation = None
+        self.last_operation = None
+        self.data_fault = None
+        self.recovery_prepared = False
         self.connection = dict(status='not_connected', robot_state=None, cameras={})
         self.last_execution = None
         self.home_path = self.directory / "home.json"
@@ -158,6 +170,7 @@ class StationRuntime:
             self.last_execution.update(error=message,error_zh=chinese_error(message),diagnostics=last_unknown_details)
             if motion_not_started(last_unknown_details):
                 self.last_execution.update(accuracy=None,can_continue=not self.faulted,result_ok=False)
+        self.recovery_requires_inspection = self.faulted
         self._persist()
         configuration = self.adapter.configuration() if hasattr(self.adapter,'configuration') else self.adapter.describe()
         self.event('session_open', capabilities=self.describe(), configuration_binding=self.adapter.binding(), configuration=configuration)
@@ -207,17 +220,160 @@ class StationRuntime:
         with self.lease():
             self._local.owner = True
             self._local.stop_requested = should_stop
+            self._local.program = True
             self._execution_abort.clear()
             try:
                 yield
             finally:
                 self._local.stop_requested = None
+                self._local.program = False
                 self._local.owner = False
 
     def request_execution_abort(self):
         """Explicit experiment End, distinct from dispatch-boundary Pause."""
-        self._execution_abort.set()
+        self._signal_abort()
         self.event('operator_execution_abort_requested')
+
+    def _signal_abort(self):
+        with self._cancel_lock:
+            self._execution_abort.set()
+            self._abort_generation += 1
+
+    def cancelled(self):
+        callback = getattr(self._local, 'stop_requested', None)
+        return self.closed or self._execution_abort.is_set() or bool(callback and callback())
+
+    @contextmanager
+    def operation(self, name):
+        previous = self.active_operation
+        row = dict(id=uuid4().hex, name=name, started_s=time.time(), phase='running',
+                   job_id=getattr(self._local, 'job', None))
+        self.active_operation = row
+        try:
+            yield row
+            row.update(phase='completed', finished_s=time.time())
+        except BaseException as error:
+            row.update(phase='failed', finished_s=time.time(), error=public(error)
+                       if isinstance(error, ApiError) else str(error))
+            raise
+        finally:
+            self.last_operation = dict(row)
+            self.active_operation = previous
+
+    def operation_progress(self, **progress):
+        if self.active_operation is not None:
+            self.active_operation.update(progress, progress_s=time.time())
+
+    def _read_failure(self, error, operation):
+        now = time.time()
+        details = public(error) if isinstance(error, ApiError) else dict(message=str(error))
+        self.connection.update(status='error', error=str(error), error_details=details,
+                               failed_at_s=now, state_stale=True)
+        raw = error.details if isinstance(error, ApiError) else {}
+        native = bool(raw.get('fault') or raw.get('offline_joints') or
+                      any(v.get('fault') or v.get('offline_joints') for v in raw.get('per_arm', {}).values()))
+        if native: self.faulted = True
+        if operation == 'get_observation' and not native:
+            self.data_fault = dict(operation=operation, error=details, occurred_s=now)
+        if native or getattr(self._local, 'program', False):
+            self._execution_abort.set()
+            self.allow_motion = False
+            if self.physical_session: self.physical_session.active = False
+            if getattr(self._local, 'program', False): self.paused = True
+        self.event('device_read_failed', operation=operation, error=details, native_fault=native)
+
+    def start_health_monitor(self):
+        if self._health_thread or not getattr(self.adapter, 'owner_client', None): return
+        def monitor():
+            previous = None
+            previous_cameras = None
+            while not self._health_stop.is_set():
+                try:
+                    value = self.adapter.owner_client.read_health()
+                    value['received_s'] = time.time()
+                    self._device_health = value
+                    if value.get('native_fault'):
+                        self.faulted = True
+                        self.allow_motion = False
+                        self._execution_abort.set()
+                        if self.physical_session: self.physical_session.active = False
+                    signature = json.dumps({s: [a.get('state'), a.get('fault'), a.get('offline')]
+                                            for s,a in value.get('arms', {}).items()}, sort_keys=True)
+                    if signature != previous:
+                        try: self.event('device_health_changed', health=value)
+                        except OSError as error: value['journal_error'] = str(error)
+                        previous = signature
+                except Exception as error:
+                    self._device_health = dict(available=False, state='unknown', error=str(error),
+                                              received_s=time.time())
+                try:
+                    cameras = self.health_snapshot()['cameras']
+                    signature = tuple((name, row['phase'], row['generation']) for name,row in cameras.items())
+                    if signature != previous_cameras:
+                        self.event('camera_health_changed', cameras=cameras)
+                        previous_cameras = signature
+                except Exception as error:
+                    self._device_health['journal_error'] = str(error)
+                self._health_stop.wait(.5)
+        self._health_thread = threading.Thread(target=monitor, daemon=True, name='runtime-health')
+        self._health_thread.start()
+
+    def health_snapshot(self):
+        from .reliability import IOBudgets
+        budgets = getattr(self.adapter, 'io_budgets', IOBudgets())
+        value = dict(self._device_health)
+        stamp = value.get('checked_at_s')
+        age = None if stamp is None else max(0., time.time()-stamp)
+        value.update(age_s=age, stale=age is None or age > budgets.health_stale_s)
+        value['client_lost'] = bool(getattr(getattr(self.adapter, 'owner_client', None), 'lost', False))
+        if value['stale']: value['available'] = False
+        cameras = {name: owner.status() for name,owner in getattr(self.adapter, 'cameras', {}).items()
+                   if hasattr(owner, 'status')}
+        return dict(version=1, robot=value, cameras=cameras, data_fault=self.data_fault,
+                    active_operation=dict(self.active_operation) if self.active_operation else None,
+                    last_operation=self.last_operation, checked_at_s=time.time(),
+                    recovery_supported=True, recovery_requires_inspection=self.recovery_requires_inspection,
+                    busy=self._gate.locked(), paused=self.paused, faulted=self.faulted)
+
+    @property
+    def emergency_stopped(self):
+        return self._emergency_stopped or bool(getattr(self.adapter, 'emergency_stopped', False))
+
+    def emergency_status(self):
+        return public(dict(supported=bool(getattr(self.adapter, 'supports_emergency_stop', False)),
+                    latched=self.emergency_stopped, receipt=self.stop_receipt or
+                    getattr(getattr(self.adapter, 'owner_client', None), 'stop_receipt', None)))
+
+    def emergency_stop(self):
+        # No runtime lease, program lock, model wait or disk IO before signalling.
+        self._emergency_stopped = True
+        self.paused = True
+        self.allow_motion = False
+        self._signal_abort()
+        if self.physical_session:
+            self.physical_session.active = False
+        with self._stop_lock:
+            self._emergency_stopped = True
+            try:
+                self.stop_receipt = self.adapter.emergency_stop()
+            except Exception as error:
+                self.stop_receipt = dict(targets_accepted=False, hold_verified=False,
+                                         error=str(error), outcome='unconfirmed')
+            self.event('operator_software_stop', receipt=self.stop_receipt)
+            return self.emergency_status()
+
+    def release_emergency_stop(self, confirmed, expected_stop_id):
+        if confirmed is not True:
+            raise ValueError('operator_stop_release_confirmation_required')
+        # No executing program may survive release and resume its old commands.
+        with self.lease(), self._stop_lock:
+            self.adapter.release_emergency_stop(expected_stop_id)
+            self._emergency_stopped = False
+            self.allow_motion = False
+            self.paused = True
+            self._execution_abort.clear()
+            self.event('operator_software_stop_released')
+            return self.emergency_status()
 
     def describe(self):
         operations = ['get_robot_state','get_observation','solve_ik','plan_motion','plan_synchronized_motion',
@@ -227,6 +383,7 @@ class StationRuntime:
         capabilities = self.adapter.describe()
         arx = capabilities.get('embodiment') in ('arx_x5_2023', 'arx_x5_2023_dual')
         return dict(capabilities, motion_enabled=self.allow_motion, paused=self.paused,
+                    software_stop=self.emergency_status(),
                     execution_abort_supported=bool(getattr(self.adapter, 'supports_execution_abort', False)),
                     physical_session=self.physical_session.describe() if self.physical_session else None,
                     faulted=self.faulted, busy=self._gate.locked(),
@@ -245,24 +402,27 @@ class StationRuntime:
             try:
                 state = self.adapter.get_robot_state()
             except Exception as error:
-                self.connection.update(status='error', error=str(error),
-                    error_details=public(error) if isinstance(error,ApiError) else None)
+                self._read_failure(error, 'get_robot_state')
                 raise
             self.connection.update(status='state_read', error=None,
-                robot_state=public(state), checked_at_s=time.time())
+                error_details=None, state_stale=False, robot_state=public(state), checked_at_s=time.time())
             self._capture_home(state)
             audit = getattr(self._local, 'motion_audit', None)
             if audit is not None: audit.sample(state)
             return state
 
     def get_observation(self, camera_names=None):
-        with self.lease():
+        with self.lease(), self.operation('get_observation'):
             self.connection.update(status='connecting', error=None)
             try:
-                obs = self.adapter.get_observation(camera_names)
+                if getattr(self.adapter, 'observation_context_supported', False):
+                    obs = self.adapter.get_observation(camera_names, cancel=self.cancelled,
+                                                       progress=self.operation_progress)
+                else: obs = self.adapter.get_observation(camera_names)
             except Exception as error:
-                self.connection.update(status='error', error=str(error))
+                self._read_failure(error, 'get_observation')
                 raise
+            self.data_fault = None
             audit = getattr(self._local, 'motion_audit', None)
             if audit is not None: audit.sample(obs.robot_state)
             self._capture_home(obs.robot_state)
@@ -283,7 +443,7 @@ class StationRuntime:
             (folder/'metadata.json').write_text(json.dumps(metadata))
             self.observations[key] = (time.monotonic(), obs, self.adapter.binding())
             self.event('observation', observation_id=key, artifact=folder.name)
-            self.connection.update(status='observation_read', error=None,
+            self.connection.update(status='observation_read', error=None, error_details=None, state_stale=False,
                 robot_state=public(obs.robot_state), checked_at_s=time.time(), observation_id=key,
                 cameras={name:dict(rgb_shape=list(cam.rgb.shape), depth_shape=list(cam.depth_m.shape),
                     valid_depth_fraction=float(np.mean(cam.depth_m>0))) for name,cam in obs.cameras.items()})
@@ -369,6 +529,10 @@ class StationRuntime:
             self.event('public_plan_bound', plan_id=plan_id, trajectory=trajectory)
 
     def _dispatch(self, operation, function):
+        if self.emergency_stopped:
+            return failure(ErrorCode.SAFETY_INTERLOCK, 'software_stop_latched')
+        if self._execution_abort.is_set():
+            return failure(ErrorCode.CANCELLED, 'operation_cancelled')
         if not self.allow_motion or self.paused or self.faulted:
             return failure(ErrorCode.SAFETY_INTERLOCK, 'motion_disabled_paused_or_faulted')
         if self.physical_session:
@@ -381,7 +545,8 @@ class StationRuntime:
         try:
             result = function()
             if not isinstance(result, ExecutionResult): raise OutcomeUnknown('missing_execution_receipt')
-            if stops_runtime(result): self.faulted = True
+            if stops_runtime(result):
+                self.faulted = self.recovery_requires_inspection = True
             self.last_execution=feedback(result)
             self.last_execution['job_id']=job
             self.event('execution', operation=operation, result=result, physical_evidence=not self.adapter.synthetic)
@@ -397,7 +562,7 @@ class StationRuntime:
                 self.last_execution['job_id']=job
                 self.event('execution',operation=operation,result=result,physical_evidence=not self.adapter.synthetic)
                 return result
-            self.faulted = True
+            self.faulted = self.recovery_requires_inspection = True
             if diagnostics.get('cause_type')=='ControlException':
                 # libfranka explicitly reports an aborted control operation.
                 # This is a known failure, even if no successful terminal
@@ -473,7 +638,7 @@ class StationRuntime:
 
     def _segment_permitted(self):
         stopping = getattr(self._local, 'stop_requested', None)
-        return (not self.paused and not self.closed and not self.faulted and self.allow_motion
+        return (not self._execution_abort.is_set() and not self.emergency_stopped and not self.paused and not self.closed and not self.faulted and self.allow_motion
                 and not (stopping and stopping()))
 
     def _pair_grippers(self, positions):
@@ -603,6 +768,8 @@ class StationRuntime:
         return step(self,action)
 
     def pause(self, paused=True):
+        if not paused and self.emergency_stopped:
+            raise ValueError('software_stop_latched')
         self.paused = bool(paused); self.event('operator_pause', paused=self.paused)
 
     def unlock(self):
@@ -638,6 +805,7 @@ class StationRuntime:
         if self.faulted:
             self.event('fault_acknowledged', reason=reason, state=state)
             self.faulted = False
+            self.recovery_requires_inspection = False
             self.teach_fault = None
         return state
 
@@ -693,7 +861,8 @@ class StationRuntime:
         return dict(self.jobs[request_id])
 
     def snapshot(self):
-        with self._mutex: return public(dict(capabilities=self.describe(), connection=self.connection, last_execution=self.last_execution, jobs=self.jobs))
+        with self._mutex: return public(dict(capabilities=self.describe(), connection=self.connection, last_execution=self.last_execution, jobs=self.jobs,
+                                            health=self.health_snapshot()))
 
     def localize_pixel(self, observation_id, camera_name, pixel):
         stamp, obs, binding = self.observations[observation_id]
@@ -715,6 +884,9 @@ class StationRuntime:
         return dict(frame=cam.camera_pose.frame,point_count=len(points),center=np.median(points,axis=0).tolist(),lower=points.min(0).tolist(),upper=points.max(0).tolist(),scope='visible_surface_only')
 
     def close(self):
+        self._health_stop.set()
+        self._execution_abort.set()
+        if self._health_thread: self._health_thread.join(2.5)
         self.paused=True
         with self._gate:
             self.closed=True; self.adapter.close()

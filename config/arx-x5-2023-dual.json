@@ -11,6 +11,12 @@
   "grasp_geometry": "arx-x5-2023-dual-grasp-geometry.json",
   "payload": "arx-x5-2023-dual-payload.json",
   "motion": {},
+  "thermal_monitor": {
+    "warning_c": 70,
+    "critical_c": 75,
+    "field": "temperature",
+    "basis": "2026-12-01 operator-requested empirical warning: left joint2 rose from 77 to 79 C before native overheat. These are early alerts, not manufacturer trip or safe-reset temperatures."
+  },
   "cameras": {
     "global": "CP0B163000CK",
     "left_wrist": "CV2A961001AK",

@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ARX · 双臂手眼标定</title><link rel="stylesheet" href="/arx-calibration.css"><script defer src="/arx-calibration.js"></script></head><body>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ARX · 双臂手眼标定</title><link rel="stylesheet" href="/arx-calibration.css"><script defer src="/arx-calibration.js"></script><link rel="stylesheet" href="/emergency-stop.css"><script defer src="/emergency-stop.js"></script><link rel="stylesheet" href="/device-health.css"><script defer src="/device-health.js"></script></head><body>
 <header><a href="/hardware">← 双臂控制台 / Workbench</a><h1>双臂手眼标定 <small>ARX X5</small></h1></header>
 <main><section id="cameras"><h2>实时画面 <small>Live cameras</small></h2>
 <div class="views">
@@ -17,6 +17,15 @@
 <p>先扶住选中手臂。按住示教按钮，或聚焦按钮后按住空格脚踏键，进入重力补偿；松键后继续扶住，等本次锁位反馈成功再轻轻卸力。 / Support the arm until measured hold is confirmed. A wrist camera changes the payload.</p>
 <label><input id="support" type="checkbox"> 已托住此臂，可随时断电 / Selected arm supported, power cutoff within reach</label>
 <div class="actions"><button id="teach" disabled>按住拖动 / Hold to guide</button><button id="capture" disabled>记录当前姿态 / Capture sample</button></div>
+<div class="auto-capture-box">
+<h3>单人自动采样 / Hands-free capture</h3>
+<p>点击后有 5 秒去扶臂，随后进入自由拖动；进入拖动 2 秒后，首次满足下方静止判据时自动锁定当前位置并采样一次。无需一直按住；如果没有开始拖动，也会在满足条件时触发。采样失败仍保持锁位，不会再次解锁。<br>5 seconds to reach the arm, then gravity guidance. After 2 seconds, the first quiet window triggers one hold-and-capture. No held button required.</p>
+<div class="actions"><button id="auto-capture-start" disabled>5 秒后自由拖动 → 静止自动采样并锁定 / Start auto capture</button><button id="auto-capture-cancel" hidden>取消自动采样并锁定 / Cancel & hold</button></div>
+<details><summary>静止判据（仅用于本次自动采样） / Quiet-window settings</summary>
+<label>连续窗口 / Window (s)<input id="auto-window" type="number" value="0.5" step="any"></label>
+<label>各关节位置波动上限 / Joint range (rad)<input id="auto-range" type="number" value="0.02" step="any"></label>
+<p>默认 0.02 rad 约 1.15°。这是可调的采样触发判据，不是硬件静止保证、到位精度或运动限制。 / Sampling trigger only; not a guarantee of physical standstill or a motion limit.</p></details>
+<p id="auto-capture-status" role="status"></p></div>
 <button id="ack-parked" hidden>确认两臂已支撑并复查故障 / Verify parked arms</button>
 <button id="recheck-hold" hidden>复验故障臂当前位置锁位 / Recheck hold at current position</button>
 <p id="capture-result" role="status"></p><p id="mode" role="status"></p><p id="progress"></p>

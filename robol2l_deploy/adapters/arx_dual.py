@@ -31,6 +31,7 @@ SIDES = ('left', 'right')
 
 class DualARXStation:
     supports_execution_abort = True
+    observation_context_supported = True
     synthetic = False
     model_name = 'X5-2023 pair'
     end_effector_link = 'link6'
@@ -67,8 +68,10 @@ class DualARXStation:
             self.unsupported_operations.update(('open_gripper', 'close_gripper', 'set_gripper'))
             self.unsupported_operations.add('set_grippers')
         self._cfg = cfg
+        from ..reliability import IOBudgets
+        self.io_budgets = IOBudgets.from_config(cfg.get('service_io'))
         settings = ROOT / '.franka-player/arx-preview-sources.json'
-        self.previews = (RGBDPreviews(cfg['cameras'], settings) if cfg.get('cameras')
+        self.previews = (RGBDPreviews(cfg['cameras'], settings, budgets=self.io_budgets) if cfg.get('cameras')
                          else CameraPreviews(cfg.get('preview_sources', {}), settings))
         self.ports = dict(ports)
         self.extrinsics = {}
@@ -107,7 +110,7 @@ class DualARXStation:
             self.reset_targets(home['joint_positions'])
         if owner_socket:
             from ..arx_owner import OwnerClient
-            self.owner_client = OwnerClient(owner_socket, self.device_binding())
+            self.owner_client = OwnerClient(owner_socket, self.device_binding(), self.io_budgets)
             for side, unit in self.arms.items():
                 unit.driver.owner = self.owner_client
                 unit.driver.owner_side = side
@@ -124,6 +127,29 @@ class DualARXStation:
     def driver(self):
         # PhysicalSession controls the station's shared motion permission.
         return self
+
+    @property
+    def supports_emergency_stop(self):
+        return getattr(self.owner_client, 'software_stop_version', 0) >= 1
+
+    @property
+    def emergency_stopped(self):
+        return bool(getattr(self.owner_client, 'emergency_stopped', False))
+
+    def emergency_stop(self):
+        if not self.supports_emergency_stop:
+            raise RuntimeError('software_stop_requires_owner_maintenance_update')
+        # The owner serializes this request with all SDK submissions and latches
+        # rejection of further writes before replacing either arm's target.
+        result = self.owner_client.call('emergency_stop')
+        for unit in self.arms.values():
+            unit.driver.allow_motion = False
+        return result['stop_receipt']
+
+    def release_emergency_stop(self, expected_stop_id):
+        if not self.supports_emergency_stop:
+            raise RuntimeError('software_stop_requires_owner_maintenance_update')
+        return self.owner_client.call('release_emergency_stop', confirmed=True, expected_stop_id=expected_stop_id)
 
     @property
     def allow_motion(self):
@@ -180,7 +206,9 @@ class DualARXStation:
 
     def calibration_binding(self):
         config = self.configuration()
-        config['station'] = {k: v for k, v in self._cfg.items() if k not in ('preview_sources','extrinsics','commissioning','grasp_geometry','payload')}
+        config['station'] = {k: v for k, v in self._cfg.items() if k not in (
+            'preview_sources','extrinsics','commissioning','grasp_geometry','payload',
+            'service_io','thermal_monitor')}
         if isinstance(self.previews, RGBDPreviews):
             config['camera_bindings'] = {k: v.source.serial for k, v in self.cameras.items()}
         if not self.collision.missing:
@@ -249,14 +277,19 @@ class DualARXStation:
 
     def get_robot_state(self):
         states = {}
+        failures = {}
         for side, unit in self.arms.items():
             try:
                 states[side] = unit.get_robot_state()
             except Exception as error:
                 # A peer connection failure must not remove support from a healthy arm.
                 details = dict(error.details) if isinstance(error, ApiError) else {}
-                raise ApiError(ErrorCode.SAFETY_INTERLOCK, f'{side}: {error}',
-                               details=dict(details, arm=side, port=self.ports[side])) from error
+                failures[side] = dict(details, arm=side, port=self.ports[side], message=str(error))
+        if failures:
+            first = next(iter(failures.values()))
+            raise ApiError(ErrorCode.SAFETY_INTERLOCK, first['message'],
+                           details=dict(first, per_arm=failures,
+                                        readable_arms=list(states)))
         def values(field):
             return {side: getattr(state, field)['primary'] for side, state in states.items()}
         poses = {side: self.grasp_geometry.from_flange(side, replace(pose, frame=side + '_base'))
@@ -267,7 +300,12 @@ class DualARXStation:
                           values('gripper_positions'), 'left_base' if self.extrinsics else 'arm_local', values('joint_names'),
                           time.time(), EMBODIMENT)
 
-    def get_observation(self, camera_names=None):
+    def get_observation(self, camera_names=None, *, cancel=None, progress=None):
+        from ..reliability import camera_error, cancelled
+        deadline = time.monotonic() + self.io_budgets.observation_s
+        def waiting(name):
+            if cancel and cancel(): raise cancelled()
+            if progress: progress(component='camera', device=name, phase='waiting_frame', deadline_s=deadline)
         owners = self.cameras
         if isinstance(camera_names, str):
             camera_names = [camera_names]
@@ -277,19 +315,30 @@ class DualARXStation:
         for name in names:
             owners[name].start()
         for name in names:
-            owners[name].latest()
+            waiting(name)
+            owners[name].latest(deadline=deadline, cancel=cancel)
+        generations = {name: owners[name].generation for name in names}
+        if progress: progress(component='robot', device='both', phase='reading_before_capture')
         before = self.get_robot_state() if self.extrinsics and names else None
         stamp = time.monotonic()
         frames = {}
         for name in names:
             cursor = stamp
             while True:
-                frame = owners[name].latest(after=cursor)
+                waiting(name)
+                frame = owners[name].latest(after=cursor, deadline=deadline, cancel=cancel)
+                if owners[name].generation != generations[name]:
+                    raise camera_error(owners[name].source.serial, 'camera_reconnected_during_observation')
                 if before is None or frame.metadata['captured_s'] >= before.timestamp_s:
                     break
                 cursor = frame.monotonic_s
             frames[name] = frame
+        if cancel and cancel(): raise cancelled()
+        if progress: progress(component='robot', device='both', phase='reading_after_capture')
         state = self.get_robot_state()
+        for name in names:
+            if owners[name].generation != generations[name]:
+                raise camera_error(owners[name].source.serial, 'camera_reconnected_during_observation')
         cameras = {}
         for name, frame in frames.items():
             rgb, depth, k = rectify(frame)

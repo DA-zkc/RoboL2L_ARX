@@ -55,7 +55,7 @@ a.connect-large:hover{text-decoration:none}[hidden]{display:none!important}@medi
 .exp-flow-wrap{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px 14px;box-shadow:var(--shadow);margin:0;min-width:0;display:flex;flex-direction:column}
 .exp-flow-wrap figcaption{font-size:13px;font-weight:650;color:var(--ink);margin-bottom:10px}
 .exp-flow-wrap figcaption small{display:block;font-weight:400;font-size:11px;color:var(--muted)}
-.exp-flow{flex:1;min-height:0;max-height:min(940px,78vh);overflow:auto;scrollbar-gutter:stable}
+.exp-flow{flex:1;min-height:0;overflow:hidden}
 .exp-flow svg{display:block;width:100%;height:auto}
 .exp-shape{fill:#fff;stroke:#cfd8de;stroke-width:1.5}
 .exp-node .exp-label{font-size:11px;fill:#53657a;font-weight:500}
@@ -248,6 +248,318 @@ a.connect-large:hover{text-decoration:none}[hidden]{display:none!important}@medi
 @media(max-width:1100px){.exp-hero{grid-template-columns:1fr}.exp-flow{max-height:none}.exp-flow-wrap{position:static}}
 @media(max-width:620px){.exp-budget{flex-wrap:wrap}.exp-slot{flex:0 0 calc(25% - 4px)}.exp-profile{flex-wrap:wrap}.exp-record-row>summary{flex-direction:column;gap:4px}}
 
+.desk-password-row{display:flex;align-items:center;gap:8px}.desk-password-row input{flex:1;min-width:0}.desk-password-row button{flex-shrink:0}@media(max-width:480px){.desk-password-row{flex-wrap:wrap}.desk-password-row input{flex-basis:100%}}
+
+/* Device recovery uses the same typography, controls and card tokens as the console. */
+#exp-desk-card .desk-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+#exp-desk-card .desk-heading h3{margin:0}
+#exp-desk-card .badge{white-space:normal}
+#exp-desk-card h4{font-size:14px;line-height:1.6;margin:0;font-weight:600}
+#exp-desk-card .desk-en{display:block;font-size:12px;line-height:1.6;color:var(--muted);margin:2px 0 0;font-weight:400}
+#exp-desk-card .desk-notice{padding:12px 14px;border-radius:8px;background:#f5f8fa;border:1px solid var(--line);border-left:3px solid var(--brand);margin-bottom:14px}
+#exp-desk-card .desk-notice strong{display:block;font-size:14px;line-height:1.6;color:var(--ink)}
+#exp-desk-card .desk-notice p{font-size:13px;margin:6px 0 0;color:var(--ink)}
+#exp-desk-card #exp-desk-guidance{white-space:pre-line;overflow-wrap:anywhere}
+#exp-desk-card .desk-notice[data-tone=busy]{background:var(--exp-human-bg);border-left-color:var(--exp-human)}
+#exp-desk-card .desk-notice[data-tone=busy] strong{color:var(--exp-human)}
+#exp-desk-card .desk-notice[data-tone=error]{background:#fff7f6;border-left-color:#b95449}
+#exp-desk-card .desk-notice[data-tone=error] strong{color:#9d4038}
+#exp-desk-card .desk-notice[data-tone=ready]{background:var(--soft)}
+#exp-desk-card .desk-toolbar,#exp-desk-card .desk-buttons{display:flex;flex-wrap:wrap;gap:8px}
+#exp-desk-card button{white-space:normal;overflow-wrap:anywhere}
+#exp-desk-card button .desk-en{display:inline;font:inherit;color:inherit;margin:0}
+#exp-desk-card button .desk-en::before{content:' / '}
+:is(#exp-desk-card,.exp-monitor-device) .desk-stamp{font-size:12px;margin:12px 0 8px}
+:is(#exp-desk-card,.exp-monitor-device) .desk-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+:is(#exp-desk-card,.exp-monitor-device) .desk-metric{background:#f7f9fa;padding:10px 12px;min-width:0}
+:is(#exp-desk-card,.exp-monitor-device) .desk-metric span{display:block;font-size:12px;color:var(--muted)}
+:is(#exp-desk-card,.exp-monitor-device) .desk-metric strong{display:block;font-size:14px;color:var(--ink);margin-top:3px;overflow-wrap:anywhere}
+#exp-desk-card .desk-recovery{border:1px solid var(--exp-human-line);background:var(--exp-human-bg);border-radius:8px;padding:12px 14px;margin-top:12px}
+#exp-desk-card .desk-recovery strong{font-size:13px;color:var(--exp-human)}
+#exp-desk-card .desk-recovery p{white-space:pre-line;margin-bottom:0;color:var(--ink)}
+#exp-desk-card .desk-action-groups{display:grid;gap:16px;margin-top:18px}
+#exp-desk-card .desk-action-group{border-top:1px solid var(--line);padding-top:14px}
+#exp-desk-card .desk-group-heading{display:flex;gap:8px;align-items:center}
+#exp-desk-card .desk-step{display:grid;place-items:center;width:26px;height:26px;flex-shrink:0;border-radius:6px;font-weight:600;font-size:12px;background:var(--soft);color:var(--brand)}
+#exp-desk-card .desk-group-note{margin:8px 0 12px}
+#exp-desk-card .desk-action-hint{margin:8px 0 12px}
+#exp-desk-card .desk-safety{background:var(--exp-human-bg);border-left:3px solid var(--exp-human-line);padding:10px 12px;margin:12px 0 0;border-radius:4px}
+#exp-desk-card .desk-safety strong{color:var(--exp-human);font-size:13px}
+#exp-desk-card .desk-callout{background:#f5f8fa;border-radius:8px;padding:10px 12px;margin-top:12px}
+#exp-desk-card .desk-callout strong{color:var(--ink)}
+#exp-desk-card .desk-result:not(:empty){border:1px solid var(--line);border-radius:8px;background:#f5f8fa;padding:12px 14px;margin-bottom:14px;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+#exp-desk-card .desk-result:not(:empty)::before{content:'操作结果 / Result';display:block;font-weight:600;font-size:14px;margin-bottom:6px}
+#exp-desk-card .desk-result{white-space:pre-line}
+#exp-desk-card .desk-secondary{border-top:1px solid var(--line);padding-top:12px;margin-top:16px}
+#exp-desk-card .desk-secondary summary{font-size:12px;color:var(--muted)}
+#exp-desk-card [hidden]{display:none!important}
+#exp-reset-card .exp-reset-authorization{color:var(--ink);border-left:3px solid var(--exp-human-line);padding:8px 12px;background:var(--exp-human-bg);border-radius:4px}
+@media(max-width:560px){#exp-desk-card .desk-toolbar,#exp-desk-card .desk-buttons{flex-direction:column}#exp-desk-card .desk-toolbar button,#exp-desk-card .desk-buttons button{width:100%}}
+
+/* Three persistent regions: pipeline, scrollable controls, and run monitor. */
+body.experiment-view{height:100dvh;overflow:hidden;display:flex;flex-direction:column}
+.experiment-view .simple-header,.experiment-view .simple-nav{max-width:none;width:100%;flex-shrink:0}
+.experiment-view .simple-header{padding:14px 24px;gap:16px}
+.experiment-view .simple-header .brand{font-size:20px}
+.experiment-view .simple-nav{padding:0 24px}
+.experiment-view main{max-width:none;width:100%;flex:1;min-height:0;padding:12px 24px 18px;display:flex;flex-direction:column}
+.experiment-view main>.status-strip{flex-shrink:0;margin-bottom:12px;padding:7px 12px}
+.experiment-view main>.result-dock{display:none}
+.experiment-view #notice,.experiment-view #action-result{flex-shrink:0;max-height:110px;overflow:auto;margin:0 0 10px}
+.experiment-view #experiment-panel{flex:1;min-height:0}
+.exp-layout{height:100%;display:grid;grid-template-columns:minmax(280px,.95fr) minmax(440px,1.6fr) minmax(280px,.9fr);gap:18px;align-items:stretch}
+#experiment-panel{font-size:14px;line-height:1.5}
+#experiment-panel h2{font-size:19px;margin:0}
+#experiment-panel h3{font-size:16px;line-height:1.4;margin:0}
+#experiment-panel h2 small,#experiment-panel h3 small{font-size:12px;color:var(--muted);font-weight:400;margin-left:6px}
+#experiment-panel p,#experiment-panel label{font-size:13px;line-height:1.55}
+#experiment-panel p{margin:8px 0}
+#experiment-panel label{margin:10px 0 4px}
+#experiment-panel p>small,#experiment-panel label>small{display:block;font-size:12px;color:var(--muted);line-height:1.45}
+#experiment-panel button{font-size:13px;line-height:1.45;padding:8px 11px}
+#experiment-panel .card{padding:18px;margin:0;box-shadow:none;border-radius:12px}
+#experiment-panel .section-heading{margin-bottom:10px;gap:10px}
+#experiment-panel .eyebrow{font-size:10px;letter-spacing:1.6px}
+.exp-section-number{color:#9aacb8;font:12px ui-monospace,monospace}
+.exp-workspace{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:2px 9px 12px 2px;display:flex;flex-direction:column;gap:14px}
+.exp-workspace>*{flex-shrink:0}
+.exp-workspace-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:0 2px 2px}
+.exp-workspace-heading a{font-size:12px}
+.exp-task-fields{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+#experiment-panel textarea{min-height:76px;font-size:14px;line-height:1.5;padding:9px 10px}
+#exp-note{min-height:58px}
+.exp-task-actions{gap:8px;margin-top:14px}
+.exp-task-actions .primary{flex:1}
+.exp-inline-options{border-top:1px solid var(--line);padding-top:10px;margin-top:12px}
+.exp-inline-options>summary,.exp-save-case>summary,.exp-preset-box>summary{font-size:13px;font-weight:500;color:#435a68}
+.exp-inline-options>summary small,.exp-save-case>summary small{font-size:11px;color:var(--muted);margin-left:6px}
+#experiment-panel .desk-guide-language{display:flex;align-items:center;gap:5px;width:fit-content;margin:6px 0 0 auto;font-size:12px;color:var(--muted)}
+.desk-guide-language input{width:auto;margin:0}
+.desk-guide-cases{margin:0;overflow-wrap:anywhere}
+.desk-guide-cases dt{margin:10px 0 4px;padding-top:10px;border-top:1px solid var(--line);font-size:14px;font-weight:600;color:var(--ink)}
+.desk-guide-cases dt:first-child{margin-top:0;padding-top:0;border:0}
+.desk-guide-cases dd{margin:3px 0;font-size:13px;line-height:1.5}
+.desk-guide-cases strong{font-weight:600}
+.desk-guide-cases [lang=en],.desk-guide-language:has(:checked) ~ .desk-guide-cases [lang=zh-CN]{display:none}
+.desk-guide-language:has(:checked) ~ .desk-guide-cases [lang=en]{display:inline}
+#experiment-panel .exp-brief{font-size:12px;margin:9px 0 0}
+#experiment-panel .exp-brief small{font-size:11px}
+#experiment-panel .exp-save-case{margin-top:10px}
+#experiment-panel .exp-preset-box{margin:0 0 6px;padding:0;border:0;background:none}
+.exp-reset-actions{display:grid;grid-template-columns:1.4fr 1fr;gap:10px;margin-top:12px}
+#exp-reset-card .exp-reset-authorization{padding:9px 12px;margin:10px 0}
+#exp-reset-card .exp-reset-authorization strong{font-size:13px;font-weight:500}
+#experiment-panel #exp-desk-card .desk-heading{margin-bottom:10px}
+#exp-desk-card .desk-notice{padding:10px 12px;margin:0 0 10px}
+#exp-desk-card .desk-notice strong{font-size:14px}
+#exp-desk-card .desk-notice p{font-size:12px;margin:4px 0 0}
+#exp-desk-card .desk-action-groups{grid-template-columns:1.2fr 1fr;gap:14px;margin-top:12px}
+#exp-desk-card .desk-action-group{padding-top:10px}
+#exp-desk-card .desk-group-heading{margin-bottom:8px}
+#exp-desk-card .desk-group-heading h4{font-size:13px}
+#exp-desk-card .desk-en{font-size:11px;line-height:1.4}
+#exp-desk-card .desk-buttons{display:grid;grid-template-columns:1fr;gap:7px}
+#exp-desk-card button .desk-en{display:block;font-size:11px;margin-top:2px}
+#exp-desk-card button .desk-en::before{content:none}
+#exp-desk-card .desk-action-hint{font-size:11px;margin:5px 0 8px}
+#exp-desk-card .desk-safety{padding:8px 10px;margin:9px 0 0}
+#exp-desk-card .desk-safety strong{font-size:12px}
+#exp-desk-card .exp-gripper-row{display:grid;grid-template-columns:1fr auto;gap:6px 10px}
+#exp-desk-card .exp-gripper-row h4{display:none}
+#exp-desk-card .exp-gripper-row p{font-size:12px}
+#exp-desk-card .desk-toolbar{margin-top:12px}
+#exp-desk-card .desk-result:empty{display:none}
+#exp-desk-card .desk-callout{padding:9px 11px;font-size:12px}
+.exp-more-heading{display:flex;align-items:baseline;gap:9px;margin:5px 3px 0;font-size:13px;font-weight:600;color:#536777}
+.exp-more-heading small{font-size:11px;color:var(--muted)}
+#experiment-panel .exp-fold{padding:0;overflow:hidden}
+.exp-fold>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;font-size:14px;font-weight:550;list-style:none;cursor:pointer}
+.exp-fold>summary::-webkit-details-marker{display:none}
+.exp-fold>summary::after{content:'＋';font-size:17px;color:#8295a2;font-weight:400}
+.exp-fold[open]>summary::after{content:'−'}
+.exp-fold>summary small{font-size:11px;color:var(--muted);font-weight:400;margin-left:8px}
+.exp-fold>summary:focus-visible{outline:2px solid var(--brand);outline-offset:-3px;border-radius:10px}
+.exp-fold-body{padding:0 16px 16px;min-width:0;min-height:0}
+.exp-fold:not([open])>.exp-fold-body{display:none}
+.exp-fold-body>.section-heading:has(>div:empty){display:none}
+.exp-pipeline{min-height:0;min-width:0}
+.exp-pipeline .exp-flow-wrap{height:100%;position:static;display:flex;flex-direction:column;gap:10px;margin:0;padding:18px;background:#edf3f5;border:1px solid #dce5e9;border-radius:14px;overflow:hidden}
+.exp-pipeline figcaption{flex-shrink:0;margin:0}
+.exp-pipeline figcaption h2{margin-top:5px!important}
+.exp-pipeline .exp-flow{flex:1;min-height:0;width:100%;max-height:none;overflow:hidden}
+.exp-pipeline .exp-flow svg{display:block;width:100%;height:100%;max-height:none}
+.exp-pipeline .exp-label{font-size:15px;font-weight:550}
+.exp-pipeline .exp-label-en{font-size:10.5px}
+.exp-stage-number{font:11px ui-monospace,monospace;fill:#91a2ac}
+.exp-node.is-active .exp-stage-number{fill:#d4e9e4}
+.exp-pipeline .exp-branch-label{font-size:11px;fill:#647a88}
+.exp-pipeline .exp-branch-en{font-size:9px;fill:#8799a3}
+.exp-pipeline .exp-loop{stroke-dasharray:3 3;opacity:.7}
+.exp-pipeline .exp-legend{font-size:10px;gap:5px;margin:0;flex-shrink:0;justify-content:center}
+.exp-monitor{min-width:0;min-height:0;display:flex;flex-direction:column;gap:14px;height:100%}
+.exp-monitor .exp-now{flex-shrink:0;padding:16px;box-shadow:none}
+.exp-monitor-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+#experiment-panel .exp-monitor-heading h3{font-size:14px}
+.exp-monitor-heading a{font-size:11px}
+.exp-monitor .exp-now>strong{font-size:14px;line-height:1.55;display:block;font-weight:550}
+.exp-monitor .exp-actor{display:none}
+.exp-monitor .exp-budget{padding-top:12px;gap:4px}
+#experiment-panel .exp-monitor .exp-slot{font-size:10px;padding:0;height:27px;border-radius:5px}
+#experiment-panel .exp-monitor .exp-budget-note{font-size:11px;line-height:1.5;margin:7px 0 0}
+.exp-monitor .exp-version-panel{display:flex;flex-direction:column;flex:1;min-height:160px}
+#experiment-panel .exp-version-panel{padding:0;overflow:hidden}
+.exp-monitor .exp-version-heading{flex:none;background:#fff;border-bottom:1px solid var(--line);padding:14px 16px;margin:0}
+.exp-monitor .exp-version-heading h3{margin:0}
+.exp-monitor .exp-version-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:12px}
+#experiment-panel .exp-monitor .exp-version{scroll-margin-top:6px;margin-top:0;flex-shrink:0}
+.exp-monitor .exp-version>summary::before{content:"▸";color:var(--muted)}
+.exp-monitor .exp-version[open]>summary::before{content:"▾"}
+#experiment-panel .exp-version-panel p{font-size:12px}
+.exp-monitor .exp-version>summary{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;padding:10px;gap:6px}
+.exp-monitor .exp-version>summary>.chat-tag{justify-self:start;max-width:100%;white-space:normal}
+#experiment-panel .exp-version .exp-replay{margin-left:auto;align-self:center;padding:3px 8px;font-size:11px;line-height:1.5;white-space:nowrap}
+.exp-monitor .exp-version-body{padding:11px}
+.exp-monitor .exp-version-sum{grid-column:1/-1;font-size:11px;line-height:1.5}
+.exp-monitor .exp-monitor-device{flex:0 1 auto;min-height:0;margin-top:auto!important;max-height:none;overflow:auto}
+#exp-monitor-device .desk-metrics{grid-template-columns:1fr 1fr}
+#exp-monitor-device .desk-metric{padding:7px 9px}
+#exp-monitor-device .desk-metric span{font-size:10px;line-height:1.45}
+#exp-monitor-device .desk-metric strong{font-size:13px;margin-top:3px}
+#experiment-panel #exp-monitor-status{font-size:12px;margin:0 0 9px}
+#experiment-panel #exp-runtime-reading{font-size:12px;white-space:pre-line;overflow-wrap:anywhere}
+#experiment-panel #exp-desk-stamp{font-size:11px;color:var(--muted);margin:7px 0 4px}
+.exp-current-detail .exp-now-detail{white-space:pre-line;overflow-wrap:anywhere}
+#experiment-panel .card.exp-stage-active{border-color:#63a28c;box-shadow:0 0 0 1px #63a28c}
+#exp-start-card,#exp-desk-card,#exp-reset-card,#exp-more{scroll-margin-top:70px}
+@media(min-width:1650px){#exp-desk-card .desk-buttons{grid-template-columns:1fr 1fr}.exp-layout{gap:22px}#experiment-panel .card{padding:20px}#experiment-panel .exp-fold{padding:0}}
+@media(max-width:1100px){
+ body.experiment-view{height:auto;min-height:100dvh;overflow:auto}
+ .exp-layout{height:auto;grid-template-columns:minmax(0,1fr) minmax(280px,.65fr);grid-template-areas:'controls monitor' 'pipeline pipeline'}
+ .exp-workspace{grid-area:controls;overflow:visible;padding:2px}
+ .exp-monitor{grid-area:monitor;position:sticky;top:12px;height:calc(100dvh - 24px)}
+ .exp-pipeline{grid-area:pipeline;height:840px;max-width:520px;width:100%;margin:auto}
+ .exp-task-fields{grid-template-columns:1fr}
+ .exp-reset-actions{grid-template-columns:1fr}
+ #exp-desk-card .desk-action-groups{grid-template-columns:1fr}
+}
+@media(max-width:760px){
+ .experiment-view .simple-header{padding:12px 14px;flex-wrap:wrap}
+ .experiment-view .simple-nav{padding:0 14px}
+ .experiment-view main{padding:12px}
+ .exp-layout{display:flex;flex-direction:column;gap:14px}
+ .exp-monitor{order:-1;position:static;height:auto}
+ .exp-monitor .exp-monitor-device{max-height:none}
+ .exp-monitor .exp-version-panel{max-height:65dvh;flex:auto}
+ .exp-workspace-heading{margin-top:6px}
+ #experiment-panel .section-heading{flex-direction:row;align-items:center}
+ .exp-fold>summary small{display:block;margin:3px 0 0}
+}
+
+/* Desk handover uses the same type and colours as the recovery panel. */
+.desk-grant-dialog{width:min(540px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:26px;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink);font:inherit;box-shadow:0 18px 64px #172b3b30}
+.desk-grant-dialog::backdrop{background:#172b3b66}
+.desk-grant-dialog h2{font-size:18px;margin:0 0 18px}
+.desk-grant-dialog h2 small{display:block;color:var(--muted);font-size:13px;margin-top:4px}
+.desk-grant-dialog ol{padding-left:24px;margin:0 0 18px}
+.desk-grant-dialog li{padding-left:4px;margin-bottom:14px}
+.desk-grant-dialog .desk-en{display:block;color:var(--muted);font-size:13px;margin-top:4px}
+.desk-grant-dialog p{font-size:14px;color:var(--ink)}
+.desk-grant-dialog .desk-grant-status{padding:14px;margin:0;background:#fff4df;border:1px solid #e3c893;border-radius:8px;color:#68460f;white-space:pre-line;overflow-wrap:anywhere}
+.desk-grant-dialog[data-phase=error] .desk-grant-status{background:#fff7f6;border-color:#e3b5ad;color:#9d4038}
+.desk-grant-dialog .actions{justify-content:flex-end}
+.desk-grant-dialog [hidden]{display:none!important}
+
+/* Compact primary actions and fast navigation within the middle column. */
+.exp-workspace-heading{position:sticky;top:-2px;z-index:2;background:#f4f7f9;padding:0 0 10px}
+.exp-quick-nav{display:flex;gap:12px;flex-shrink:0}
+.exp-quick-nav a{font-size:12px}
+.exp-task-presets{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+#experiment-panel .exp-task-presets .exp-save-case{margin:0}
+#experiment-panel .exp-task-presets summary{font-size:12px}
+#experiment-panel .exp-task-fields label{font-size:12px}
+#exp-desk-card .exp-recovery-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+#exp-desk-card .exp-recovery-actions button{padding:8px 6px;min-height:54px}
+#exp-desk-card .exp-recovery-safety{font-size:12px;background:var(--exp-human-bg);border-radius:7px;padding:8px 10px;margin:10px 0 0}
+#exp-desk-card .exp-recovery-safety small{font-size:11px}
+.exp-pipeline figcaption h2 small{display:inline;margin-left:8px}
+#exp-monitor-device .desk-metric:last-child:nth-child(odd){grid-column:1/-1}
+@media(max-width:760px){.exp-workspace-heading{position:static;flex-wrap:wrap}.exp-quick-nav{width:100%}#exp-desk-card .exp-recovery-actions{grid-template-columns:1fr 1fr}.exp-task-presets{grid-template-columns:1fr}}
+
+.experiment-view .simulation-banner{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;padding:8px 12px;font-size:12px;margin-bottom:10px;flex-shrink:0}
+.experiment-view .simulation-banner small,.experiment-view .simulation-banner a{display:inline;font-size:11px}
+
+.exp-quick-nav a{text-align:center}
+.exp-quick-nav small{display:block;font-size:10px;color:var(--muted);line-height:1.4}
+.exp-monitor .exp-monitor-device{margin-top:0!important}
+
+/* Match the experiment workspace across controls, diagnostics and connection. */
+.simple-workbench:not(.experiment-view) .simple-header,
+.simple-workbench:not(.experiment-view) .simple-nav{max-width:none;width:100%}
+.simple-workbench:not(.experiment-view) .simple-header{padding:14px 24px;gap:16px}
+.simple-workbench:not(.experiment-view) .simple-header .brand{font-size:20px}
+.simple-workbench:not(.experiment-view) main{max-width:none;width:100%;padding:12px 24px 18px}
+.simple-workbench:not(.experiment-view) main>.status-strip{margin-bottom:12px;padding:7px 12px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher){font-size:14px;line-height:1.5}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) h2{font-size:19px;line-height:1.4;margin:0 0 10px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) h3{font-size:16px;line-height:1.4;margin:0 0 10px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) :is(h2,h3) small{display:inline;font-size:12px;color:var(--muted);font-weight:400;margin-left:6px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) :is(p,label){font-size:13px;line-height:1.55}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) p{margin:8px 0}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) label{margin:10px 0 4px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) :is(p,label)>small{display:block;font-size:12px;color:var(--muted);line-height:1.45}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) button{font-size:13px;line-height:1.45;padding:8px 11px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) :is(input,select,textarea){min-width:0;font-size:14px;line-height:1.5;padding:9px 10px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) textarea{min-height:76px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) :is(.card,.camera-card){padding:18px;box-shadow:none;border-radius:12px;margin-bottom:14px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) .section-heading{margin-bottom:10px;gap:10px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) :is(.two-column,.control-grid,.camera-grid){gap:14px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) :is(.two-column,.control-grid)>.card{margin:0}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) :is(.two-column,.control-grid){margin-bottom:14px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) :is(.advanced,.cap-raw){border-top:1px solid var(--line);padding-top:10px;margin-top:12px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) summary{font-size:13px;font-weight:500;color:#435a68}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) :is(pre,code,.code-input){font-family:ui-monospace,"SFMono-Regular",Consolas,monospace;font-size:12px;line-height:1.7}
+#api-panel textarea.code-input{min-height:240px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) .step-label{font-size:10px;letter-spacing:1.6px;margin-bottom:10px}
+:is(.page-panel:not(#experiment-panel),.simple-launcher) :is(.reference,.tool-card,.camera-state,.overlay-grid a){font-size:12px}
+#evidence-panel .job-row strong,#evidence-panel #artifact-list a{font-size:12px}
+#evidence-panel .job-row small{font-size:11px}
+#cap-panel .cap-outcome{padding:14px;border-radius:12px;background:var(--soft)}
+#cap-panel .cap-outcome[data-tone=attention]{background:#fffbf3}
+#cap-panel .cap-outcome[data-tone=error]{background:#fff7f6}
+#cap-panel .cap-outcome[data-tone=success]{background:#eef9f3}
+#cap-panel .cap-outcome>strong{font-size:14px;line-height:1.55;font-weight:550}
+#cap-panel .chat-card{border-radius:12px}
+#cap-panel .chat-summary{padding:12px}
+#cap-panel .chat-words strong{font-size:13px}
+#cap-panel .chat-words small{font-size:11px}
+#cap-panel .chat-body{padding:12px}
+#cap-panel .chat-body .chat-prose{font-size:13px;line-height:1.55}
+#cap-panel .chat-call>summary{font-size:12px}
+.simple-workbench:not(.experiment-view) .result-dock{padding:14px 18px;box-shadow:none;margin-top:14px}
+.simple-workbench:not(.experiment-view) .result-dock>summary{font-size:13px;font-weight:500}
+.simple-launcher{max-width:720px;padding:24px}
+.simple-launcher .brand{font-size:20px}
+.simple-launcher h1{font-size:24px;line-height:1.4;margin:26px 0 10px}
+.simple-launcher h1 small{font-size:12px;color:var(--muted);margin-left:6px}
+.simple-launcher .launcher-bookmark{margin:14px 0;padding:12px;border-radius:12px}
+.simple-launcher .connect-large{font-size:13px;line-height:1.45;padding:10px 12px}
+@media(min-width:1650px){
+ :is(.page-panel:not(#experiment-panel),.simple-launcher) :is(.card,.camera-card){padding:20px}
+}
+@media(max-width:760px){
+ .simple-workbench:not(.experiment-view) .simple-header{padding:12px 14px;gap:10px;flex-wrap:wrap}
+ .simple-workbench:not(.experiment-view) .simple-nav{padding:0 14px;flex-wrap:wrap;gap:6px}
+ .simple-workbench:not(.experiment-view) main{padding:12px}
+ .simple-workbench:not(.experiment-view) .tools-menu{margin-left:0}
+ .simple-workbench:not(.experiment-view) .status-strip>div{display:flex;flex-wrap:wrap;gap:6px}
+ :is(.page-panel:not(#experiment-panel),.simple-launcher) .section-heading{align-items:flex-start;flex-wrap:wrap}
+ :is(.page-panel:not(#experiment-panel),.simple-launcher) .section-heading .actions{flex-shrink:1}
+ .simple-launcher{padding:20px 14px}
+ .simple-launcher h1 small{display:block;margin:4px 0 0}
+}
+
+
+/* ARX controls extend the Franka console design without its hardware-specific UI. */
 #observe-panel [hidden]{display:none!important}
 .arx-arms,.preview-grid{display:grid;gap:16px}
 .arx-arms{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:24px}
@@ -278,79 +590,82 @@ a.connect-large:hover{text-decoration:none}[hidden]{display:none!important}@medi
 #cal-slider { display: block; width: min(100%, 36rem); height: 2.25rem; padding: 0; accent-color: var(--accent, #246b80); touch-action: pan-y; }
 #cal-offset { font-variant-numeric: tabular-nums; }
 
-/* Independent editor and persistent experiment monitor. */
-.exp-workspace{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(360px,1fr);gap:22px;height:var(--exp-workspace-height,calc(100dvh - 280px));min-height:360px;align-items:stretch}
-.exp-editor{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:0 10px 16px 0;scroll-behavior:smooth}
-.exp-monitor{min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px;overflow:auto;overscroll-behavior:contain}
-.exp-monitor .exp-now{padding:14px 16px;margin:0;min-height:0;flex:none}
-.exp-monitor #exp-now-title{font-size:18px}
-.exp-monitor .exp-now-detail{max-height:3.6em;overflow:auto;margin:4px 0 0}
-.exp-monitor .exp-budget{padding-top:10px}
-.exp-monitor .exp-budget-note{margin-top:5px}
-.exp-monitor .exp-machine-status{padding:14px 16px;margin:0;flex:none}
-.exp-machine-status h3{margin-bottom:8px}
-.exp-status-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin:0}
-.exp-status-grid dt{font-size:10px;color:var(--muted)}
-.exp-status-grid dd{margin:0;font-size:12px;overflow-wrap:anywhere}
-.exp-machine-status[data-fault=yes]{border-color:#dfaba2;background:#fff7f6}
-#exp-machine-error{color:#9d4038;margin:6px 0;max-height:3.6em;overflow:auto}
-.exp-machine-status .actions{margin-top:10px}
-.exp-machine-status .actions+p{font-size:10px;margin:6px 0 0}
-.exp-monitor .exp-flow-wrap{position:static;flex:1;min-height:200px;padding:12px 14px}
-.exp-monitor .exp-flow{max-height:none;min-height:0}
-.exp-editor .section-heading{flex-wrap:wrap;gap:8px}
-.exp-editor .card.is-current-step{border-color:#169b62;box-shadow:inset 0 0 0 2px #169b62}
-#exp-settings-lock{border-left:3px solid #c38d32;background:#fff4df;padding:10px 12px;margin:14px 0 8px;color:#7a5214}
-@media(min-width:901px) and (max-width:1400px){.exp-editor .two-column{grid-template-columns:1fr}.exp-editor .card{padding:18px}}
-@media(max-width:900px){.exp-workspace{display:flex;flex-direction:column;height:auto;min-height:0}.exp-editor{overflow:visible;padding:0}.exp-monitor{order:-1;overflow:visible}.exp-monitor .exp-flow{max-height:55vh}.exp-monitor .exp-flow-wrap{flex:auto}.exp-status-grid{grid-template-columns:1fr 1fr}}
 
-/* The entire pipeline stays visible; only the editor has a scroll container. */
-.exp-monitor{overflow:hidden;gap:8px}
-.exp-monitor .exp-now{padding:10px 12px}
-.exp-monitor #exp-now-title{font-size:15px}
-.exp-monitor .exp-actor{font-size:10px;margin:0 0 3px}
-.exp-monitor .exp-now-detail{display:none}
-.exp-monitor .exp-now[data-actor="error"] .exp-now-detail,
-.exp-monitor .exp-now[data-actor="human"] .exp-now-detail{display:block;max-height:8em;white-space:pre-line}
-.exp-monitor .exp-budget{padding-top:6px}
-.exp-monitor .exp-slot{height:24px}
-.exp-monitor .exp-budget-note{font-size:10px;margin-top:4px}
-.exp-monitor .exp-machine-status{padding:10px 12px}
-.exp-machine-status h3{font-size:12px;margin-bottom:5px}
-.exp-status-grid{gap:4px 10px}
-.exp-status-grid dt{font-size:9px}
-.exp-status-grid dd{font-size:11px}
-.exp-machine-status .actions{margin-top:7px}
-.exp-machine-status .actions button{font-size:11px;padding:5px 8px}
-.exp-machine-status .actions+p{display:none}
-.exp-monitor .exp-flow-wrap{flex:1;min-height:0;overflow:hidden;padding:10px 12px}
-.exp-monitor .exp-flow{overflow:hidden;scrollbar-gutter:auto;max-height:none;min-height:0;display:flex}
-.exp-monitor .exp-flow svg{width:100%;height:100%;min-height:0;flex:1}
-.exp-monitor .exp-flow-wrap figcaption{font-size:12px;margin-bottom:4px}
-.exp-monitor .exp-flow-wrap figcaption small{font-size:9px}
-.exp-monitor .exp-flow-trail{display:none}
-.exp-monitor .exp-legend{font-size:9px;margin:4px 0 0;flex:none}
-.exp-monitor .exp-label{font-size:12px}
-.exp-monitor .exp-label-en{font-size:9px}
-.exp-monitor .exp-glyph{display:none}
-.exp-monitor #exp-machine-error{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.exp-monitor #exp-machine-error[hidden]{display:none}
-@media(max-width:900px){.exp-monitor{overflow:visible}.exp-monitor .exp-flow{height:auto;max-height:none;aspect-ratio:620/667}.exp-monitor .exp-flow svg{height:auto}.exp-monitor .exp-flow-wrap{flex:none}}
+/* Readable explanation first; original diagnostics remain selectable and complete. */
+.error-explanation{display:block;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.error-original{display:block;margin-top:7px;color:#64748b;font-size:11px;font-weight:400;line-height:1.45;overflow-wrap:anywhere;white-space:normal}
+.error-original-label{display:block;margin-bottom:2px}
+.error-original-text{display:block;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;user-select:text}
 
-/* Compact status row leaves the original vertical flow its full height. */
-.exp-monitor-summary{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:8px;flex:none;min-width:0}
-.exp-monitor-summary .exp-now,.exp-monitor-summary .exp-machine-status{padding:8px 10px}
-.exp-monitor-summary #exp-now-title{font-size:13px;line-height:1.35}
-.exp-monitor-summary .exp-budget{gap:3px;flex-wrap:wrap}
-.exp-monitor-summary .exp-slot{flex:0 0 calc(25% - 3px);height:20px;font-size:9px}
-.exp-monitor-summary .exp-status-grid{gap:3px 6px}
-.exp-monitor-summary .exp-status-grid dt{font-size:8px}
-.exp-monitor-summary .exp-status-grid dd{font-size:10px;line-height:1.35}
-.exp-monitor-summary .actions{gap:4px;margin-top:6px}
-.exp-monitor-summary .actions button{padding:4px 6px;font-size:10px}
-.exp-monitor .exp-flow-wrap{padding:6px 8px}
-.exp-monitor .exp-flow-wrap figcaption{margin-bottom:2px}
-.exp-monitor .exp-flow-wrap figcaption small{display:inline;margin-left:6px;font-size:9px}
-.exp-monitor .exp-legend{margin-top:2px;font-size:8px}
-.exp-monitor .exp-edge-label{font-size:10px}
-@media(max-width:600px){.exp-monitor-summary{grid-template-columns:1fr 1fr}.exp-monitor-summary .exp-status-grid{grid-template-columns:1fr}}
+/* Replay controls remain adjacent and do not toggle the version disclosure. */
+.exp-replay-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:6px 0}
+.exp-replay-controls button{font-size:12px;padding:6px 9px}
+.exp-replay-video{display:flex;align-items:center;gap:6px;margin:0;font-size:12px;cursor:pointer}
+.exp-replay-video input{width:auto;margin:0}
+.exp-replay-receipts{margin-top:8px}
+
+
+/* Dual-arm content uses the same expanded-primary / folded-secondary hierarchy. */
+[hidden]{display:none!important}
+.positioning-grid{display:grid;grid-template-columns:1.2fr 1fr;gap:22px}
+.positioning-grid h4{font-size:14px;margin:0 0 6px;font-weight:600}
+.positioning-grid h4 small{font-size:11px;color:var(--muted);font-weight:400;margin-left:5px}
+.positioning-grid .actions{align-items:stretch;flex-wrap:wrap;margin-top:12px;gap:8px}
+.positioning-grid button{white-space:normal;text-align:center}
+.positioning-grid select{display:block;width:100%;margin-top:4px}
+.positioning-grid .manual-reset-controls{padding-left:22px;border-left:1px solid var(--line)}
+.positioning-grid [data-feedback]:empty,.positioning-grid .actions:has(>[hidden]):not(:has(>button:not([hidden]))){display:none}
+.positioning-grid [data-reset-state],.positioning-grid [data-state]{font-size:12px;color:var(--muted)}
+.positioning-grid [data-reset-speed]{width:100%;max-width:200px}
+#observe-panel .control-primary-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:18px;margin-bottom:18px;align-items:stretch}
+#observe-panel .control-primary-grid>.card{margin:0}
+#observe-panel #gripper-release .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+#observe-panel #gripper-release button{white-space:normal;min-height:48px}
+#observe-panel .control-secondary{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:18px;align-items:start}
+#observe-panel .control-secondary>.card{margin:0}
+#observe-panel .control-secondary .exp-fold{padding:0}
+#hand-calibration:not([open])>:not(summary){display:none}
+#hand-calibration>summary{padding:0;font-size:14px}
+.exp-monitor-summary{display:contents}
+.exp-machine-status .exp-status-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0}
+.exp-status-grid dt{font-size:11px;color:var(--muted)}
+.exp-status-grid dd{font-size:13px;margin:4px 0 0}
+#exp-machine-error{overflow-wrap:anywhere;color:#9d4038}
+.exp-pipeline .exp-flow-trail{display:none}
+.exp-monitor .exp-replay-controls{grid-column:1/-1;margin:4px 0 0}
+.exp-monitor .exp-replay-video{font-size:11px;white-space:normal}
+#experiment-panel .exp-replay-controls button{font-size:11px;padding:5px 8px}
+.exp-monitor .exp-now .exp-actor{display:none}
+#experiment-panel .exp-monitor .exp-now{margin:0}
+#experiment-panel .exp-machine-status>p:last-child{display:none}
+.exp-layout .exp-versions{display:block}
+#experiment-panel .exp-fold-body{overflow-wrap:anywhere}
+@media(max-width:1100px){#observe-panel .control-primary-grid{grid-template-columns:1fr}.positioning-grid{gap:16px}}
+@media(max-width:760px){.positioning-grid,#observe-panel .control-secondary{grid-template-columns:1fr}.positioning-grid .manual-reset-controls{padding:16px 0 0;border-left:0;border-top:1px solid var(--line)}}
+
+/* Preserve usable primary actions at the reference layout's minimum column width. */
+#experiment-panel .exp-task-actions{display:grid;grid-template-columns:1fr 1fr}
+#experiment-panel .exp-task-actions #exp-start{grid-column:1/-1;width:100%;min-height:44px}
+#experiment-panel .exp-task-actions button{white-space:normal}
+.exp-monitor .exp-version-sum{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.exp-monitor .exp-replay-controls{gap:5px;align-items:center}
+.exp-monitor .exp-replay-video{font-size:10px;gap:4px}
+.exp-monitor .exp-now .exp-budget{padding-top:8px}
+#experiment-panel .exp-monitor .exp-now{padding:14px}
+#experiment-panel .exp-machine-status{padding:14px}
+@media(max-height:800px) and (min-width:1101px){.exp-monitor .exp-monitor-device{max-height:144px}.exp-pipeline .exp-flow-wrap{padding:14px;gap:6px}.exp-pipeline .exp-legend{font-size:9px}.exp-pipeline figcaption h2{font-size:17px!important}}
+#experiment-panel .exp-monitor .exp-replay-video{font-size:10px;line-height:1.4;margin:0;flex:0 1 auto}
+
+/* Incremental reference selection: independent of the native file dialog. */
+.exp-reference-drop{display:flex;align-items:center;gap:12px;flex:1 1 250px;padding:12px;border:1px dashed #aabfc0;border-radius:9px;background:#f6faf9;transition:background .15s,border-color .15s}
+.exp-reference-drop>span{font-size:12px;color:var(--muted)}
+.exp-reference-drop small{font-size:10px}
+.exp-reference-drop.is-dragover{background:#e1f2ed;border-color:var(--accent)}
+.exp-reference-drop[aria-disabled="true"]{opacity:.6}
+.exp-skill-row .exp-reference-remove{flex:none;padding:4px 8px;font-size:11px}
+.exp-skill-row:has(.exp-reference-remove) strong{flex:1;min-width:0}
+
+/* Human-authored archive notes remain visible without expanding a run. */
+.exp-record-summary{flex-basis:100%;font-size:13px;line-height:1.6;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.exp-summary-editor textarea{display:block;width:100%;box-sizing:border-box;resize:vertical;margin-top:6px}
+.exp-summary-editor{margin-bottom:16px}

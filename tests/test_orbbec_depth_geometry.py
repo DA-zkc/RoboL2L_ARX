@@ -112,13 +112,13 @@ class NativeAlignTests(unittest.TestCase):
         frame = source.read()
         self.assertAlmostEqual(frame.metadata['color_timestamp_ms'] - frame.metadata['depth_timestamp_ms'], 100.)
 
-    def test_no_project_frame_deadline_and_explicit_shutdown_unblocks_reader(self):
+    def test_authorized_service_deadline_and_explicit_shutdown_unblock_reader(self):
         source = self.source_fixture()
         source.pipe.wait_for_frames = Mock(side_effect=[None, None, self.pair])
-        with patch('robol2l_deploy.adapters.orbbec_pair.time.monotonic', side_effect=[0., 10000., 20000.]):
-            frame = source.read()
-        self.assertIsNotNone(frame)
-        self.assertEqual(source.pipe.wait_for_frames.call_count, 3)
+        with patch('robol2l_deploy.adapters.orbbec_pair.time.monotonic', side_effect=[0., 1., 6.]):
+            with self.assertRaisesRegex(Exception, 'camera_frame_timeout'):
+                source.read()
+        self.assertEqual(source.pipe.wait_for_frames.call_count, 1)
         source.request_stop()
         with self.assertRaisesRegex(RuntimeError, 'camera_closed'):
             source.read()

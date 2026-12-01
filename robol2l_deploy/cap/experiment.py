@@ -18,6 +18,7 @@ from .model import messages
 from .session import decision
 from .storage import write_json
 from .request_evidence import record_model_call
+from .replay import ExperimentReplay
 
 TERMINAL = {'completed', 'exhausted', 'stopped'}
 WAITING = {'waiting_reset', 'paused', 'interrupted', 'waiting_operator', 'error'}
@@ -26,14 +27,19 @@ One fixed physical task, at most eight executed programs v00..v07. No seed sweep
 training, ablations or unseen evaluation. Each program is a complete attempt from
 the recorded initial scene. Never reset/Home/restore the scene yourself.
 
-ORDER OF EVENTS: the operator prepares the arms, grippers and props BEFORE
-clicking Start. The host freezes the FIRST experiment snapshot, then reads a
-fresh observation and asks you to write the FIRST program WITHOUT any return
-motion or extra reset confirmation. On subsequent retries, the host returns
-the arms to that same first snapshot using Runtime after operator authorization,
+ORDER OF EVENTS: when experiment.start_policy is return_then_capture, clicking
+Start authorizes the host to return the arms to the frozen fixed target first,
+then capture the FIRST experiment snapshot and generate the FIRST program.
+There is no second confirmation. Legacy experiments and mock runs without a
+fixed target captured their initial scene without returning. On subsequent retries,
+the host returns the arms to the frozen reset target using Runtime after operator authorization,
 then observes and asks for the next program. For an attempt with verified negligible arm
 movement and no gripper command, the host may automatically return and continue
-under the operator's reset policy. The host never restores props or grippers.
+under the operator's reset policy. Significant arm movement requires fresh operator
+reset authorization for that attempt; an earlier reset authorization does not cover it.
+The host never restores props. For ARX, a return first moves the arms and then
+commands the saved normalized gripper openings. Gripper command completion is
+not evidence of physical arrival or grasp; use fresh observations and feedback.
 Use the actual fresh observation; do not assume props match the initial image.
 Faults, unknown outcomes, pause and physical-intervention requests never auto-retry.
 
@@ -124,7 +130,7 @@ class AssistanceProtocolError(ValueError):
     pass
 
 
-class ExperimentController:
+class ExperimentController(ExperimentReplay):
     def __init__(self, runtime, model_factory, directory=None, skills=None):
         self.runtime = runtime
         self.is_arx = runtime.adapter.describe().get('embodiment', '').startswith('arx_')
@@ -134,8 +140,11 @@ class ExperimentController:
         self.directory = Path(directory) if directory else runtime.directory / 'experiments'
         self.directory.mkdir(parents=True, exist_ok=True)
         self.skills = skills
+        from .initial_pose import FixedInitialPose
+        self.fixed_initial_pose = FixedInitialPose(runtime, self.directory.parent / "fixed-initial-pose.json")
         self.lock = threading.RLock()
         self.thread = None
+        self.replay = None
         self.stop = threading.Event()
         self.state = None
         self.folder = None
@@ -144,6 +153,13 @@ class ExperimentController:
             path = max(paths, key=lambda p: p.stat().st_mtime_ns)
             self.folder = path.parent
             self.state = json.loads(path.read_text())
+            interrupted_replay = False
+            for replay in self.state.get('replays', []):
+                if replay['status'] in ('returning', 'observing', 'executing', 'finalizing'):
+                    replay.update(status='interrupted', reason='process_restarted_no_replay')
+                    interrupted_replay = True
+            if interrupted_replay:
+                self.save()
             if self.state['status'] not in TERMINAL:
                 self.state['history'].append({'restart_interruption': {
                     'previous_status': self.state['status'], 'attempts_reserved': self.state['attempts'],
@@ -156,7 +172,7 @@ class ExperimentController:
         return bool(self.thread and self.thread.is_alive())
 
     def active(self):
-        return bool(self.state and self.state['status'] not in TERMINAL)
+        return self.replay is not None or bool(self.state and self.state['status'] not in TERMINAL)
 
     def step(self, node):
         """Record passing through one node of the console's flow graph.
@@ -195,10 +211,25 @@ class ExperimentController:
                 result['evidence_view'] = 'summary; full records available from record/export'
             else:
                 result = copy.deepcopy(self.state) if self.state else {'status': 'idle', 'attempts': 0}
+            try:
+                result['fixed_initial_pose'] = self.fixed_initial_pose.load()
+                result['fixed_initial_pose_error'] = None
+            except (ValueError, KeyError, TypeError) as error:
+                result['fixed_initial_pose'] = None
+                result['fixed_initial_pose_error'] = str(error)
             result['busy'] = self.busy()
             result['maximum_attempts'] = self.maximum_attempts
             result['reset_authorization_supported'] = True
+            result['gripper_reset_supported'] = self.is_arx
             result['review_retry_supported'] = self._can_retry_review()
+            result['version_replay_supported'] = True
+            result['operator_summary_supported'] = True
+            result['start_returns_before_capture'] = True
+            result['fixed_pose_required'] = not self.runtime.adapter.synthetic
+            if self.replay is not None:
+                result['active_replay'] = copy.deepcopy(self.replay)
+                result['status'] = self.replay['status']
+                result['reason'] = 'version_replay'
             return result
 
     def _can_retry_review(self):
@@ -233,6 +264,8 @@ class ExperimentController:
             try:
                 fn()
             except Exception as error:
+                from ..errors import ApiError
+                from ..runtime import public
                 # Do not persist provider response bodies, URLs with secrets or headers.
                 # These prefixes are fixed internal codes, safe to surface: without
                 # them a timeout reaches the operator as a bare "RuntimeError".
@@ -242,8 +275,11 @@ class ExperimentController:
                 ) else type(error).__name__
                 from .experiment_models import ModelRequestError
                 diagnostics = error.diagnostics if isinstance(error, ModelRequestError) else None
-                self.save('waiting_operator' if self.runtime.faulted else 'error', reason=reason,
+                if isinstance(error, ApiError): reason = error.message
+                self.save('waiting_operator' if self.runtime.faulted else
+                          'paused' if self.stop.is_set() or self.runtime.paused else 'error', reason=reason,
                           model_error=diagnostics,
+                          error_details=public(error) if isinstance(error, ApiError) else None,
                           error_category='model_configuration' if reason.startswith('model_configuration_error_') else 'model_protocol' if reason == 'model_assistance_protocol_error' else 'model_service' if reason.startswith(('model_request_', 'model_transport_')) else 'execution_or_service')
             finally:
                 self._revoke()
@@ -304,6 +340,9 @@ class ExperimentController:
                     or speed <= 0 or (not self.is_arx and speed > 1)):
                 raise ValueError('positive_finite_speed_factor_required' if self.is_arx
                                  else 'speed_factor_must_be_above_0_and_at_most_1')
+            fixed_pose = self.fixed_initial_pose.load()
+            if fixed_pose is None and not self.runtime.adapter.synthetic:
+                raise ValueError('fixed_initial_pose_required_before_start')
             model = self.model_factory()  # Validate settings before capturing an experiment.
             speed_fields = {}
             if self.is_arx:
@@ -332,10 +371,20 @@ class ExperimentController:
                 interventions=[dict(time=time.time(), kind='human_started_experiment', fault_acknowledged=True,
                                     acknowledged_robot_state=acknowledged)] if acknowledged else [],
                 speed_factor=float(speed), **speed_fields, record_cameras=cameras, tags=[],
+                reset_target=fixed_pose,
+                device_binding=self.runtime.adapter.device_binding(),
+                start_policy='return_then_capture' if fixed_pose else 'mock_capture_only',
                 model=getattr(model, 'settings', {'model': model.label}), task_metadata=task_metadata or {})
-            self.save('capturing')
+            self.save('returning' if fixed_pose else 'capturing')
             for node in ('START', 'SETUP', 'CLICK'): self.step(node)
             def capture():
+                if fixed_pose:
+                    self.state['interventions'].append(dict(time=time.time(),
+                        kind='human_authorized_start_return', profile_id=fixed_pose['id']))
+                    if not self._restore_initial(initializing=True): return
+                if self.stop.is_set() or self.runtime.paused:
+                    self.save('paused'); return
+                self.save('capturing')
                 self.step('SNAP')
                 _, initial = self.observe('initial')
                 self.save(initial=initial)
@@ -343,17 +392,20 @@ class ExperimentController:
                     self.save('paused', reason='paused_after_initial_capture'); return
                 if self.runtime.faulted or self.runtime.closed:
                     self.save('waiting_operator', reason='runtime_fault_or_unknown_outcome'); return
-                # Start confirms the scene already prepared by the operator.
-                # Never return before v00, and never replace this snapshot later.
-                self.save('observing', reason='initial_scene_captured_no_return')
+                self.save('observing', reason='initial_scene_captured_after_return' if fixed_pose
+                          else 'mock_initial_scene_captured')
                 self._cycle()
             return self._launch(capture)
 
-    def check_session(self, session_id):
+    def check_session(self, session_id, *, require_initial=True):
         if not self.state or session_id != self.state['session_id']: raise ValueError('experiment_session_changed')
         if self.state['synthetic'] != self.runtime.adapter.synthetic: raise ValueError('experiment_device_changed')
         initial = self.state.get('initial')
-        if not initial: raise ValueError('initial_capture_missing_start_new_experiment')
+        if not initial:
+            if require_initial: raise ValueError('initial_capture_missing_start_new_experiment')
+            if self.state.get('device_binding') != self.runtime.adapter.device_binding():
+                raise ValueError('experiment_device_changed')
+            return
         if initial['device_binding'] != self.runtime.adapter.device_binding(): raise ValueError('experiment_device_changed')
 
     def record_unlock(self, receipt):
@@ -430,7 +482,6 @@ class ExperimentController:
         request = messages(executor.api, observation, self.state['history'] if history is None else history, {})
         policy = POLICY
         if self.is_arx:
-            policy = policy.replace('For an attempt with verified negligible arm\nmovement and no gripper command', 'For an attempt with no gripper command and no unresolved execution error')
             policy = policy.replace('after three rejections in\na row the host stops and waits for a human', 'the model may correct rejected programs until the operator stops the run')
             start = policy.index('ASSIST CONTRACT:')
             end = policy.index('During review, authorization', start)
@@ -446,13 +497,22 @@ class ExperimentController:
                 'factor in MotionStrategy for each plan, and explain any departure. '
                 'For ARX, 0.1 means slower (approximately ten times the SDK duration), '
                 'not a shorter duration. strategy=None does not inherit this recommendation.\n\n') + policy[end:]
+        if self.state.get('reset_target'):
+            policy = policy.replace('the arms to that same first snapshot',
+                                    'the arms to experiment.reset_target, the fixed cross-experiment arm pose')
+            policy += ('\nFIXED INITIAL POSE: experiment.initial remains the real first scene captured for this run. '
+                       'It is not the arm-return target. experiment.reset_target is frozen for this run; '
+                       'later profile changes do not change it. For return_then_capture runs, Start first returns '
+                       'the arms, then captures initial. Never infer physical arrival from a saved target.\n')
         request[0]['content'] += policy
         context = json.loads(request[1]['content'][0]['text'])
         context['experiment'] = dict(phase=phase, attempts=self.state['attempts'], remaining=max(0, self.maximum_attempts-self.state['attempts']),
                                      initial=self.state['initial'],
-                                     reset_confirmed=phase == 'generate' and self.state['attempts'] > 0,
+                                     reset_target=self.state.get('reset_target'),
+                                     reset_confirmed=phase == 'generate' and (self.state['attempts'] > 0 or self.state.get('start_policy') == 'return_then_capture'),
+                                     start_policy=self.state.get('start_policy', 'legacy_capture_only'),
                                      initial_scene_confirmed=True,
-                                     first_attempt_without_return=self.state['attempts'] == 0,
+                                     first_attempt_without_return=self.state['attempts'] == 0 and self.state.get('start_policy') != 'return_then_capture',
                                      execution_authorization=dict(
                                          task_authorization_recorded=bool(self.state.get('authorization')),
                                          motion_enabled_now=bool(self.runtime.allow_motion),
@@ -505,8 +565,10 @@ class ExperimentController:
         while self.is_arx or retry < 3:
             retry += 1
             try:
-                value = decision(record_model_call(self.folder, model, request,
-                    phase=phase, attempts=self.state['attempts'], retry=retry), extra=DECISION_FIELDS)
+                with self.runtime.operation('model_' + phase):
+                    value = decision(record_model_call(self.folder, model, request,
+                        phase=phase, attempts=self.state['attempts'], retry=retry,
+                        cancel=lambda: self.stop.is_set() or self.runtime.closed or self.runtime.paused), extra=DECISION_FIELDS)
                 if value['kind'] == 'assist' and not self.is_arx:
                     if value.get('assist_type') not in EXTERNAL_ASSISTANCE or not value.get('assist_evidence', '').strip():
                         raise AssistanceProtocolError(
@@ -616,7 +678,7 @@ class ExperimentController:
         self.step('RUN')
         from .recording import AttemptRecording
         from .reset import ResetMotionAudit
-        audit = ResetMotionAudit(self.state['initial']['observation']['robot_state'], observation.robot_state)
+        audit = ResetMotionAudit(self._reset_robot_state(), observation.robot_state)
         with self.runtime.audit_motion(audit), AttemptRecording(self.runtime, self.folder,
                               self.state.get('record_cameras'), version) as recording:
             feedback = ProgramExecutor(self.runtime, self.context()).execute(value['source'], self.folder/version,
@@ -661,6 +723,8 @@ class ExperimentController:
             rows.append(dict(
                 session_id=value.get('session_id', path.parent.name), status=value.get('status'),
                 goal=value.get('goal', ''), criteria=value.get('criteria', ''),
+                operator_summary=value.get('operator_summary', ''),
+                operator_summary_updated_s=value.get('operator_summary_updated_s'),
                 attempts=value.get('attempts', 0), versions=len(versions),
                 synthetic=value.get('synthetic'), outcome=value.get('outcome'),
                 physical_task_success=value.get('physical_task_success', False),
@@ -681,6 +745,31 @@ class ExperimentController:
         path = self.directory / session_id / 'experiment.json'
         if not path.is_file(): raise ValueError('experiment_record_not_found')
         return json.loads(path.read_text())
+
+    def set_operator_summary(self, session_id, summary):
+        """Edit human archive metadata without touching execution evidence or order."""
+        import os
+        if not isinstance(summary, str):
+            raise ValueError('invalid_operator_summary')
+        with self.lock:
+            self._known([session_id])
+            current = bool(self.state and self.state.get('session_id') == session_id)
+            if self.replay is not None or (current and self.busy()):
+                raise ValueError('experiment_busy')
+            path = self.directory / session_id / 'experiment.json'
+            value = json.loads(path.read_text())
+            if value.get('status') not in TERMINAL:
+                raise ValueError('end_experiment_before_summary')
+            changes = dict(operator_summary=summary.strip(), operator_summary_updated_s=time.time())
+            value.update(changes)
+            stamp = path.stat()
+            write_json(path, value)
+            # Startup and the archive list use mtime: annotating an old run must
+            # not select it as the current experiment after a restart.
+            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            if current:
+                self.state.update(changes)
+            return dict(session_id=session_id, **changes)
 
     def archive(self, session_id):
         """Zip one experiment directory for download; built fresh, never cached."""
@@ -830,30 +919,29 @@ class ExperimentController:
             raise ValueError('positive_finite_return_speed_required')
         return {'speed_factor': float(factor)}
 
-    def _restore_initial(self, *, automatic=False):
-        """Shared automatic/manual return. Never clear faults or pause automatically."""
-        self.check_session(self.state['session_id'])
-        if self.stop.is_set() or self.runtime.paused:
-            self.save('paused'); return False
-        if self.runtime.faulted or self.runtime.closed:
-            self.save('waiting_operator', reason='runtime_fault_or_unknown_outcome'); return False
-        self.save('returning')
-        self.step('RESET')
-        self.step('CONFIRM')
-        self.step('OBSERVE')
-        targets = self.state['initial']['observation']['robot_state']['joint_positions']
+    def _reset_robot_state(self):
+        target = self.state.get('reset_target')
+        if target:
+            self.fixed_initial_pose.validate(target)
+            return target['robot_state']
+        return self.state['initial']['observation']['robot_state']
+
+    def _return_arms(self, *, initializing=False, automatic=False):
+        """Shared return through Runtime, without changing experiment history."""
+        self.check_session(self.state['session_id'], require_initial=not initializing)
+        targets = self._reset_robot_state()['joint_positions']
+        from .initial_pose import saved_gripper_targets
+        grippers = saved_gripper_targets(self._reset_robot_state()) if self.is_arx else None
         self._authorize()
         try:
             tools = ProgramExecutor(self.runtime, self.context()).api.tools()
             with self.runtime.program_lease(self.stop.is_set):
-                self.check_session(self.state['session_id'])
+                self.check_session(self.state['session_id'], require_initial=not initializing)
                 if automatic:
                     from .reset import ResetMotionAudit
                     current = self.runtime.get_robot_state()
-                    fresh = ResetMotionAudit(self.state['initial']['observation']['robot_state'], current).result()
-                    if not fresh['eligible']:
-                        self.save('waiting_reset', reason='scene_changed_before_automatic_reset')
-                        return False
+                    if not ResetMotionAudit(self._reset_robot_state(), current).result()['eligible']:
+                        return None
                 if hasattr(self.runtime.adapter, 'plan_recorded_return'):
                     result = self.runtime.return_recorded_joints(targets, **self._return_speed_options())
                 else:
@@ -868,23 +956,48 @@ class ExperimentController:
                     if not self.is_arx:
                         verified = verified and all(
                             np.max(np.abs(measured.joint_positions[a] - targets[a])) < .02 for a in targets)
-                entry = dict(time=time.time(), kind='arm_return_result', result=compact(result),
-                             verified=bool(verified) if not self.is_arx else None,
-                             command_completed=bool(verified))
-                self.state['interventions'].append(entry)
-                self.state['history'].append({'reset_to_initial': entry})
-                if self.stop.is_set() or self.runtime.paused:
-                    self.save('paused'); return False
-                if self.runtime.faulted or not result.ok or not verified:
-                    self.save('waiting_operator', reason='initial_return_failed_or_unverified'); return False
-                continuation = self.state.get('operator_continuation')
-                if (not automatic and continuation
-                        and continuation['for_attempt'] == self.state['attempts']):
-                    continuation['readiness'] = 'return_command_completed'
-                self.save('observing', reason='initial_return_verified' if not self.is_arx else 'initial_return_command_completed')
-                return True
+                arm_result, gripper_result = result, None
+                if verified and grippers is not None:
+                    gripper_result = self.runtime.set_grippers(grippers)
+                    verified = (gripper_result.ok and not self.stop.is_set()
+                                and not self.runtime.paused and not self.runtime.faulted)
+                    if not gripper_result.ok:
+                        result = gripper_result
+                return dict(time=time.time(), kind='arm_return_result', result=compact(result),
+                            arm_result=compact(arm_result), gripper_result=compact(gripper_result),
+                            verified=bool(verified) if not self.is_arx else None,
+                            command_completed=bool(verified))
         finally:
             self._revoke()
+
+    def _restore_initial(self, *, automatic=False, initializing=False):
+        """Shared automatic/manual return. Never clear faults or pause automatically."""
+        self.check_session(self.state['session_id'], require_initial=not initializing)
+        if self.stop.is_set() or self.runtime.paused:
+            self.save('paused'); return False
+        if self.runtime.faulted or self.runtime.closed:
+            self.save('waiting_operator', reason='runtime_fault_or_unknown_outcome'); return False
+        self.save('returning')
+        if not initializing:
+            self.step('RESET')
+            self.step('CONFIRM')
+        self.step('RETURN')
+        entry = self._return_arms(initializing=initializing, automatic=automatic)
+        if entry is None:
+            self.save('waiting_reset', reason='scene_changed_before_automatic_reset'); return False
+        self.state['interventions'].append(entry)
+        self.state['history'].append({'reset_to_initial': entry})
+        if self.stop.is_set() or self.runtime.paused:
+            self.save('paused'); return False
+        if self.runtime.faulted or not entry['command_completed']:
+            self.save('waiting_operator', reason='initial_return_failed_or_unverified'); return False
+        continuation = self.state.get('operator_continuation')
+        if (not automatic and continuation
+                and continuation['for_attempt'] == self.state['attempts']):
+            continuation['readiness'] = 'return_command_completed'
+        if not initializing:
+            self.save('observing', reason='initial_return_verified' if not self.is_arx else 'initial_return_command_completed')
+        return True
 
     def return_to_initial(self, session_id, confirmed):
         with self.lock:
@@ -898,27 +1011,18 @@ class ExperimentController:
             self.save('returning')
             self.step('RESET')
             def move():
-                self._authorize()
-                executor = ProgramExecutor(self.runtime, self.context())
-                tools = executor.api.tools()
-                initial = self.state['initial']
-                targets = initial['observation']['robot_state']['joint_positions']
-                with self.runtime.program_lease(self.stop.is_set):
-                    if initial['device_binding'] != self.runtime.adapter.device_binding():
-                        raise ValueError('experiment_device_changed')
-                    if hasattr(self.runtime.adapter, 'plan_recorded_return'):
-                        result = self.runtime.return_recorded_joints(targets, **self._return_speed_options())
-                    else:
-                        plan = tools['plan_motion'](targets['primary']) if set(targets) == {'primary'} else tools['plan_synchronized_motion'](targets)
-                        result = tools['execute_trajectory'](plan.trajectory) if plan.ok and not self.stop.is_set() else plan
-                self.state['interventions'].append(dict(time=time.time(), kind='arm_return_result', result=compact(result)))
-                self.save('paused' if self.stop.is_set() else 'waiting_operator' if self.runtime.faulted or not result.ok else 'waiting_reset',
-                          reason='restore_gripper_and_objects_manually_then_confirm')
+                entry = self._return_arms()
+                self.state['interventions'].append(entry)
+                self.save('paused' if self.stop.is_set() else 'waiting_operator' if self.runtime.faulted or not entry['command_completed'] else 'waiting_reset',
+                          reason='restore_objects_manually_then_confirm')
             return self._launch(move)
 
     def pause(self, session_id):
         with self.lock:
-            self.check_session(session_id)
+            self.check_session(session_id, require_initial=False)
+            if self.replay is not None:
+                self.stop.set()
+                return
             if self.state['status'] in TERMINAL: raise ValueError('experiment_finished')
             self.stop.set()
             if not self.busy(): self.save('paused', pending=None)
@@ -928,6 +1032,11 @@ class ExperimentController:
     def end(self, session_id):
         with self.lock:
             if not self.state or session_id != self.state['session_id']: raise ValueError('experiment_session_changed')
+            if self.replay is not None:
+                self.stop.set()
+                if getattr(self.runtime.adapter, 'supports_execution_abort', False):
+                    self.runtime.request_execution_abort()
+                return
             if self.state['status'] in TERMINAL: raise ValueError('experiment_finished')
             if self.busy():
                 if not getattr(self.runtime.adapter, 'supports_execution_abort', False):

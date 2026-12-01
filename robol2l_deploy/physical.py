@@ -41,6 +41,7 @@ def validate_scene(scene,evidence):
 def authorize(runtime, task_name, authorization, *, probe_distance_m=.02, maximum_dispatches=None, require_probe=False, continuing=False):
     """Called by an explicitly opted-in host entry point, never by generated code."""
     if runtime.adapter.synthetic or getattr(runtime.adapter,'read_only',False):raise ValueError('physical_adapter_required')
+    if runtime.emergency_stopped:raise ValueError('software_stop_latched')
     if runtime.faulted or runtime.paused:raise ValueError('station_faulted_or_paused')
     if not runtime.adapter.driver.realtime_ready():
         raise ValueError('realtime_prerequisites_missing')

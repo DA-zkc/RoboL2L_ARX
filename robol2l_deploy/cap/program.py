@@ -103,6 +103,9 @@ class ProgramExecutor:
                         send({'kind':'value','value':encode(value)})
                     except Exception as error:
                         trace['error']={'type':type(error).__name__,'message':str(error)[:2000]}
+                        from ..errors import ApiError
+                        if isinstance(error, ApiError):
+                            trace['error'].update(public(error))
                         send({'kind':'error',**trace['error']})
                     finally:
                         trace['finished_s']=time.time();self.runtime.event('program_call',source_sha256=report['source_sha256'],call=trace)

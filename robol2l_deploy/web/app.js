@@ -10,36 +10,22 @@ async function request(path, body) {
   const response = await fetch('/api/hardware/'+path, body === undefined ? {} : {
     method:'POST', headers:{'Content-Type':'application/json','X-Console-Request':'1','X-Session-Id':sessionId||''}, body:JSON.stringify(body)});
   const value = await response.json();
-  if (!response.ok) throw Error(value.message_zh || value.error || response.status);
+  if (!response.ok) throw Object.assign(Error(value.error?.message || value.error || String(response.status)), {message_zh:value.message_zh});
   return value;
 }
-function errorText(text) {
-  const rules=[
-    ['Connection to FCI refused','请在 Franka Desk 开启 FCI，再点重新连接。 / Enable FCI in Desk, then reconnect.'],
-    ['session_changed','连接已切换，请重新打开面板。 / Connection changed; reopen the panel.'],
-    ['Failed to fetch','连接已断开。点击上方连接入口重新进入。 / Disconnected; use the Connection link above.'],
-    ['station_busy','正在处理上一项操作，请稍候。 / An operation is still running.'],
-    ['invalid_api_key_env','环境变量名只能包含英文字母、数字和下划线，且不能以数字开头。 / Use letters, digits and underscores; do not start with a digit.'],
-    ['station_faulted_or_paused','当前已暂停或出现控制故障，请查看状态。 / Paused or controller fault; check status.'],
-    ['gripper_sweep_collision','夹爪开合规划预测模型相交；本次未发送动作。 / Predicted geometry intersection; no command sent.'],
-    ['planning_collision_predicted','路径规划预测模型相交；本次未发送动作，具体部件与模型距离见反馈。 / Predicted geometry intersection; see planning evidence.'],
-    ['Collision/clearance violation at path fraction','路径规划预测模型相交；本次未发送动作。 / Predicted geometry intersection; no command sent.'],
-    ['library_curve_collision','轨迹规划预测模型相交；本次未发送动作。 / Predicted trajectory intersection; no command sent.'],
-    ['gripper_target_not_reached','夹爪未到达目标宽度；目标、实测值和偏差见详情。 / Gripper target not reached; see measurements.'],
-    ['Provider unavailable','感知服务未连接，请查看服务状态。 / Perception service unavailable.'],
-    ['IK did not reach','IK 未找到可达的关节姿态，请调整目标。 / IK could not reach the requested pose.'],
-    ['tuple index out of range','没有这个编号的识别结果，请先识别目标。 / No such candidate; detect an object first.'],
-    ['realtime_prerequisites_missing','实时控制环境未就绪。 / Realtime control is unavailable.']
-  ];
-  for(const [key,label] of rules) if(String(text).includes(key))return label;
-  return /[\u4e00-\u9fff]/.test(String(text))?text:'操作未完成 / Operation failed: '+text;
+function errorText(value) { return window.capRender.errorText(value); }
+function renderError(node, value, summary) { return window.capRender.renderError(node, value, summary); }
+function notice(value) {
+  if (typeof value === 'string' && errorText(value) === value) {
+    $('notice').textContent = value; $('notice').hidden = !value;
+  } else renderError($('notice'), value);
 }
-function notice(text) { text=text?errorText(text):''; $('notice').textContent=text; $('notice').hidden=!text; }
+
 function show(value, label='结果 / Result') {
   $('output').textContent = typeof value === 'string' ? value : JSON.stringify(value,null,2);
   $('result-kind').textContent = label;
 }
-function act(fn) { return async () => { try { notice(''); await fn(); } catch (error) { notice(error.message); } }; }
+function act(fn) { return async () => { try { notice(''); await fn(); } catch (error) { notice(error); } }; }
 // The operator's per-arm controls use the same typed planning and execution APIs as CaP.
 const armLabels = {left:['左臂','Left arm'], right:['右臂','Right arm']};
 const armCards = new Map();
@@ -207,6 +193,7 @@ $('preview-toggle').onclick=()=>{
 };
 function initDualPanel(c){
   $('single-controls').hidden=true;$('dual-controls').hidden=false;
+  $('arx-secondary').hidden=false;
   $('calibrated-views').hidden=true;$('arx-views').hidden=false;
   makeArmCards(c.can_ports);makePreviewTiles();syncPreviewWall();
   $('refresh-arms').onclick=act(()=>call('get_robot_state'));
@@ -241,7 +228,10 @@ function acceptJob(job) {
     const result=job.result,diagnostics=result?.execution?.diagnostics;
     $('action-result').textContent=result?.warning_only ? '移动完成，偏差见下方，可以继续。 / Move completed; measured deviation below.' : result?.ok ? (job.operation==='manual:move'?'移动完成 / Move completed':`夹爪到位 / Gripper reached · 目标 ${diagnostics?.target_width_mm?.toFixed(1)} mm → 实测 ${diagnostics?.actual_width_mm?.toFixed(1)} mm`) : errorText(result?.error?.message_zh||result?.error?.message||result?.error||job.error||'操作未完成 / Operation did not complete');
     if(diagnostics?.actual_width_mm!=null)$('gripper-value').textContent=diagnostics.actual_width_mm.toFixed(1)+' mm';
-    if(!job.result?.ok&&!job.result?.warning_only)notice($('action-result').textContent);
+    if(!job.result?.ok&&!job.result?.warning_only) {
+      const failure=result?.error || job.error || '操作未完成 / Operation did not complete';
+      renderError($('action-result'), failure); notice(failure);
+    }
     planHandle=null;return;
   }
   const reply = job.result;
@@ -267,10 +257,12 @@ function acceptJob(job) {
     drawPreview(value.diagnostics?.preview_xyz || [],'simple-preview');
     $('plan-summary').textContent = value.ok ? ('已登记 / Registered · '+(value.diagnostics?.plan_id||'').slice(0,12)+' · '+(value.trajectory?.planner||'')+(value.diagnostics?.speed_factor!=null?` · 速度 / Speed ${value.diagnostics.speed_factor} · ${Number(value.diagnostics.duration_s).toFixed(2)} s`:'')+(value.diagnostics?.collision_checked===false?' · 未做模型碰撞检查 / Model collision unchecked':'')) : ('规划失败 / Planning failed · '+(value.error?.message_zh||value.error?.message||''));
   }
+  if ((op === 'plan_motion' || op === 'plan_synchronized_motion') && value.ok === false) renderError($('plan-summary'), value.error);
   if (['segment_text','localize_object','generate_grasps','select_grasp','estimate_geometry','mask_to_point_cloud'].includes(op)) {
     if(op==='select_grasp'&&value===null){$('perception-output').textContent='没有符合筛选条件的抓取；可选择最高得分或更换观察视角。 / No matching grasp; choose highest score or another view.';return;}
     const detail=value?.ok===false?errorText(value.error?.message_zh||value.error?.message):op==='segment_text'?`识别到 ${value.segmentations?.length||0} 个目标 / objects`:op==='generate_grasps'?`生成 ${value.grasps?.length||0} 个抓取候选 / grasps`:op==='localize_object'?`已定位 / Localized · ${JSON.stringify(value.geometry?.center||value.geometry?.pose||value.geometry)}`:'已完成 / Completed';
-    $('perception-output').textContent=detail;
+    if (value?.ok === false) renderError($('perception-output'), value.error);
+    else $('perception-output').textContent=detail;
   }
 }
 async function call(operation, arguments_={}) {
@@ -331,7 +323,7 @@ function cameraPanels(names) {
           else args.pixel=[x,y];
           const value=await request(event.shiftKey?'measure':'localize',args);
           $('measurement').textContent=JSON.stringify({pixel:[x,y],...value},null,2);show(value,'人工测量 / Manual measurement');
-        } catch(error) {notice(error.message);}
+        } catch(error) {notice(error);}
       });
       live.addEventListener('click',()=>{stream();label.textContent='实时 / Live';});
     }
@@ -480,7 +472,8 @@ async function refresh() {
     if(c.busy)status+=' · 正在处理 / Working…';
     if(c.paused)status+=' · 已暂停 / Paused';
     if(c.faulted)status+=' · 控制故障 / Controller fault';
-    $('status').textContent=status;
+    if (connection?.error) renderError($('status'), connection.error, status);
+    else $('status').textContent=status;
     if(currentBackend===null && c.robot_backend==='arx_x5_2023_dual')initDualPanel(c);
     const receipt=state.last_execution?.job_id || null;
     if(armCards.size && receipt!==lastArmReceipt) {
@@ -651,13 +644,14 @@ $('end-session').onclick=$('disconnect-top').onclick=act(async()=>{
 });
 for (const button of document.querySelectorAll('[data-panel]')) button.onclick=()=>{
   history.replaceState(null,'','#'+button.dataset.panel);
+  document.body.classList.toggle('experiment-view', button.dataset.panel === 'experiment-panel');
   document.querySelectorAll('.page-panel').forEach(panel=>panel.hidden=panel.id!==button.dataset.panel);
   document.querySelectorAll('[data-panel]').forEach(item=>item.classList.toggle('active',item===button));
   syncPreviewWall();
   $('page-title').replaceChildren(button.querySelector('span').cloneNode(true));
   document.querySelector('.tools-menu').open=false;
-  if (button.dataset.panel==='evidence-panel'||button.dataset.panel==='perception-panel') evidence().catch(error=>notice(error.message));
-  if (['perception-panel','cap-panel'].includes(button.dataset.panel))serviceStatus().catch(error=>notice(error.message));
+  if (button.dataset.panel==='evidence-panel'||button.dataset.panel==='perception-panel') evidence().catch(error=>notice(error));
+  if (['perception-panel','cap-panel'].includes(button.dataset.panel))serviceStatus().catch(error=>notice(error));
 };
 function renderModelStatus(){
   if(!modelServices)return;
@@ -691,11 +685,11 @@ async function serviceStatus(){
 }
 (async()=>{
   try {const session=await request('session');launcherURL=session.launcher_url;sessionId=session.session_id;$('real-link').href=launcherURL;$('launcher-link').href=launcherURL;$('launcher-top').href=launcherURL;await refresh();await loadCatalogue(true);if(!$('cap-task').dataset.restored)$('cap-task').value=state.capabilities.robot_backend==='arx_x5_2023_dual'?'joint':state.capabilities.synthetic?'mock':'visual';if(state.capabilities.synthetic)$('cap-model').value='fixture';updateControls();}
-  catch(error) {notice(error.message);}
+  catch(error) {notice(error);}
   const selectedPanel=Array.from(document.querySelectorAll('[data-panel]')).find(button=>'#'+button.dataset.panel===location.hash);
   if(selectedPanel)selectedPanel.click();
-  serviceStatus().catch(error=>notice(error.message));
-  setInterval(()=>refresh().catch(error=>notice(error.message)),1200);
+  serviceStatus().catch(error=>notice(error));
+  setInterval(()=>refresh().catch(error=>notice(error)),1200);
 })();
 
 const handSteps = [-1, -.5, -.25, -.10, -.05, 0, .05, .10, .25, .5, 1];
@@ -809,7 +803,7 @@ for (const button of document.querySelectorAll('[data-release-arm]')) {
       feedback.textContent = label + ' · 已到开位 / Open position reached · ' +
         receipt.measured_rad.toFixed(3) + ' rad';
     } catch (error) {
-      feedback.textContent = label + ' · ' + errorText(error.message);
+      renderError(feedback, error, label + ' · ' + errorText(error));
     } finally {
       handBusy = false;
       updateControls();
@@ -858,7 +852,7 @@ async function handleHandAction(action, delta) {
         : JSON.stringify(value, null, 2);
     }
   } catch (error) {
-    feedback.textContent = errorText(error.message);
+    renderError(feedback, error);
   } finally {
     try { await refresh(); } finally { handBusy = false; updateHandControls(); }
   }

@@ -33,6 +33,11 @@ def collision_prediction_message(message, details=None):
 
 
 RULES = (
+    ('camera_frame_timeout', '相机读取超时，未取得新画面；本次读取已结束，请检查相机连接并使用“检查并恢复”。'),
+    ('camera_capture_failed', '相机采集失败；本次读取已结束，后台会按原序列号重连。恢复不会续跑实验。'),
+    ('camera_reconnected_during_observation', '采集中相机发生重连；为避免混用前后画面，本次观察已取消。'),
+    ('camera_disconnected', '相机已断开，等待新连接；旧画面不能作为本次观察。'),
+    ('operation_cancelled', '本次调用已取消，不会继续派发动作。'),
     ('hardware_support_confirmation_required', '此操作会停止机械臂硬件控制。请先可靠支撑双臂，再到启动器“硬件维护”中确认；空闲不代表可以悬空断开。'),
     ('arx_owner_model_changed_requires_supported_maintenance', '硬件模型已改变。请可靠支撑双臂后执行维护重启，普通控制台重载不会替换正在运行的控制器。'),
     ('arx_owner_reply_unknown_no_retry', '硬件控制进程回复丢失，结果未知，未重试动作。请停止派发并检查控制器状态。'),

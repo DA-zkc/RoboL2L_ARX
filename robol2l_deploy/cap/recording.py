@@ -63,6 +63,7 @@ class CameraRecorder:
         self.stop.set()
         if self.thread:
             self.thread.join(10)
+            if self.thread.is_alive(): self.error = 'recording_close_unconfirmed'
         return {'file': self.path.name, 'frames': self.frames, 'fps': self.fps,
                 'seconds': round(time.time() - (self.started_s or time.time()), 2),
                 'error': self.error,
@@ -82,6 +83,7 @@ class AttemptRecording:
         self.cameras = [c for c in (cameras or []) if c in runtime.adapter.cameras]
         self.version, self.fps = version, fps
         self.recorders = {}
+        self.failures = {}
 
     def __enter__(self):
         for name in self.cameras:
@@ -89,12 +91,12 @@ class AttemptRecording:
                 owner = self.runtime.adapter.cameras[name]
                 path = self.folder / ('camera-' + self.version + '-' + name + '.mp4')
                 self.recorders[name] = CameraRecorder(owner, path, self.fps).start()
-            except Exception:
-                continue
+            except Exception as error:
+                self.failures[name] = dict(written=False, frames=0, error=str(error))
         return self
 
     def __exit__(self, *error):
-        self.results = {name: recorder.finish() for name, recorder in self.recorders.items()}
+        self.results = {**self.failures, **{name: recorder.finish() for name, recorder in self.recorders.items()}}
         return False
 
     def receipts(self):

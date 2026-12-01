@@ -42,7 +42,10 @@ def socket_path():
     return folder / 'owner.sock'
 
 
-def rpc(path, request, timeout=None):
+def rpc(path, request, timeout=10.):
+    # Fence queued requests whose callers have stopped waiting. Already-started
+    # native writes retain unknown-outcome semantics and are never retried.
+    request = dict(request, deadline_monotonic=time.monotonic()+timeout)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(timeout)
         sock.connect(str(path))
@@ -71,12 +74,110 @@ class OwnerState:
         self.closing = False
         self.last_hold = {}
         self.teaching = set()
+        self.emergency_stopped = False
+        self.stop_receipt = None
+        self.stop_generation = 0
+        self.health = dict(version=1, checked_at_s=None, arms={}, available=False, native_fault=False)
+        self.health_stop = threading.Event()
+        self.health_thread = None
+
+    def monitor_health(self):
+        from .health import HealthSampler, ThermalHistory
+        from .reliability import IOBudgets
+        previous = None
+        last_sample = 0.
+        thermal = ThermalHistory(getattr(self.station,'_cfg',{}).get('thermal_monitor'))
+        sampler = HealthSampler(self.station,self.health_stop,
+                                getattr(self.station,'io_budgets',IOBudgets()).health_stale_s)
+        while not self.health_stop.is_set():
+            try:
+                health = dict(thermal.annotate(sampler.snapshot()), owner_instance=self.instance)
+                from .can_health import snapshot
+                health['can'] = snapshot(getattr(self.station,'ports',{}))
+                self.health = health
+                signature = tuple((s,a['state'],a.get('fault'),tuple(a.get('offline',[])))
+                                  for s,a in health['arms'].items()) + tuple(
+                                      (v['arm'],v['motor'],v['level']) for v in health['thermal_alerts'])
+                try:
+                    if signature != previous:
+                        self.journal(dict(event='native_health_changed', health=health, instance=self.instance))
+                        previous = signature
+                    # Retain idle heating evidence as well as the eventual native trip.
+                    if time.monotonic() - last_sample >= 5.:
+                        self.journal(dict(event='native_telemetry', health=health, instance=self.instance))
+                        last_sample = time.monotonic()
+                except OSError as error:
+                    health['journal_error'] = str(error)
+            except Exception as error:
+                self.health = dict(version=1,checked_at_s=time.time(),arms={},available=False,
+                                   native_fault=False,error=str(error),owner_instance=self.instance)
+            self.health_stop.wait(.5)
 
     def status(self):
         return dict(instance=self.instance, identity=self.identity, attached=self.token is not None,
                     authorized=self.authorized, stopped=self.stopped, closing=self.closing, last_hold=self.last_hold,
                     pid=os.getpid(), lifecycle='resident_arx_owner_v1', manual_positioning_version=1,
-                    native_query_version=2, client_liveness='kernel_process_exit')
+                    native_query_version=2, client_liveness='kernel_process_exit',
+                    software_stop_version=1, emergency_stopped=self.emergency_stopped,
+                    stop_receipt=self.stop_receipt, stop_generation=self.stop_generation,
+                    health_version=1)
+
+    def emergency_stop(self):
+        """Called under the same lock as native submissions: no later target can pass."""
+        from .adapters.arx_stop import hold_current
+        self.emergency_stopped = True
+        self.stop_generation += 1
+        self.authorized = False
+        started = time.time()
+        # Keep the latch even if journaling or a device request fails.
+        journal_error = None
+        try:
+            self.journal(dict(event='software_stop_latched', instance=self.instance))
+        except Exception as error:
+            journal_error = str(error)
+        rows = {}
+        for side, unit in self.station.arms.items():
+            if getattr(unit.driver, '_arm', None) is None:
+                rows[side] = dict(joint_request_accepted=False, gripper_request_accepted=False,
+                                  hold_verified=False, reason='device_not_connected')
+            else:
+                rows[side] = hold_current(unit)
+                if rows[side]['joint_request_accepted']:
+                    self.teaching.discard(side)
+        self.stop_receipt = dict(request_id=uuid4().hex, requested_s=started, finished_s=time.time(), per_arm=rows,
+                                 targets_accepted=all(r['joint_request_accepted'] and
+                                                     r['gripper_request_accepted'] for r in rows.values()),
+                                 hold_verified=False, journal_error=journal_error)
+        self.last_hold = rows
+        try:
+            self.journal(dict(event='software_stop_receipt', receipt=public(self.stop_receipt)))
+        except Exception as error:
+            self.stop_receipt['journal_error'] = str(error)
+        return self.status()
+
+    def release_emergency_stop(self, confirmed, expected_stop_id):
+        if confirmed is not True:
+            raise ValueError('operator_stop_release_confirmation_required')
+        if not self.emergency_stopped:
+            return self.status()
+        if not self.stop_receipt or expected_stop_id != self.stop_receipt['request_id']:
+            raise ValueError('software_stop_changed_request_hold_again')
+        from .adapters.arx_native import query
+        for unit in self.station.arms.values():
+            status = unit.driver.arm.get_status()
+            if (unit.driver.arm.fault or unit.driver.arm.offline_joints
+                    or status.get('mode') != 'JOINT' or status.get('fault') or status.get('offline')
+                    or status.get('gripper_offline') or status.get('overlimit')):
+                raise ValueError('stop_release_requires_healthy_position_control')
+            reference = query(unit.driver.arm, 'reference_status')
+            if (not reference['joints_finished'] or not reference['gripper_finished']
+                    or reference.get('reference_error')):
+                raise ValueError('stop_release_requires_native_reference_finished')
+        self.journal(dict(event='software_stop_released', instance=self.instance))
+        self.emergency_stopped = False
+        self.stop_generation += 1
+        self.authorized = False  # Acknowledgement never authorizes a motion.
+        return self.status()
 
     def lose_client(self, reason):
         from .adapters.arx_support import preserve_support
@@ -105,9 +206,14 @@ class OwnerState:
         self.journal(dict(event=reason, hold=public(self.last_hold), instance=self.instance))
 
     def expire(self):
-        with self.lock:
+        # The accept loop must keep serving the independent cached health route
+        # while a native SDK call owns the dispatch lock.
+        if not self.lock.acquire(blocking=False): return
+        try:
             if self.token and self.client_process is not None and select.select([self.client_process], [], [], 0)[0]:
                 self.lose_client('client_process_exited')
+        finally:
+            self.lock.release()
 
     def shutdown(self, event):
         self.authorized = False
@@ -117,14 +223,21 @@ class OwnerState:
             os.close(self.client_process)
             self.client_process = None
         self.journal(dict(event=event, instance=self.instance))
+        self.health_stop.set()
+        if self.health_thread: self.health_thread.join(2.)
         self.station.close(hardware_supported=True)
         self.stopped = True
         return self.status()
 
     def handle(self, body):
+        if body.get('op') == 'health':
+            # Cached immutable snapshot: no dispatch lock, SDK call or device creation.
+            return self.health
         with self.lock:
             self.expire()
             op = body.get('op')
+            if time.monotonic() >= body.get('deadline_monotonic', float('inf')):
+                raise ValueError('owner_request_expired_before_dispatch')
             if op == 'status':
                 return self.status()
             if self.stopped:
@@ -151,9 +264,57 @@ class OwnerState:
                 raise ValueError('arx_owner_lease_lost_new_session_required')
             if op == 'heartbeat':
                 return self.status()
+            if op == 'restore_hold':
+                if body.get('hardware_supported') is not True:
+                    raise ValueError('confirm_both_arms_physically_supported')
+                # Explicit supported recovery can re-establish current-position
+                # control while retaining the separate software-stop latch.
+                targets = {}
+                grippers = {}
+                for side, unit in self.station.arms.items():
+                    arm = unit.driver.arm
+                    status = arm.get_status()
+                    if (arm.fault or arm.offline_joints or status.get('fault') or
+                            status.get('offline') or status.get('overlimit') or status.get('gripper_offline')):
+                        raise ValueError('native_fault_retained_'+side)
+                    q = np.asarray(status['q'],dtype=float)
+                    if q.shape != (6,) or not np.isfinite(q).all() or np.any(q<unit.kin.q_min) or np.any(q>unit.kin.q_max):
+                        raise ValueError('current_pose_outside_native_limits_'+side)
+                    targets[side] = q
+                    grippers[side] = float(arm.get_gripper_pos())
+                    if not np.isfinite(grippers[side]): raise ValueError('invalid_gripper_feedback_'+side)
+                from .adapters.arx import JOINT_NAMES
+                from contextlib import nullcontext
+                rows = {}
+                for side, q in targets.items():
+                    arm = self.station.arms[side].driver.arm
+                    # Publish both measured targets before the native drive loop
+                    # can see JOINT mode, so an old gripper target cannot resume.
+                    controller = getattr(arm, '_ctrl', None)
+                    with controller._cmd_lock if controller else nullcontext():
+                        joint = bool(arm.set_joint_positions(positions=q,joint_names=JOINT_NAMES,duration=0.))
+                        gripper = bool(arm.set_gripper_pos(grippers[side],duration=None))
+                    final_mode=arm.get_status().get('mode')
+                    healthy=not (arm.fault or arm.offline_joints)
+                    rows[side] = dict(accepted=joint and gripper and healthy and final_mode=='JOINT', joint_accepted=joint,
+                                      native_mode=final_mode,
+                                      gripper_accepted=gripper, target=q.tolist(), gripper_target=grippers[side])
+                result = dict(accepted=all(v['accepted'] for v in rows.values()),per_arm=rows,hold_verified=False)
+                if result['accepted']:
+                    self.teaching.clear()
+                self.journal(dict(event='operator_restored_current_hold',result=result,instance=self.instance))
+                return result
+            if op == 'emergency_stop':
+                return self.emergency_stop()
+            if op == 'release_emergency_stop':
+                return self.release_emergency_stop(body.get('confirmed'), body.get('expected_stop_id'))
             if op == 'authorize':
                 if type(body.get('enabled')) is not bool:
                     raise ValueError('invalid_motion_permission')
+                if body['enabled'] and self.emergency_stopped:
+                    raise ValueError('software_stop_latched')
+                if body['enabled'] and self.health.get('native_fault'):
+                    raise ValueError('native_fault_latched')
                 self.authorized = body['enabled']
                 return self.status()
             if op == 'detach':
@@ -171,6 +332,10 @@ class OwnerState:
                 return query(self.station.arms[body['side']].driver.arm, **body.get('kwargs', {}))
             if name not in READS | WRITES | PROPERTIES:
                 raise ValueError('arx_owner_method_not_allowed')
+            if name in WRITES and self.emergency_stopped:
+                raise ValueError('software_stop_latched')
+            if name in WRITES and self.health.get('native_fault'):
+                raise ValueError('native_fault_latched')
             if name in WRITES and not self.authorized:
                 raise ValueError('arx_owner_motion_disabled')
             arm = self.station.arms[body['side']].driver.arm
@@ -194,33 +359,46 @@ class OwnerState:
 
 
 class OwnerClient:
-    def __init__(self, path, identity):
+    def __init__(self, path, identity, budgets=None):
+        from .reliability import IOBudgets
+        self.budgets = budgets or IOBudgets()
         self.path, self.identity = str(path), identity
         self.token = None
         self.instance = None
         self.manual_positioning_version = 0
         self.native_query_version = 0
+        self.software_stop_version = 0
+        self.emergency_stopped = False
+        self.stop_receipt = None
+        self._stop_generation = -1
         self.lost = False
         self.lock = threading.RLock()
         self.done = threading.Event()
         self.thread = None
+
+    def read_health(self):
+        return rpc(self.path, dict(op='health'), timeout=self.budgets.health_rpc_s)
 
     def attach(self):
         with self.lock:
             if self.lost or self.done.is_set():
                 raise RuntimeError('arx_owner_connection_lost_new_session_required')
             if self.token is None:
-                result = rpc(self.path, dict(op='attach', identity=self.identity))
+                result = rpc(self.path, dict(op='attach', identity=self.identity),timeout=self.budgets.owner_rpc_s)
                 self.token, self.instance = result['token'], result['instance']
                 self.manual_positioning_version = result.get('manual_positioning_version', 0)
                 self.native_query_version = result.get('native_query_version', 0)
+                self._stop_status(result)
                 self.thread = threading.Thread(target=self._heartbeat, daemon=True)
                 self.thread.start()
 
     def call(self, op, **args):
         self.attach()
         try:
-            return rpc(self.path, dict(op=op, token=self.token, **args))
+            result = rpc(self.path, dict(op=op, token=self.token, **args),timeout=self.budgets.owner_rpc_s)
+            if op in ('heartbeat', 'authorize', 'emergency_stop', 'release_emergency_stop'):
+                self._stop_status(result)
+            return result
         except OwnerRejected:
             raise  # A received rejection is known; do not retry it either.
         except (OSError, TimeoutError, ValueError, RuntimeError):
@@ -228,6 +406,15 @@ class OwnerClient:
             self.done.set()
             # Never retry an operation whose reply may have been lost.
             raise RuntimeError('arx_owner_reply_unknown_no_retry') from None
+
+    def _stop_status(self, result):
+        generation = result.get('stop_generation', 0)
+        if generation < self._stop_generation:
+            return  # A heartbeat sent before a stop may arrive after its reply.
+        self._stop_generation = generation
+        self.software_stop_version = result.get('software_stop_version', 0)
+        self.emergency_stopped = result.get('emergency_stopped', False)
+        self.stop_receipt = result.get('stop_receipt')
 
     def _heartbeat(self):
         while not self.done.wait(.5):
@@ -332,7 +519,7 @@ def ensure_owner(station_path, directory):
 def serve(state, path):
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
-            self.connection.settimeout(None)
+            self.connection.settimeout(10.)
             try:
                 line = self.rfile.readline()
                 body = json.loads(line)
@@ -349,6 +536,9 @@ def serve(state, path):
     class Server(socketserver.ThreadingUnixStreamServer):
         daemon_threads = True
     with Server(str(path), Handler) as server:
+        if state.health_thread is None or not state.health_thread.is_alive():
+            state.health_thread = threading.Thread(target=state.monitor_health, daemon=True, name='arx-health')
+            state.health_thread.start()
         os.chmod(path, 0o600)
         server.timeout = .1
         while not state.stopped:
@@ -364,7 +554,15 @@ def main():
     args = parser.parse_args()
     directory = Path(args.directory)
     def journal(event):
-        with (directory/'owner-events.jsonl').open('a') as stream:
+        path=directory/('owner-telemetry.jsonl' if event.get('event')=='native_telemetry' else 'owner-events.jsonl')
+        if event.get('event')=='native_telemetry' and path.exists() and path.stat().st_size >= 5*1024*1024:
+            # Only rotate the newly introduced periodic telemetry, never the
+            # historical event log or experiment/diagnostic archives.
+            for index in range(3,0,-1):
+                older=path.with_name(path.name+'.'+str(index))
+                source=path if index==1 else path.with_name(path.name+'.'+str(index-1))
+                if source.exists(): source.replace(older)
+        with path.open('a') as stream:
             stream.write(json.dumps(dict(time=time.time(), **event)) + '\n')
     with owner_lock(args.socket):
         # A signal must not silently destroy support. Maintenance RPC is the orderly exit.
@@ -375,6 +573,19 @@ def main():
         from .adapters.arx_dual import DualARXStation
         station = DualARXStation.from_file(args.station, allow_connection=True)
         state = OwnerState(station, journal=journal)
+        events = directory / 'owner-events.jsonl'
+        if events.exists():
+            for line in events.read_text().splitlines():
+                try:
+                    row = json.loads(line)
+                    event = row.get('event')
+                except ValueError:
+                    state.emergency_stopped = True
+                    continue
+                if event in ('software_stop_latched', 'software_stop_released'):
+                    state.emergency_stopped = event == 'software_stop_latched'
+                if event == 'software_stop_receipt':
+                    state.stop_receipt = row.get('receipt')
         Path(args.socket).unlink(missing_ok=True)
         while not state.stopped:
             try:

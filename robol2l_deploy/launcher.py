@@ -29,6 +29,8 @@ class HarnessLauncher:
         self.lock = threading.RLock();self.process = None
         path = self.directory/'launcher.json'
         self.record = json.loads(path.read_text()) if path.exists() else {}
+        from .recovery import RecoveryCoordinator
+        self.recovery = RecoveryCoordinator(self)
 
     def save(self, action):
         write_json(self.directory/'launcher.json', self.record)
@@ -186,6 +188,7 @@ def launcher_handler(base, manager):
             if not self.trusted():return self.send(403, {'error':'origin_rejected'})
             route = urlparse(self.path).path
             if route == '/api/launcher/state':return self.send(200, manager.snapshot())
+            if route == '/api/launcher/recovery':return self.send(200,manager.recovery.snapshot())
             if route == '/panel':
                 # One bookmarkable address: straight into a live session, or to the
                 # connect page when none is running. Never connects on its own.
@@ -208,6 +211,8 @@ def launcher_handler(base, manager):
                 length = int(self.headers.get('Content-Length','0'))
                 if length <= 0:raise ValueError('invalid_body')
                 body = json.loads(self.rfile.read(length));route = urlparse(self.path).path
+                if route == '/api/launcher/recovery' and set(body) <= {'request_id','hardware_supported','inspection_confirmed'}:
+                    return self.send(202,manager.recovery.start(**body))
                 if route == '/api/launcher/start' and set(body) == {'backend'}:
                     return self.send(200, manager.start(body['backend']))
                 if route == '/api/launcher/connect' and set(body) == {'backend'}:

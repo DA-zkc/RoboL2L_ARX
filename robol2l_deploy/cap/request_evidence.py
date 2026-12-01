@@ -8,6 +8,8 @@ import hashlib
 import json
 from pathlib import Path
 import time
+import threading
+import queue
 from uuid import uuid4
 
 from .storage import write_json
@@ -18,7 +20,34 @@ def request_digest(messages):
     return hashlib.sha256(json.dumps(messages, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
 
 
-def record_model_call(folder, model, messages, *, phase, attempts, retry):
+_pending = threading.BoundedSemaphore(2)
+
+
+def cancellable_decision(model, messages, cancel):
+    """A detached model response has no Runtime handle and cannot dispatch tools.
+
+    Transports retain their own finite deadlines. At most two requests may still
+    be finishing; late responses are discarded, never applied to another run.
+    """
+    from ..reliability import cancelled
+    if cancel(): raise cancelled('model')
+    if not _pending.acquire(blocking=False): raise RuntimeError('model_requests_still_finishing')
+    result = queue.Queue(maxsize=1)
+    def work():
+        try: result.put((True, model.decide(messages)))
+        except BaseException as error: result.put((False, error))
+        finally: _pending.release()
+    threading.Thread(target=work, daemon=True, name='model-request').start()
+    while True:
+        if cancel(): raise cancelled('model')
+        try: ok, value = result.get(timeout=.05)
+        except queue.Empty: continue
+        if cancel(): raise cancelled('model')
+        if not ok: raise value
+        return value
+
+
+def record_model_call(folder, model, messages, *, phase, attempts, retry, cancel=None):
     request_id = uuid4().hex
     path = Path(folder) / 'model-requests' / (request_id + '.json')
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -47,9 +76,10 @@ def record_model_call(folder, model, messages, *, phase, attempts, retry):
                   model={k: settings[k] for k in ('model', 'provider', 'reasoning', 'transport') if k in settings})
     write_json(path, record)
     try:
-        value = model.decide(messages)
+        value = model.decide(messages) if cancel is None else cancellable_decision(model, messages, cancel)
     except Exception as error:
-        record.update(status='error', finished_s=time.time(), error_type=type(error).__name__)
+        record.update(status='cancelled_response_discarded' if cancel and cancel() else 'error',
+                      finished_s=time.time(), error_type=type(error).__name__)
         write_json(path, record)
         raise
     record.update(status='returned', finished_s=time.time(), response=compact(value))

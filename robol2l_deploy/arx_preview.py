@@ -185,16 +185,17 @@ class CameraPreviews:
 
 class RGBDPreviews(CameraPreviews):
     """Share the serial-bound RGB-D owners with observations and recorders."""
-    def __init__(self, serials, settings):
-        from .adapters.orbbec_pair import OrbbecBus, OrbbecSource
+    def __init__(self, serials, settings, *, budgets=None):
+        from .camera_process import IsolatedCameraSource
         from .cameras import CameraOwner
+        from .reliability import IOBudgets
+        budgets = budgets or IOBudgets()
         if set(serials) != set(ROLES) or len(set(serials.values())) != len(ROLES):
             raise ValueError('three_unique_arx_camera_serials_required')
         defaults = {role: 'serial/' + serial + '/04' for role, serial in serials.items()}
         super().__init__(defaults, settings)
-        bus = OrbbecBus()
-        self.owners = {defaults[role]: CameraOwner(OrbbecSource(serial, bus,
-                          trace_directory=Path(settings).parent/'rgbd-depth-traces'))
+        self.owners = {defaults[role]: CameraOwner(IsolatedCameraSource(serial,
+                          trace_directory=Path(settings).parent/'rgbd-depth-traces', budgets=budgets), budgets=budgets)
                        for role, serial in serials.items()}
 
     def _scan(self):

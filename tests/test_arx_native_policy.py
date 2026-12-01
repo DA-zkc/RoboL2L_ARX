@@ -143,7 +143,8 @@ class ExperimentPolicyTests(unittest.TestCase):
         self.assertEqual(advice['time_dilation_factor'], self.controller.state['speed_factor'])
         self.assertFalse(advice['enforced_by_host'])
         self.assertNotIn('0<s<=1', advice['native_domain'])
-        self.assertNotIn('verified negligible', request[0]['content'])
+        self.assertIn('verified negligible', request[0]['content'])
+        self.assertIn('Significant arm movement requires fresh operator', request[0]['content'])
         self.assertIn('ninth program is never dispatched', request[0]['content'])
         self.assertIn('at most eight executed programs v00..v07', request[0]['content'])
 

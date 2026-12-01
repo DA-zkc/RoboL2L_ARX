@@ -161,7 +161,7 @@ class CommissioningTests(unittest.TestCase):
         executor = ProgramExecutor(self.rt, DualJointTask('Software handover').context)
         # A simulated receiving-side witness independent of both finger encoders.
         witness = [False]
-        def observed(*args):
+        def observed(*args, **kwargs):
             state = self.station.get_robot_state()
             rgb = np.zeros((4,4,3),np.uint8)
             rgb[0,0,1] = 255 if witness[0] else 0

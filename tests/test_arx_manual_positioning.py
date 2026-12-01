@@ -194,6 +194,12 @@ class ManualHttpTests(unittest.TestCase):
                 self.assertEqual(html.count('data-manual-positioning'), 2)
                 self.assertEqual(client.get(url+'/manual-positioning.js', timeout=5).status_code, 200)
                 self.assertEqual(status()['teach']['phase'], 'idle')
+                self.assertEqual(status()['reset']['kind'], 'fixed')
+                self.assertFalse(status()['reset']['available'])
+                from robol2l_deploy.cap.initial_pose import FixedInitialPose
+                with patch.object(FixedInitialPose, 'load', return_value={'id':'saved-pose'}):
+                    self.assertTrue(status()['reset']['available'])
+                    self.assertEqual(status()['reset']['profile_id'], 'saved-pose')
                 with patch.object(ExperimentController, 'busy', return_value=True):
                     self.assertEqual(post('start', {'side':'left'}).status_code, 409)
                 # Active but waiting experiment may position manually without ending it.

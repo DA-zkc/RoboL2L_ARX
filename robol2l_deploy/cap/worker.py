@@ -43,6 +43,7 @@ def main():
     request=json.loads(source_in.readline())
     registry=ToolRegistry()
     last_error={};steps=0
+    last_tool_error={}
     def emit(message):
         protocol_out.write(json.dumps(message,allow_nan=False)+'\n');protocol_out.flush()
     def proxy(name):
@@ -53,6 +54,8 @@ def main():
             response=json.loads(source_in.readline())
             if response['kind']=='stop':raise HostStop(response['message'])
             if response['kind']=='error':
+                last_tool_error.clear()
+                last_tool_error.update({k:v for k,v in response.items() if k != 'kind'})
                 cls={'ValueError':ValueError,'TypeError':TypeError}.get(response['type'],RuntimeError)
                 raise cls(response['message'])
             return decode(response['value'])
@@ -83,6 +86,8 @@ def main():
         if outcome.error:
             error=dict(last_error or {'type':outcome.error.details.get('exception_type','ValueError'),'message':outcome.error.message,'line':None},code=outcome.error.code.value)
             if error['type'] in ('MemoryError','RecursionError'):error['code']='host_stopped'
+            if last_tool_error and error.get('message') == last_tool_error.get('message'):
+                error.update(last_tool_error)
         emit({'kind':'done','ok':outcome.ok,'result':encode(outcome.result),'stdout':outcome.stdout,'error':error})
     except HostStop as error:
         sys.settrace(None);emit({'kind':'done','ok':False,'result':None,'stdout':'','error':{'type':'HostStop','code':'host_stopped','message':str(error)}})

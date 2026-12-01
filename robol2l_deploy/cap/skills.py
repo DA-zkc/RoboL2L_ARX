@@ -9,6 +9,7 @@ import io
 import json
 import re
 import shutil
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -43,6 +44,26 @@ def _safe_members(archive):
         if any(part.startswith('.') for part in path.parts):
             continue
         yield info, name
+
+
+def _archive_texts(archive, skipped):
+    kept = 0
+    for info, member in _safe_members(archive):
+        if kept >= MAX_FILES:
+            skipped.append({'file': member, 'why': 'file_count_limit'})
+        elif Path(member).suffix.lower() not in TEXT_SUFFIXES:
+            skipped.append({'file': member, 'why': 'not_a_text_file'})
+        elif info.file_size > MAX_FILE_BYTES:
+            skipped.append({'file': member, 'why': 'file_too_large'})
+        else:
+            raw = archive.read(info)
+            try:
+                text = raw.decode('utf-8')
+            except UnicodeDecodeError:
+                skipped.append({'file': member, 'why': 'not_utf8_text'})
+                continue
+            yield member, text, len(raw)
+            kept += 1
 
 
 def _slug(name):
@@ -153,46 +174,64 @@ class SkillLibrary:
             raise ValueError('skill_library_name_required')
         if len(data) > MAX_ARCHIVE_BYTES:
             raise ValueError('skill_library_archive_too_large')
-        slug = _slug(name)
-        staging = self.directory / (slug + '.incoming')
-        if staging.exists():
-            shutil.rmtree(staging)
-        (staging / 'content').mkdir(parents=True)
-        kept, skipped, total = [], [], 0
-        try:
-            with zipfile.ZipFile(io.BytesIO(data)) as archive:
-                if archive.testzip() is not None:
-                    raise ValueError('skill_library_archive_corrupt')
-                declared = sum(i.file_size for i in archive.infolist())
-                if declared > MAX_UNPACKED_BYTES:
-                    raise ValueError('skill_library_unpacked_too_large')
-                for info, member in _safe_members(archive):
-                    if len(kept) >= MAX_FILES:
-                        skipped.append({'file': member, 'why': 'file_count_limit'})
-                        continue
-                    if Path(member).suffix.lower() not in TEXT_SUFFIXES:
-                        skipped.append({'file': member, 'why': 'not_a_text_file'})
-                        continue
-                    if info.file_size > MAX_FILE_BYTES:
-                        skipped.append({'file': member, 'why': 'file_too_large'})
-                        continue
-                    raw = archive.read(info)
-                    total += len(raw)
-                    if total > MAX_UNPACKED_BYTES:
-                        raise ValueError('skill_library_unpacked_too_large')
-                    try:
-                        text = raw.decode('utf-8')
-                    except UnicodeDecodeError:
-                        skipped.append({'file': member, 'why': 'not_utf8_text'})
-                        continue
-                    target = (staging / 'content' / member).resolve()
-                    root = (staging / 'content').resolve()
-                    if root not in target.parents:
-                        skipped.append({'file': member, 'why': 'path_outside_library'})
-                        continue
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(text)
-                    kept.append({'file': member, 'bytes': len(raw), 'title': _title(member, text)})
+        skipped = []
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            if sum(i.file_size for i in archive.infolist()) > MAX_UNPACKED_BYTES:
+                raise ValueError('skill_library_unpacked_too_large')
+            if archive.testzip() is not None:
+                raise ValueError('skill_library_archive_corrupt')
+            return self._store(name, _archive_texts(archive, skipped), skipped)
+
+    def install_markdown(self, files):
+        """Install a flat batch of UTF-8 Markdown files as one reusable library."""
+        if not isinstance(files, list) or not files:
+            raise ValueError('markdown_files_required')
+        entries = {}
+        total = 0
+        for item in files:
+            if not isinstance(item, dict) or set(item) != {'name', 'content'}:
+                raise ValueError('invalid_markdown_file')
+            name, content = item['name'], item['content']
+            if (not isinstance(name, str) or not name.lower().endswith('.md')
+                    or name.startswith('.') or any(c in name for c in ('/', '\\', '\0'))
+                    or not isinstance(content, str)):
+                raise ValueError('invalid_markdown_file')
+            if name in entries:
+                raise ValueError('duplicate_markdown_filename')
+            size = len(content.encode('utf-8'))
+            if size > MAX_FILE_BYTES:
+                raise ValueError('markdown_file_too_large')
+            total += size
+            if total > MAX_UNPACKED_BYTES:
+                raise ValueError('markdown_batch_too_large')
+            entries[name] = (name, content, size)
+
+        # A different set of notes named README.md must not replace a saved case's notes.
+        names = sorted(entries)
+        digest = hashlib.sha256()
+        for name in names:
+            digest.update(name.encode('utf-8') + b'\0')
+            digest.update(hashlib.sha256(entries[name][1].encode('utf-8')).digest())
+        label = names[0][:80] + (f' +{len(names) - 1}' if len(names) > 1 else '')
+        return self._store(f'{label} [{digest.hexdigest()[:12]}]', entries.values(), [])
+
+    def _store(self, name, entries, skipped):
+        self.libraries.mkdir(parents=True, exist_ok=True)
+        folder = self.libraries / _slug(name)
+        with tempfile.TemporaryDirectory(dir=self.directory) as temporary:
+            staging = Path(temporary) / 'library'
+            root = (staging / 'content').resolve()
+            root.mkdir(parents=True)
+            kept, total = [], 0
+            for member, text, size in entries:
+                target = (root / member).resolve()
+                if root not in target.parents:
+                    skipped.append({'file': member, 'why': 'path_outside_library'})
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text, encoding='utf-8')
+                kept.append({'file': member, 'bytes': size, 'title': _title(member, text)})
+                total += size
             if not kept:
                 raise ValueError('skill_library_has_no_readable_text_files')
             value = {'name': name.strip()[:120], 'installed_s': time.time(),
@@ -200,14 +239,9 @@ class SkillLibrary:
                      'file_count': len(kept), 'bytes': total}
             (staging / 'library.json').write_text(json.dumps(value, ensure_ascii=False, indent=2))
             # Re-uploading the same name replaces that library and keeps the rest.
-            folder = self.libraries / slug
-            self.libraries.mkdir(parents=True, exist_ok=True)
             if folder.exists():
                 shutil.rmtree(folder)
             staging.rename(folder)
-        finally:
-            if staging.exists():
-                shutil.rmtree(staging, ignore_errors=True)
         return self.select(value['name'])
 
     def prompt_block(self):
@@ -218,19 +252,30 @@ class SkillLibrary:
         folder = self.libraries / slug
         value = json.loads((folder / 'library.json').read_text())
         files, budget = [], MAX_PROMPT_BYTES
+        shortened = False
         for entry in value['files']:
+            # Direct Markdown batches can contain many short or empty files.
+            # Their filenames and titles also occupy space in the prompt.
+            item = {'file': entry['file'], 'title': entry['title'], 'content': ''}
+            budget -= len(json.dumps(item, ensure_ascii=False).encode('utf-8')) + 2
+            if budget <= 0:
+                break
             path = folder / 'content' / entry['file']
             if not path.is_file():
                 continue
-            text = path.read_text()
-            if len(text) > budget:
-                text = text[:max(budget, 0)] + '\n...[truncated by host budget]'
-            budget -= len(text)
-            files.append({'file': entry['file'], 'title': entry['title'], 'content': text})
-            if budget <= 0:
+            content = path.read_bytes()
+            if len(content) > budget:
+                marker = b'\n...[truncated by host budget]'
+                item['content'] = (content[:max(0, budget - len(marker))].decode('utf-8', errors='ignore')
+                                   + marker[:budget].decode())
+                files.append(item)
+                shortened = True
                 break
+            item['content'] = content.decode('utf-8')
+            files.append(item)
+            budget -= len(content)
         return {'name': value['name'], 'how_to_use': GUIDANCE, 'file_count': value['file_count'],
-                'included': len(files), 'truncated': len(files) < value['file_count'], 'files': files}
+                'included': len(files), 'truncated': shortened or len(files) < value['file_count'], 'files': files}
 
 
 def _title(member, text):

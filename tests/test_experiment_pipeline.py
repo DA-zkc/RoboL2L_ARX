@@ -1098,6 +1098,43 @@ class LauncherEntryTests(unittest.TestCase):
 
 
 class ExperimentHTTPTests(unittest.TestCase):
+    def test_operator_summary_http_round_trip(self):
+        self.post('settings', {'mode':'fixture'})
+        self.post('start', {'goal':'Summary test', 'criteria':'Mock only', 'confirmed':True}, 202)
+        state = self.wait()
+        sid = state['session_id']
+        self.assertTrue(state['operator_summary_supported'])
+        self.post('summary', {'session_id':sid, 'summary':'too early'}, 409)
+        self.post('end', {'session_id':sid})
+        saved = self.post('summary', {'session_id':sid, 'summary':'v00 接近失败，复现时保留杯子位置'})
+        self.assertEqual(saved['operator_summary'], 'v00 接近失败，复现时保留杯子位置')
+        self.assertEqual(self.wait()['operator_summary'], saved['operator_summary'])
+        rows = self.client.get(self.url+'/api/hardware/experiment/records').json()['records']
+        self.assertEqual(rows[0]['operator_summary'], saved['operator_summary'])
+        self.post('summary', {'session_id':'../escape', 'summary':'x'}, 409)
+        self.post('summary', {'session_id':sid, 'summary':{}}, 409)
+        self.post('summary', {'session_id':sid}, 409)
+
+    def test_fixed_pose_capture_persists_and_is_frozen_at_start(self):
+        self.runtime.adapter.q[:] = .12
+        saved = self.post('fixed-initial-capture', {'confirmed': True})
+        self.assertEqual(self.runtime.adapter.executions, 0)
+        self.assertEqual(self.wait()['fixed_initial_pose'], saved)
+        self.post('fixed-initial-capture', {'confirmed': False}, 409)
+        self.post('fixed-initial-return', dict(confirmed=True, request_id='stale',
+                  profile_id='old', speed_multiplier=.1), 409)
+        model = Mock(label='read_model', settings={'model': 'test'})
+        model.decide.return_value = dict(kind='program', source='result = get_robot_state()', reason='read')
+        with patch('robol2l_deploy.cap.experiment_models.ModelProfiles.model', return_value=model):
+            self.runtime.adapter.q[:] = .22
+            self.post('start', dict(goal='test', criteria='test', confirmed=True), 202)
+            state = self.wait()
+        self.assertEqual(state['reset_target'], saved)
+        self.assertEqual(state['initial']['observation']['robot_state']['joint_positions']['primary'], [.12]*7)
+        self.post('fixed-initial-capture', {'confirmed': True}, 409)
+        self.post('fixed-initial-return', dict(confirmed=True, request_id='active',
+                  profile_id=saved['id'], speed_multiplier=.1), 409)
+
     def setUp(self):
         import requests
         from franka_player.core import Console
@@ -1127,6 +1164,29 @@ class ExperimentHTTPTests(unittest.TestCase):
             if not state['busy']:return state
             time.sleep(.02)
         self.fail('experiment HTTP lifecycle did not settle')
+
+    def test_independent_replay_route_video_and_stale_request(self):
+        model = Mock(label='replay_model', settings={'model':'test'})
+        model.decide.side_effect = [dict(kind='program', source='result = get_robot_state()', reason='read'),
+                                   dict(kind='finish', reason='fixture complete')]
+        with patch('robol2l_deploy.cap.experiment_models.ModelProfiles.model', return_value=model):
+            self.post('fixed-initial-capture', {'confirmed':True})
+            self.post('start', dict(goal='replay test', criteria='fixture', confirmed=True), 202)
+            state = self.wait()
+        body = dict(session_id=state['session_id'], version='v00', confirmed=True,
+                    expected_attempt=1, expected_replays=0, record_global=True)
+        self.post('replay', dict(body, expected_attempt=0), 409)
+        self.post('replay', body, 202)
+        result = self.wait()
+        self.assertEqual(result['attempts'], 1)
+        self.assertEqual(result['replays'][0]['status'], 'finished')
+        self.assertEqual(model.decide.call_count, 2)
+        clip = result['replays'][0]['videos']['global']
+        self.assertTrue(clip['written'])
+        response = self.client.get(self.url+'/api/hardware/experiment/video',
+                                   params={'session':state['session_id'], 'file':clip['file']})
+        self.assertEqual(response.status_code, 200)
+        self.post('replay', body, 409)
 
     def test_review_retry_route_does_not_return_or_execute_another_version(self):
         from robol2l_deploy.cap.experiment_models import ModelRequestError
@@ -1208,6 +1268,22 @@ class ExperimentHTTPTests(unittest.TestCase):
             persisted = self.client.get(self.url+'/api/hardware/experiment/settings').json()
             self.assertEqual(persisted['profiles']['openai']['api_key_env'], 'PLAYER_HTTP_API_KEY')
             self.assertNotIn('http-env-test-secret', (self.runtime.directory/'events.jsonl').read_text())
+    def test_markdown_reference_upload_preview_and_active_guard(self):
+        files = [dict(name='抓取.md', content='# 抓取\n使用实测反馈'),
+                 dict(name='release.MD', content='# Release\nCheck the scene')]
+        saved = self.post('skills', {'markdown_files': files})
+        self.assertEqual(saved['file_count'], 2)
+        preview = self.post('preview', {'goal': 'Mock reach', 'criteria': 'Mock pose'})['context']['skills']
+        self.assertEqual(preview['name'], saved['name'])
+        self.assertEqual({f['file']: f['content'] for f in preview['files']},
+                         {f['name']: f['content'] for f in files})
+        self.post('skills', {'markdown_files': [dict(name='../bad.md', content='x')]}, 409)
+        self.post('settings', {'mode': 'fixture'})
+        self.post('start', {'goal': 'Mock reach', 'criteria': 'Mock pose target', 'confirmed': True}, 202)
+        self.wait()
+        self.post('skills', {'markdown_files': files}, 409)
+        self.assertEqual(self.client.get(self.url+'/api/hardware/experiment/skills').json()['active'], saved['name'])
+
     def test_skills_records_and_preview_routes(self):
         import io,zipfile,base64
         buffer=io.BytesIO()

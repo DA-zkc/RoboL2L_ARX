@@ -12,17 +12,22 @@
   const NS = 'http://www.w3.org/2000/svg';
   let experiment = {status: 'idle', attempts: 0}, settings = null;
   let refreshing = false, draft = null, jumpTo = null;
+  let replaySubmitting = false, replayStateReady = false;
+  let apiTestBusy = false;
+  let resetOnlySubmitting = false, resetOnlyRequest = null, resetOnlyFeedback = '';
+  const replayVideoChoices = new Map();
 
   /* ---------------------------------------------------------------- flow graph */
   /* Prologue runs once; the cycle repeats for every version v00..v07. */
-  const PROLOGUE = ['START', 'SETUP', 'CLICK', 'SNAP'];
-  const CYCLE = ['RESET', 'CONFIRM', 'OBSERVE', 'PLAN', 'CODE', 'GATE',
+  const PROLOGUE = ['START', 'SETUP', 'CLICK', 'RETURN', 'SNAP'];
+  const CYCLE = ['RESET', 'CONFIRM', 'RETURN', 'OBSERVE', 'PLAN', 'CODE', 'GATE',
                  'RUN', 'RESULT', 'POST', 'SUCCESS', 'BUDGET', 'NEXT'];
   const NODES = {
     START:   {cx: 46, cy: 33, w: 72, h: 30, shape: 'pill', kind: 'terminal', one: '开始 / Start'},
     SETUP:   {x: 100, y: 14, w: 146, h: 38, kind: 'human', zh: '布置初始场景与任务', en: 'Prepare scene & task'},
     CLICK:   {x: 262, y: 14, w: 146, h: 38, kind: 'human', zh: '点击「开始实验」', en: 'Start the experiment'},
-    SNAP:    {x: 424, y: 14, w: 172, h: 38, kind: 'machine', zh: '冻结任务初始状态', en: 'Freeze initial state'},
+    RETURN:  {x: 424, y: 14, w: 172, h: 38, kind: 'machine', zh: '回到固定初始姿态', en: 'Return to fixed pose'},
+    SNAP:    {x: 415, y: 85, w: 185, h: 42, kind: 'machine', zh: '回位后记录实验初态', en: 'Capture after return'},
     RESET:   {x: 132, y: 104, w: 196, h: 42, kind: 'human', zh: '复位准备', en: 'Reset readiness'},
     CONFIRM: {cx: 230, cy: 196, w: 168, h: 58, shape: 'diamond', kind: 'human', zh: '允许自动复位？', en: 'Return authorized?'},
     WAIT:    {x: 415, y: 175, w: 170, h: 42, kind: 'human', zh: '等待人工处理，不派发', en: 'Waiting — no dispatch'},
@@ -39,39 +44,20 @@
     DONE:    {x: 415, y: 800, w: 170, h: 42, kind: 'machine', zh: '归档实验结果', en: 'Archive results'},
     END:     {cx: 500, cy: 900, w: 84, h: 30, shape: 'pill', kind: 'terminal', one: '结束 / End'}
   };
-  /* `to` is the node an edge feeds, used to light the edge into the active node. */
-  const EDGES = [
-    {id: 'START>SETUP', to: 'SETUP', d: 'M82,33 H96', head: [100, 33, 'e']},
-    {id: 'SETUP>CLICK', to: 'CLICK', d: 'M246,33 H258', head: [262, 33, 'e']},
-    {id: 'CLICK>SNAP', to: 'SNAP', d: 'M408,33 H420', head: [424, 33, 'e']},
-    {id: 'SNAP>OBSERVE', to: 'OBSERVE', d: 'M596,33 H608 V269 H336', head: [332, 269, 'w'], label: ['首次不复位 / First: no return', 465, 260]},
-    {id: 'RESET>CONFIRM', to: 'CONFIRM', d: 'M230,146 V159', head: [230, 163, 's']},
-    {id: 'CONFIRM>WAIT', to: 'WAIT', d: 'M314,196 H407', head: [411, 196, 'e'], label: ['否 / no', 358, 189]},
-    {id: 'WAIT>RESET', to: 'RESET', d: 'M500,175 V126 a6,6 0 0 0 -6,-6 H338', head: [332, 120, 'w']},
-    {id: 'CONFIRM>OBSERVE', to: 'OBSERVE', d: 'M230,225 V240', head: [230, 244, 's'], label: ['是 / yes', 244, 239]},
-    {id: 'OBSERVE>PLAN', to: 'PLAN', d: 'M230,290 V308', head: [230, 312, 's']},
-    {id: 'PLAN>CODE', to: 'CODE', d: 'M230,358 V376', head: [230, 380, 's']},
-    {id: 'CODE>GATE', to: 'GATE', d: 'M230,426 V441', head: [230, 445, 's']},
-    {id: 'GATE>CODE', to: 'CODE', d: 'M146,478 H70 a6,6 0 0 1 -6,-6 V411 a6,6 0 0 1 6,-6 H122', head: [128, 405, 'e'], label: ['否 / no', 104, 471]},
-    {id: 'GATE>RUN', to: 'RUN', d: 'M230,507 V522', head: [230, 526, 's'], label: ['是 / yes', 244, 521]},
-    {id: 'RUN>RESULT', to: 'RESULT', d: 'M230,572 V590', head: [230, 594, 's']},
-    {id: 'RESULT>POST', to: 'POST', d: 'M230,640 V658', head: [230, 662, 's']},
-    {id: 'POST>SUCCESS', to: 'SUCCESS', d: 'M230,708 V723', head: [230, 727, 's']},
-    {id: 'SUCCESS>DONE', to: 'DONE', d: 'M314,760 H494 a6,6 0 0 1 6,6 V792', head: [500, 796, 's'], label: ['是 / yes', 356, 753]},
-    {id: 'SUCCESS>BUDGET', to: 'BUDGET', d: 'M230,789 V817', head: [230, 821, 's'], label: ['否 / no', 244, 806]},
-    {id: 'BUDGET>DONE', to: 'DONE', d: 'M314,854 H594 a6,6 0 0 0 6,-6 V827 a6,6 0 0 0 -6,-6 H591', head: [585, 821, 'w'], label: ['是 / yes', 400, 847]},
-    {id: 'BUDGET>NEXT', to: 'NEXT', d: 'M230,883 V898', head: [230, 902, 's'], label: ['否 / no', 244, 896]},
-    {id: 'NEXT>RESET', to: 'RESET', d: 'M132,927 H40 a6,6 0 0 1 -6,-6 V131 a6,6 0 0 1 6,-6 H122', head: [128, 125, 'e']},
-    {id: 'DONE>END', to: 'END', d: 'M500,842 V881', head: [500, 885, 's']}
+  // Group adjacent recorded events into readable stages; event IDs stay intact.
+  const FLOW_STAGES = [
+    {id:'setup', nodes:['START','SETUP'], zh:'布置场景与任务', en:'Prepare scene & task', kind:'human'},
+    {id:'authorize', nodes:['CLICK','RESET','CONFIRM','WAIT'], zh:'开始实验 / 授权复位', en:'Start / authorize return', kind:'human'},
+    {id:'return', nodes:['RETURN'], zh:'返回臂爪初始状态', en:'Return arms & grippers', kind:'machine'},
+    {id:'capture', nodes:['SNAP'], zh:'回位后记录初态（首轮）', en:'First run: capture after return', kind:'machine'},
+    {id:'observe', nodes:['OBSERVE'], zh:'读取新观测', en:'Read fresh observation', kind:'machine'},
+    {id:'generate', nodes:['PLAN','CODE'], zh:'Agent 分析并写程序', en:'Analyse & write program', kind:'machine'},
+    {id:'check', nodes:['GATE'], zh:'机器检查', en:'Validate · revise if rejected', kind:'machine'},
+    {id:'execute', nodes:['RUN'], zh:'Runtime 执行', en:'Execute the checked program', kind:'machine'},
+    {id:'review', nodes:['RESULT','POST','SUCCESS'], zh:'保存反馈 · 评估结果', en:'Save feedback & assess outcome', kind:'machine'},
+    {id:'next', nodes:['BUDGET','NEXT'], zh:'未完成？进入下一版', en:'Next version · up to eight', kind:'machine'},
+    {id:'done', nodes:['DONE','END'], zh:'归档实验结果', en:'Archive results', kind:'terminal'}
   ];
-
-  // Preserve the original vertical topology and trim vertical spacing only.
-  const FLOW_Y_SCALE = 0.68;
-  for (const node of Object.values(NODES)) {
-    if (node.y !== undefined) node.y *= FLOW_Y_SCALE;
-    if (node.cy !== undefined) node.cy *= FLOW_Y_SCALE;
-    node.h *= FLOW_Y_SCALE;
-  }
 
   const make = (tag, attrs, text) => {
     const node = document.createElementNS(NS, tag);
@@ -79,50 +65,37 @@
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const centre = node => [node.cx !== undefined ? node.cx : node.x + node.w / 2,
-                          node.cy !== undefined ? node.cy : node.y + node.h / 2];
   const nodeElements = {}, edgeElements = {};
 
   function buildFlow() {
-    const root = make('svg', {viewBox: '0 0 620 667', preserveAspectRatio: 'xMidYMid meet', xmlns: NS});
-    for (const edge of EDGES) {
-      const group = make('g', {});
-      group.append(make('path', {class: 'exp-edge', d: edge.d, transform: `scale(1 ${FLOW_Y_SCALE})`}));
-      const [hx, originalY, dir] = edge.head, hy = originalY * FLOW_Y_SCALE, s = 3.5;
-      const points = dir === 'n' ? `${hx},${hy} ${hx - s},${hy + s * 1.6} ${hx + s},${hy + s * 1.6}` :
-        dir === 's' ? `${hx},${hy} ${hx - s},${hy - s * 1.6} ${hx + s},${hy - s * 1.6}` :
-        dir === 'e' ? `${hx},${hy} ${hx - s * 1.6},${hy - s} ${hx - s * 1.6},${hy + s}` :
-                      `${hx},${hy} ${hx + s * 1.6},${hy - s} ${hx + s * 1.6},${hy + s}`;
-      group.append(make('polygon', {class: 'exp-edge-head', points}));
-      if (edge.label) group.append(make('text', {class: 'exp-edge-label', x: edge.label[1], y: edge.label[2] * FLOW_Y_SCALE}, edge.label[0]));
-      edgeElements[edge.id] = group;
-      root.append(group);
-    }
-    for (const [id, node] of Object.entries(NODES)) {
-      const group = make('g', {class: `exp-node k-${node.kind}`}), [cx, cy] = centre(node);
-      if (node.shape === 'diamond') {
-        group.append(make('polygon', {class: 'exp-shape',
-          points: `${cx},${cy - node.h / 2} ${cx + node.w / 2},${cy} ${cx},${cy + node.h / 2} ${cx - node.w / 2},${cy}`}));
-        group.append(make('polygon', {class: 'exp-ring',
-          points: `${cx},${cy - node.h / 2 - 5} ${cx + node.w / 2 + 6},${cy} ${cx},${cy + node.h / 2 + 5} ${cx - node.w / 2 - 6},${cy}`}));
-      } else {
-        const x = node.x !== undefined ? node.x : cx - node.w / 2;
-        const y = node.y !== undefined ? node.y : cy - node.h / 2;
-        const radius = node.shape === 'pill' ? node.h / 2 : 8;
-        group.append(make('rect', {class: 'exp-shape', x, y, width: node.w, height: node.h, rx: radius}));
-        group.append(make('rect', {class: 'exp-ring', x: x - 4, y: y - 4, width: node.w + 8, height: node.h + 8,
-          rx: radius + 3}));
+    const root = make('svg', {viewBox:'0 0 360 590', xmlns:NS});
+    FLOW_STAGES.forEach((step, i) => {
+      const y = 10 + i * 50;
+      if (i) {
+        const edge = make('g');
+        edge.append(make('path', {class:'exp-edge', d:`M180,${y-11} V${y-5}`}),
+          make('polygon', {class:'exp-edge-head', points:`180,${y} 176,${y-6} 184,${y-6}`}));
+        edgeElements[step.id] = edge;
+        root.append(edge);
       }
-      if (node.one) {
-        group.append(make('text', {class: 'exp-label', x: cx, y: cy + 4, 'text-anchor': 'middle'}, node.one));
-      } else {
-        group.append(make('text', {class: 'exp-label', x: cx, y: cy - 2, 'text-anchor': 'middle'}, node.zh));
-        group.append(make('text', {class: 'exp-label-en', x: cx, y: cy + 11, 'text-anchor': 'middle'}, node.en));
-        if (node.kind === 'human') group.append(make('text', {class: 'exp-glyph', x: cx - node.w / 2 + 9, y: cy - node.h / 2 + 13}, '✋'));
-      }
-      nodeElements[id] = group;
+      const group = make('g', {class:`exp-node k-${step.kind}`, 'data-stage':step.id});
+      group.append(make('title', {}, step.nodes.map(id => NODES[id].zh || NODES[id].one).join(' → ')),
+        make('rect', {class:'exp-shape', x:44, y, width:272, height:39, rx:10}),
+        make('text', {class:'exp-stage-number', x:60, y:y+25}, String(i+1).padStart(2,'0')),
+        make('text', {class:'exp-label', x:196, y:y+17, 'text-anchor':'middle'}, step.zh),
+        make('text', {class:'exp-label-en', x:196, y:y+31, 'text-anchor':'middle'}, step.en));
+      nodeElements[step.id] = group;
       root.append(group);
-    }
+    });
+    // Explicit branches: validation retries, next attempt, and completed outcome.
+    root.append(make('path', {class:'exp-edge exp-loop', d:'M44,329 H30 V279 H40'}),
+      make('polygon', {class:'exp-edge-head', points:'44,279 38,275 38,283'}),
+      make('path', {class:'exp-edge exp-loop', d:'M44,479 H16 V79 H40'}),
+      make('polygon', {class:'exp-edge-head', points:'44,79 38,75 38,83'}),
+      make('path', {class:'exp-edge exp-loop', d:'M316,429 H344 V529 H320'}),
+      make('polygon', {class:'exp-edge-head', points:'316,529 322,525 322,533'}),
+      make('text', {class:'exp-branch-label', x:16, y:570}, '首次回位后记录初态，后续保留'),
+      make('text', {class:'exp-branch-en', x:16, y:585}, 'Capture once after initial return; preserve on retries.'));
     $('exp-flow').replaceChildren(root);
   }
 
@@ -131,7 +104,8 @@
     idle:             {node: 'SETUP', actor: 'idle'},
     capturing:        {node: 'SNAP', actor: 'machine'},
     waiting_reset:    {node: 'CONFIRM', actor: 'human'},
-    returning:        {node: 'OBSERVE', actor: 'machine'},
+    returning:        {node: 'RETURN', actor: 'machine'},
+    finalizing:       {node: 'RESULT', actor: 'machine'},
     observing:        {node: 'OBSERVE', actor: 'machine'},
     generating:       {node: 'CODE', actor: 'machine'},
     executing:        {node: 'RUN', actor: 'machine'},
@@ -147,12 +121,13 @@
   };
   const TITLES = {
     idle: ['填写任务，布置好场景再开始', 'Describe the task, prepare the scene, then start.'],
-    capturing: ['正在冻结初始状态', 'Freezing the initial state. No motion is sent.'],
-    waiting_reset: ['等待你授权自动复位', 'Authorize return to the first experiment pose; after the return command completes, the agent writes the next version.'],
+    capturing: ['正在记录回位后的初始状态', 'Freezing the initial state. No motion is sent.'],
+    waiting_reset: ['等待你授权自动复位', 'Authorize return to the frozen experiment target; after the return command completes, the agent writes the next version.'],
     returning: ['机械臂正在回到实验起点', 'The arm is planning back to the recorded initial joints.'],
     observing: ['正在读取当前场景新观测', 'Reading a fresh observation of the current scene.'],
     generating: ['Agent 正在写这一版程序', 'The agent is analysing and writing this version. Machine checks run before dispatch.'],
     executing: ['Runtime 正在执行这一版', 'The runtime is executing this version.'],
+    finalizing: ['正在保存重跑记录', 'Finalizing replay evidence.'],
     feedback: ['正在保存执行结果与证据', 'Saving results, trajectory and images.'],
     reviewing: ['Agent 正在分析执行结果', 'The agent is reading the feedback and fresh images.'],
     paused: ['已暂停派发，等你确认后继续', 'Dispatch is paused. Pause is not an emergency stop. Authorize return to continue.'],
@@ -229,7 +204,7 @@
     const trail = trailNodes();
     // While replaying, the lit node is the one being replayed; once caught up it
     // is wherever the run actually rests.
-    const current = caught ? stage.node : (trail[0] ? trail[0].node : stage.node);
+    const current = experiment.active_replay ? stage.node : caught ? stage.node : (trail[0] ? trail[0].node : stage.node);
     const done = new Set();
     for (const item of list.slice(0, shown)) done.add(item.node);
     if (!list.length) {
@@ -237,31 +212,30 @@
       for (const id of PROLOGUE) { if (id === stage.node) break; done.add(id); }
     }
     done.delete(current);
-    const rejected = current === 'CODE' && (experiment.gate || {}).rejected > 0;
-    const edgeIn = rejected ? 'GATE>CODE' : EDGES.filter(e => e.to === current).map(e => e.id)[0];
-
     const depth = new Map();
     trail.slice(1).forEach((item, i) => {
       if (item.node !== current && !depth.has(item.node)) depth.set(item.node, i + 1);
     });
-
-    for (const [id, group] of Object.entries(nodeElements)) {
-      group.classList.toggle('is-active', id === current);
-      group.classList.toggle('is-done', done.has(id));
-      group.classList.toggle('k-stop', id === current && Boolean(stage.stop) && caught);
-      if (depth.has(id)) group.dataset.trail = String(depth.get(id)); else delete group.dataset.trail;
-      if (id === current) group.setAttribute('aria-current', 'step'); else group.removeAttribute('aria-current');
-    }
-    for (const edge of EDGES) {
-      const group = edgeElements[edge.id];
-      const wake = depth.has(edge.to) && depth.has(edge.id.split('>')[0]);
-      group.classList.toggle('is-active', edge.id === edgeIn);
-      group.classList.toggle('is-done', edge.id !== edgeIn && done.has(edge.to));
-      if (wake) group.dataset.trail = String(depth.get(edge.to)); else delete group.dataset.trail;
-      group.querySelector('.exp-edge-head').classList.toggle('is-active', edge.id === edgeIn);
+    for (const step of FLOW_STAGES) {
+      const group = nodeElements[step.id];
+      const active = step.nodes.includes(current);
+      const visited = step.nodes.some(id => done.has(id));
+      const recent = step.nodes.map(id => depth.get(id)).filter(value => value !== undefined);
+      group.classList.toggle('is-active', active);
+      group.classList.toggle('is-done', !active && visited);
+      group.classList.toggle('k-stop', active && Boolean(stage.stop) && caught);
+      if (!active && recent.length) group.dataset.trail = String(Math.min(...recent));
+      else delete group.dataset.trail;
+      if (active) group.setAttribute('aria-current', 'step'); else group.removeAttribute('aria-current');
+      const edge = edgeElements[step.id];
+      if (edge) {
+        edge.classList.toggle('is-active', active);
+        edge.classList.toggle('is-done', !active && visited);
+        edge.querySelector('.exp-edge-head').classList.toggle('is-active', active);
+      }
     }
     renderTrailStrip(trail);
-    pumpReplay();
+    if (!experiment.active_replay) pumpReplay();
     return Object.assign({}, stage, {node: current});
   }
 
@@ -314,23 +288,106 @@
                    ['pre_b', 'PRE-B · 预测与风险 / Predictions & risks'],
                    ['post', 'POST · 结果分析 / Outcome analysis']];
 
+  const REPLAY_LABELS = {
+    returning:'正在复位 / Resetting', observing:'读取场景 / Observing',
+    executing:'执行存档代码 / Running archived code', finalizing:'收尾 / Finalizing',
+    finished:'程序执行完成（非任务成功判定） / Program finished, task not assessed',
+    reset_failed:'复位失败，未执行代码 / Reset failed; code not run',
+    execution_failed:'执行失败 / Execution failed', paused:'已停止派发 / Dispatch stopped',
+    interrupted:'进程中断，未自动重跑 / Interrupted; no automatic replay', error:'未完成 / Error'
+  };
+
+  function replayControls(entry, record) {
+    const row = el('span', 'exp-replay-controls');
+    row.onclick = event => event.stopPropagation();
+    const button = el('button', '', '复位重跑 / Rerun');
+    button.type = 'button';
+    button.dataset.versionReplay = entry.version;
+    button.dataset.replaySession = record.session_id;
+    button.dataset.finished = String(entry.status === 'finished');
+    const label = el('label', 'exp-replay-video');
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.title = '同时开启 global 相机录像 / Record the global camera during replay';
+    const key = record.session_id + ':' + entry.version;
+    check.checked = replayVideoChoices.get(key) || false;
+    check.onchange = () => replayVideoChoices.set(key, check.checked);
+    label.append(check, document.createTextNode('global 录像 / Record'));
+    button.onclick = async event => {
+      event.preventDefault(); event.stopPropagation();
+      if (button.disabled || replaySubmitting) return;
+      const current = record.session_id === experiment.session_id ? experiment : record;
+      const body = {session_id: record.session_id, version: entry.version, confirmed: true,
+        expected_attempt: current.attempts, expected_replays: (current.replays || []).length,
+        record_global: check.checked};
+      replaySubmitting = true; renderReplayControls();
+      try {
+        await request('experiment/replay', body);
+        notice('已提交独立重跑：先复位，再执行存档代码；不占八版预算。 / Independent replay requested.');
+        await refresh();
+      } catch (error) { notice(error); }
+      finally { replaySubmitting = false; renderReplayControls(); }
+    };
+    row.append(button, label);
+    return row;
+  }
+
+  function renderReplayControls() {
+    const terminal = ['idle','completed','exhausted','stopped'].includes(experiment.status || 'idle');
+    for (const button of document.querySelectorAll('[data-version-replay]')) {
+      const unavailable = !replayStateReady || !experiment.version_replay_supported || replaySubmitting ||
+        experiment.busy || handBusy || calling || state?.capabilities?.busy ||
+        state?.capabilities?.faulted || state?.capabilities?.paused || button.dataset.finished !== 'true' ||
+        (button.dataset.replaySession !== experiment.session_id && !terminal);
+      button.disabled = !!unavailable;
+      button.title = experiment.version_replay_supported
+        ? '将移动机械臂并执行一次存档代码；请先整理道具和夹爪。 / Moves arms and runs archived code once.'
+        : '后端重载后可用 / Available after backend reload';
+      button.parentElement.querySelector('input').disabled = !!unavailable;
+    }
+  }
+
+  function replayReceipts(record, version) {
+    const host = el('div', 'exp-replay-receipts');
+    for (const run of (record.replays || []).filter(r => r.version === version)) {
+      const box = el('details', 'exp-source');
+      box.append(el('summary', '', '独立重跑 / Replay · ' + new Date(run.requested_s * 1000).toLocaleString() +
+        ' · ' + (REPLAY_LABELS[run.status] || run.status)));
+      if (run.reason) box.append(el('p', 'chat-error', run.reason));
+      for (const [camera, clip] of Object.entries(run.videos || {})) {
+        if (clip.written && clip.file) {
+          const video = document.createElement('video');
+          video.controls = true; video.preload = 'none'; video.style.width = '100%';
+          video.src = '/api/hardware/experiment/video?' + new URLSearchParams({session:record.session_id, file:clip.file});
+          box.append(el('p', '', camera + ' · ' + clip.frames + ' frames'), video);
+        }
+        if (clip.error || !clip.written) box.append(el('p', 'chat-error', camera + ': ' + (clip.error || '未写入 / Not written')));
+      }
+      fold(box, '重跑回执 / Replay receipt', run);
+      host.append(box);
+    }
+    return host;
+  }
+
   function renderVersions() {
     const host = $('exp-versions'), versions = experiment.versions || [];
+    $('exp-version-count').textContent = String(versions.length);
     $('exp-versions-empty').hidden = versions.length > 0;
     for (const entry of versions) {
       const outcome = verdict(entry);
       const signature = JSON.stringify([outcome, entry.pre_a, entry.pre_b, entry.post, entry.rejected,
-        entry.feedback?.call_summary?.total ?? entry.feedback?.calls?.length ?? 0]);
+        entry.feedback?.call_summary?.total ?? entry.feedback?.calls?.length ?? 0,
+        (experiment.replays || []).filter(r => r.version === entry.version)]);
       let box = host.querySelector(`[data-version="${entry.version}"]`);
       if (box && box.dataset.signature === signature) continue;
-      const open = box ? box.open : versions.length === 1;
+      const open = box ? box.open : false;
       if (!box) { box = el('details', 'exp-version'); box.dataset.version = entry.version; host.append(box); }
       box.dataset.outcome = outcome;
       box.dataset.signature = signature;
       const summary = el('summary');
       summary.append(el('span', 'exp-version-id', entry.version),
         el('span', `chat-tag ${['failed', 'crashed'].includes(outcome) ? 'error' : ''}`, VERDICTS[outcome][0]),
-        el('span', 'exp-version-sum', entry.reason || ''));
+        el('span', 'exp-version-sum', entry.reason || ''), replayControls(entry, experiment));
       const body = el('div', 'exp-version-body');
       if (entry.rejected) body.append(el('p', 'exp-rejected',
         `机器检查退回 ${entry.rejected} 次后通过，未占用尝试次数 / Bounced by the machine check ${entry.rejected} time(s) before passing; no attempt spent`));
@@ -350,6 +407,7 @@
         body.append(el('strong', '', '执行轨迹 / Execution trace'));
         body.append(feedbackBody(el('div', 'chat-body'), entry.feedback));
       }
+      body.append(replayReceipts(experiment, entry.version));
       box.replaceChildren(summary, body);
       box.open = open;
     }
@@ -408,7 +466,7 @@
     human_unlocked_controller: ['你恢复了控制器故障 / You recovered the controller fault', 'human'],
     human_manual_positioning: ['你操作了手动摆位 / You operated manual positioning', 'human'],
     human_authorized_reset: ['你授权了自动复位 / You authorized automatic return', 'human'],
-    automatic_small_motion_reset: ['运动低于阈值，自动复位并继续 / Small motion: automatic return and retry', 'machine'],
+    automatic_small_motion_reset: ['系统自动复位并继续（依据见记录） / Automatic return and retry (see recorded evidence)', 'machine'],
     human_reset_confirmed: ['你确认了场景复位 / You confirmed the scene reset', 'human'],
     human_requested_arm_return: ['你要求机械臂回到起点 / You asked the arm to return', 'human'],
     arm_return_result: ['回位结果 / Arm return result', 'machine'],
@@ -439,12 +497,78 @@
   }
 
   /* ------------------------------------------------------------------ controls */
+  const summaryDrafts = new Map(), summarySaving = new Set();
+  const summaryTerminal = record => ['completed', 'exhausted', 'stopped'].includes(record.status);
+
+  function summaryEditor(record) {
+    const id = record.session_id;
+    const form = el('form', 'exp-summary-editor');
+    const label = el('label', '', '实验者总结 / Operator summary');
+    const input = el('textarea');
+    input.rows = 2;
+    input.placeholder = '用一句话记录结果、关键条件或复现要点 / Result, key conditions or reproduction notes';
+    input.value = summaryDrafts.has(id) ? summaryDrafts.get(id) : (record.operator_summary || '');
+    input.oninput = () => summaryDrafts.set(id, input.value);
+    label.append(input);
+    const save = el('button', 'quiet', '保存总结 / Save summary');
+    save.type = 'submit';
+    const status = el('p', 'exp-trail-hint');
+    status.setAttribute('role', 'status');
+    const unavailable = !experiment.operator_summary_supported || record.busy || record.locked || summarySaving.has(id);
+    input.disabled = save.disabled = !!unavailable;
+    status.textContent = !experiment.operator_summary_supported
+      ? '总结功能待后台更新后可用 / Available after backend update'
+      : summarySaving.has(id) ? '正在保存… / Saving…'
+      : record.operator_summary_updated_s ? '已保存 / Saved · ' + new Date(record.operator_summary_updated_s * 1000).toLocaleString()
+      : '可留空，也可稍后在历史实验中补写。 / Optional; you can add this later in history.';
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (save.disabled || summarySaving.has(id)) return;
+      const text = input.value;
+      summaryDrafts.set(id, text);
+      summarySaving.add(id);
+      input.disabled = save.disabled = true;
+      status.textContent = '正在保存… / Saving…';
+      try {
+        const value = await request('experiment/summary', {session_id:id, summary:text});
+        if (summaryDrafts.get(id) === text) summaryDrafts.delete(id);
+        if (experiment.session_id === id) Object.assign(experiment, value);
+        for (const row of recordRows) if (row.session_id === id) Object.assign(row, value);
+        Object.assign(record, value);
+        status.textContent = '已保存 / Saved';
+      } catch (error) {
+        status.textContent = '保存失败，输入已保留 / Save failed; draft kept · ' + errorText_(error);
+        return;
+      } finally {
+        summarySaving.delete(id);
+        input.disabled = save.disabled = false;
+      }
+      renderSummary();
+      renderRecords();
+    };
+    form.append(label, save, status);
+    return form;
+  }
+
+  function renderSummary() {
+    const host = $('exp-summary-editor');
+    $('exp-summary-card').hidden = !experiment.session_id || !summaryTerminal(experiment);
+    const signature = JSON.stringify([experiment.session_id, experiment.operator_summary,
+      experiment.operator_summary_updated_s, experiment.operator_summary_supported, experiment.busy]);
+    // Polling must not replace a focused field or discard an unsaved draft.
+    if (host.dataset.signature !== signature) {
+      host.dataset.signature = signature;
+      host.replaceChildren(summaryEditor(experiment));
+    }
+  }
+
   function renderControls() {
     const status = experiment.status || 'idle';
     const terminal = ['idle', 'completed', 'exhausted', 'stopped'].includes(status);
     const waiting = ['waiting_reset', 'paused', 'interrupted', 'waiting_operator', 'error'].includes(status) && !experiment.busy;
     const exhausted = experiment.maximum_attempts != null && (experiment.attempts || 0) >= experiment.maximum_attempts;
-    $('exp-start').disabled = !terminal || experiment.busy;
+    $('exp-start').disabled = referenceFormBusy || !terminal || experiment.busy ||
+      !experiment.start_returns_before_capture || (experiment.fixed_pose_required && !experiment.fixed_initial_pose);
     $('exp-goal').disabled = !terminal;
     $('exp-criteria').disabled = !terminal;
     for (const id of ['exp-preset-search', 'exp-preset-name', 'exp-speed'])
@@ -456,7 +580,7 @@
     renderPresets();
     $('exp-review-retry-controls').hidden = !experiment.review_retry_supported;
     $('exp-retry-review').disabled = !experiment.review_retry_supported || !!experiment.busy;
-    $('exp-confirm').disabled = handBusy || !waiting || !experiment.initial || !experiment.reset_authorization_supported || !!experiment.review_retry_supported;
+    $('exp-confirm').disabled = resetOnlySubmitting || !!resetOnlyRequest || handBusy || !waiting || !experiment.initial || !experiment.reset_authorization_supported || !!experiment.review_retry_supported;
     $('exp-confirm').textContent = !experiment.reset_authorization_supported ? '复位流程更新待重载 / Reload required for reset update' : exhausted ? '继续最终评估（不再执行） / Final assessment only'
       : '授权自动复位并继续 / Authorize reset & continue';
     $('exp-unlock').disabled = !!experiment.busy;
@@ -464,9 +588,61 @@
     const canAbort = state?.capabilities?.execution_abort_supported === true;
     $('exp-end').disabled = terminal || !!experiment.end_requested || (experiment.busy && !canAbort);
     $('exp-end').textContent = experiment.end_requested ? '正在结束… / Ending…' : '结束实验 / End experiment';
+    $('exp-end').title = status === 'generating' && canAbort
+      ? '可请求结束；等待当前模型调用退出后归档，生成结果不再派发。 / End after the model call exits; no generated program will be dispatched.'
+      : '';
+    renderSummary();
     $('exp-reset-card').hidden = !experiment.session_id;
+    renderResetOnlyControls();
     renderModelControls();
+    renderReplayControls();
   }
+
+  function renderResetOnlyControls() {
+    const button = $('exp-return-only');
+    const waiting = ['waiting_reset', 'paused', 'interrupted', 'waiting_operator', 'error'].includes(experiment.status);
+    const receipts = (experiment.interventions || []).filter(item => item.kind === 'arm_return_result');
+    if (resetOnlyRequest && resetOnlyRequest.sessionId !== experiment.session_id) {
+      resetOnlyRequest = null;
+      resetOnlyFeedback = '';
+    }
+    const hasNewResult = resetOnlyRequest && (receipts.length > resetOnlyRequest.receiptCount ||
+      (experiment.events || []).length > resetOnlyRequest.eventCount);
+    if (resetOnlyRequest && hasNewResult && !resetOnlySubmitting && !experiment.busy && experiment.status !== 'returning') {
+      const receipt = receipts.length > resetOnlyRequest.receiptCount ? receipts[receipts.length - 1] : null;
+      resetOnlyFeedback = receipt?.command_completed && experiment.status === 'waiting_reset'
+        ? '仅复位命令已完成，等待你的下一步操作；未生成或执行下一版。请核对实物状态。 / Reset completed; awaiting your next action. No next version started. Check the physical state.'
+        : '仅复位未完成或已暂停，请查看阶段详情。未启动下一版。 / Reset incomplete or paused; check stage details. No next version started.';
+      resetOnlyRequest = null;
+    }
+    button.disabled = !replayStateReady || resetOnlySubmitting || !!resetOnlyRequest || !waiting ||
+      !experiment.initial || !!experiment.busy || !!handBusy || !!calling || !!state?.capabilities?.busy ||
+      !!document.querySelector('[data-manual-positioning][data-positioning-active="true"]');
+    if (resetOnlySubmitting || resetOnlyRequest) $('exp-confirm').disabled = true;
+    button.textContent = resetOnlySubmitting || resetOnlyRequest ? '正在仅复位… / Resetting…' : '仅复位 / Reset only';
+    $('exp-return-only-result').textContent = resetOnlyFeedback;
+  }
+
+  $('exp-return-only').onclick = async () => {
+    renderResetOnlyControls();
+    if ($('exp-return-only').disabled) return;
+    resetOnlySubmitting = true;
+    resetOnlyRequest = {sessionId: experiment.session_id, eventCount: (experiment.events || []).length,
+      receiptCount: (experiment.interventions || []).filter(item => item.kind === 'arm_return_result').length};
+    resetOnlyFeedback = '正在回到本实验的初始臂爪状态，不启动下一版。 / Returning to this experiment target without continuing.';
+    renderResetOnlyControls();
+    try {
+      await request('experiment/return', {session_id: resetOnlyRequest.sessionId, confirmed: true});
+      resetOnlySubmitting = false;
+      await refresh();
+    } catch (error) {
+      resetOnlyRequest = null;
+      resetOnlyFeedback = '复位状态未确认，请查看阶段详情 / Reset status unconfirmed; check stage details: ' + error.message;
+    } finally {
+      resetOnlySubmitting = false;
+      renderResetOnlyControls();
+    }
+  };
 
   function renderModelControls() {
     const locked = !['idle', 'completed', 'exhausted', 'stopped'].includes(experiment.status || 'idle') || !!experiment.busy;
@@ -476,7 +652,9 @@
     $('exp-profile-list').querySelectorAll('button.danger').forEach(button => { button.disabled = locked; });
     $('exp-settings-lock').hidden = !locked;
     $('exp-settings-lock').textContent = experiment.busy
-      ? '当前实验正在运行。可以选择和编辑 API 配置；请先暂停，等待本次处理结束，再结束实验并保存。 / You can edit API settings now. Pause, wait for the current operation to finish, then end the experiment before saving.'
+      ? state?.capabilities?.execution_abort_supported
+        ? '当前实验正在运行。可以编辑 API 配置；点击「结束实验」，待结束完成后保存。 / You can edit API settings now. Click End experiment and wait for it to finish before saving.'
+        : '当前实验正在运行。可以选择和编辑 API 配置；请先暂停，等待本次处理结束，再结束实验并保存。 / You can edit API settings now. Pause, wait for the current operation to finish, then end the experiment before saving.'
       : '当前实验尚未结束。可以选择和编辑 API 配置；点击「结束实验」后即可保存。 / You can edit API settings now. End the current experiment before saving.';
     $('exp-machine-settings').textContent = locked ? '锁定 · 先结束实验 / Locked until experiment ends' : '可保存 / Ready to save';
   }
@@ -509,15 +687,12 @@
     $('exp-machine-motion').textContent = !caps ? '未知 / Unknown'
       : caps.paused ? '已暂停 / Paused' : caps.busy ? '正在处理 / Busy'
       : caps.motion_enabled ? '已授权 / Enabled' : '未授权 / Disabled';
-    $('exp-machine-error').hidden = !connection?.error;
-    $('exp-machine-error').textContent = connection?.error ? errorText_({message: connection.error}) : '';
+    R.renderError($('exp-machine-error'), connection?.error);
     $('exp-machine-status').dataset.fault = caps?.faulted || connection?.error ? 'yes' : 'no';
   }
 
   function sizeWorkspace() {
-    if ($('experiment-panel').hidden) return;
-    const box = $('exp-workspace');
-    box.style.setProperty('--exp-workspace-height', Math.max(360, window.innerHeight - Math.max(16, box.getBoundingClientRect().top) - 16) + 'px');
+    document.body.classList.toggle('experiment-view', !$('experiment-panel').hidden);
   }
 
   function renderCurrentCard() {
@@ -537,7 +712,7 @@
       current = manual.id;
     for (const card of $('exp-editor').querySelectorAll('.card')) {
       const active = card.id === current && !card.hidden;
-      card.classList.toggle('is-current-step', active);
+      card.classList.toggle('exp-stage-active', active);
       if (active) card.setAttribute('aria-current', 'step');
       else card.removeAttribute('aria-current');
     }
@@ -559,6 +734,7 @@
       $('exp-now-detail').textContent = (diagnostic ? (categories[diagnostic.category] || categories.http_error) + ` · HTTP ${diagnostic.http_status} · ${diagnostic.request_bytes} bytes` : experiment.reason) +
         (experiment.review_retry_supported ? '\n可仅重试复盘，无需复位或开启运动授权。 / Retry review without resetting or enabling motion.' : '\n已停止派发；请检查模型服务。 / Dispatch stopped; check the model service.');
     }
+    if (experiment.active_replay) $('exp-now-title').textContent = '独立重跑 ' + experiment.active_replay.version + ' · ' + (REPLAY_LABELS[experiment.active_replay.status] || experiment.active_replay.status);
     $('exp-device').textContent = !experiment.session_id ? '未启动 / Idle'
       : (experiment.synthetic ? 'Mock 软件验证 / Synthetic' : '实机 / Physical') + ' · ' + (experiment.attempts || 0) + (experiment.maximum_attempts == null ? '' : ' / ' + experiment.maximum_attempts);
     renderBudget();
@@ -566,23 +742,66 @@
     renderInitial();
     renderTrail();
     renderControls();
+    renderFixedInitial();
     renderMachineStatus();
     renderCurrentCard();
     sizeWorkspace();
   }
 
+  let fixedReturnJob = null;
+  function renderFixedInitial() {
+    $('exp-gripper-reset-loading').hidden = !!experiment.gripper_reset_supported;
+    const profile = experiment.fixed_initial_pose;
+    const active = !['idle', 'completed', 'exhausted', 'stopped'].includes(experiment.status);
+    const busy = active || experiment.busy || !!state?.capabilities?.busy;
+    $('exp-fixed-save').disabled = busy;
+    $('exp-fixed-return').disabled = busy || !profile;
+    $('exp-fixed-initial-state').textContent = experiment.fixed_initial_pose_error || (profile
+      ? '已保存 / Saved: ' + new Date(profile.saved_at * 1000).toLocaleString() + '\n' +
+        Object.entries(profile.robot_state.joint_positions).map(([arm, q]) =>
+          arm + ': [' + q.map(x => x.toFixed(5)).join(', ') + '] rad').join('\n') + '\n夹爪开度 / Gripper openings (0–1): ' + JSON.stringify(profile.robot_state.gripper_positions || {})
+      : '未配置：真实实验开始前请保存固定姿态 / Save a fixed pose before physical experiments');
+    if (fixedReturnJob && state?.jobs?.[fixedReturnJob]) {
+      const job = state.jobs[fixedReturnJob];
+      if (job.status === 'failed') {
+        $('exp-fixed-return-result').textContent = '回位失败 / Return failed: ' + (job.error || '');
+      } else if (job.status === 'completed') {
+        const result = job.result?.result;
+        $('exp-fixed-return-result').textContent = result?.ok
+          ? '回位指令完成，请核查实际姿态 / Return command completed; check the physical pose'
+          : '回位未完成 / Return unsuccessful: ' + JSON.stringify(result?.error || job.result);
+      }
+    }
+  }
+
   function bind(id, fn) {
     $(id).onclick = async () => {
       const button = $(id);
+      const referenceAction = ['exp-start', 'exp-preset-save'].includes(id);
+      if (referenceAction && referenceFormBusy) return;
+      if (referenceAction) { referenceFormBusy = true; renderControls(); }
       button.disabled = true;
       notice('');
-      try { await fn(); await refresh(); } catch (error) { notice(error.message); } finally { renderControls(); }
+      try { await fn(); await refresh(); } catch (error) { notice(error); }
+      finally { if (referenceAction) referenceFormBusy = false; renderControls(); }
     };
   }
+  bind('exp-fixed-save', async () => {
+    await request('experiment/fixed-initial-capture', {confirmed: true});
+  });
+  bind('exp-fixed-return', async () => {
+    const profile = experiment.fixed_initial_pose;
+    if (!profile) throw Error('尚未保存固定初始姿态 / No fixed pose saved');
+    const job = await request('experiment/fixed-initial-return', {
+      confirmed: true, request_id: 'fixed-initial-' + crypto.randomUUID(),
+      profile_id: profile.id, speed_multiplier: Number($('exp-speed').value)});
+    fixedReturnJob = job.id;
+    $('exp-fixed-return-result').textContent = '回位请求已提交，等待回执 / Return requested; awaiting receipt';
+  });
   bind('exp-start', async () => {
     // The button itself is the authorization: no separate box to tick first.
-    // A zip chosen in the browser is uploaded here, at the moment it is needed.
-    if (pendingZip) await uploadPendingZip();
+    // Selected reference files are saved before the experiment starts.
+    if (pendingReference) await uploadPendingReference();
     const wanted = $('exp-skills-pick').value;
     if (wanted !== (skillSet.active || '')) {
       renderSkills(await request('experiment/skills-select', {name: wanted}));
@@ -607,8 +826,48 @@
   const PROVIDERS = {openai: 'ChatGPT / OpenAI-compatible', claude: 'Claude Messages'};
   const defaultBase = provider => provider === 'claude' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1';
 
+  $('exp-test-api').onclick = async () => {
+    if (!settings || !settings.api_test_supported || apiTestBusy) return;
+    const button = $('exp-test-api'), output = $('exp-api-test-result');
+    const profileId = settings.profile_id, profile = settings.profiles[profileId];
+    apiTestBusy = true;
+    button.disabled = true;
+    output.textContent = `正在测试 / Testing: ${profile.name} · ${profile.model}…`;
+    const details = {
+      ok: '网络、鉴权与模型响应通过 / Network, authentication and model response passed',
+      model_request_timeout: '连接或响应超时 / Connection or response timed out',
+      model_connection_failed: '网络连接失败，请检查 DNS、网络或代理 / Connection failed; check DNS, network or proxy',
+      model_proxy_failed: '代理连接失败 / Proxy connection failed',
+      model_tls_failed: 'TLS/证书验证失败 / TLS or certificate verification failed',
+      model_transport_failed: '请求传输失败 / Request transport failed',
+      model_configuration_error_key_missing: '未配置 API key / API key missing',
+      model_configuration_error_key_format: 'API key 格式错误 / Invalid API key format',
+      model_configuration_error_model_missing: '未配置模型名称 / Model name missing',
+      model_configuration_error_request_header: '请求头配置无效 / Invalid request header configuration',
+      model_configuration_error_http_401: '鉴权失败（HTTP 401） / Authentication failed (HTTP 401)',
+      model_configuration_error_http_403: '访问被拒绝（HTTP 403） / Access denied (HTTP 403)',
+      invalid_model_json: '服务已响应，但响应格式不符合要求 / Service responded with an invalid format',
+      unexpected_model_response: '服务已响应，但模型未返回预期测试结果 / Model response did not match the test',
+      model_test_failed: '测试失败 / Test failed'
+    };
+    try {
+      const result = await request('experiment/test-api', {profile_id: profileId});
+      const http = /^model_request_failed_http_(\d+)$/.exec(result.code);
+      const detail = details[result.code] || (http ? `服务返回 HTTP ${http[1]} / Service returned HTTP ${http[1]}` : result.code);
+      output.textContent = `${result.ok ? '通过 / Passed' : '失败 / Failed'} · ${result.profile_name} · ${result.model} · ${(result.elapsed_ms / 1000).toFixed(1)} s\n${detail}`;
+    } catch (error) {
+      output.textContent = '测试未完成 / Test did not complete: ' + error.message;
+    } finally {
+      apiTestBusy = false;
+      button.disabled = !settings?.api_test_supported;
+    }
+  };
+
   function renderSettings() {
     if (!settings) return;
+    $('exp-test-api').disabled = apiTestBusy || !settings.api_test_supported;
+    if (!settings.api_test_supported) $('exp-api-test-result').textContent =
+      '新功能等待后台重启后启用 / Backend restart required to enable this feature';
     const mode = $('exp-mode').value;
     $('exp-codex-fields').hidden = mode !== 'codex';
     $('exp-api-fields').hidden = mode !== 'api';
@@ -683,7 +942,7 @@
       if (draft && draft.id === id) draft = null;
       await loadSettings();
       notice('已删除配置 / Profile deleted');
-    } catch (error) { notice(error.message); }
+    } catch (error) { notice(error); }
   }
 
   $('exp-mode').onchange = () => {
@@ -769,7 +1028,7 @@
       fold(body, 'system 消息全文 / Full system message', data.system);
       fold(body, 'user 消息 JSON 全文 / Full user JSON', context);
     } catch (error) {
-      summary.textContent = errorText_({message: error.message});
+      R.renderError(summary, error);
     }
   }
   $('exp-prompt-refresh').onclick = loadPrompt;
@@ -777,7 +1036,7 @@
   /* ------------------------------------------------------------ saved cases */
   /* Selection is by NAME: each saved case is a named row you click. The name
      field is only used when saving, so picking and naming never share a box. */
-  let presets = [], skillSet = {libraries: []}, selectedPreset = null, pendingZip = null;
+  let presets = [], skillSet = {libraries: []}, selectedPreset = null, pendingReference = null, referenceFormBusy = false;
 
   const presetById = id => presets.find(p => p.id === id);
   const TEXT_SUFFIX = /\.(md|markdown|txt|py|json|ya?ml|rst|cfg|ini|toml)$/i;
@@ -791,7 +1050,7 @@
   }
 
   function locked() {
-    return !['idle', 'completed', 'exhausted', 'stopped'].includes(experiment.status || 'idle')
+    return referenceFormBusy || !['idle', 'completed', 'exhausted', 'stopped'].includes(experiment.status || 'idle')
       || Boolean(experiment.busy);
   }
 
@@ -841,7 +1100,7 @@
     $('exp-speed').value = preset.speed || 0.05;
     recordWanted = new Set((preset.record || '').split(',').map(x => x.trim()).filter(Boolean));
     renderRecordCameras();
-    pendingZip = null;
+    pendingReference = null;
     if (preset.skills && (skillSet.libraries || []).some(l => l.name === preset.skills)) {
       $('exp-skills-pick').value = preset.skills;
     } else {
@@ -858,12 +1117,12 @@
       presets = (await request('experiment/presets-delete', {id: preset.id, confirmed: true})).presets || [];
       if (selectedPreset === preset.id) selectedPreset = null;
       renderPresets();
-    } catch (error) { notice(error.message); }
+    } catch (error) { notice(error); }
   }
 
   async function loadPresets() {
     try { presets = (await request('experiment/presets')).presets || []; renderPresets(); }
-    catch (error) { notice(error.message); }
+    catch (error) { notice(error); }
   }
 
   $('exp-preset-search').oninput = renderPresets;
@@ -876,6 +1135,7 @@
   bind('exp-preset-save', async () => {
     const name = $('exp-preset-name').value.trim();
     if (!name) throw Error('先给这个任务起个名字 / Name this case first');
+    if (pendingReference) await uploadPendingReference();
     presets = (await request('experiment/presets', {
       name, goal: $('exp-goal').value, criteria: $('exp-criteria').value,
       skills: chosenLibrary(), speed: Number($('exp-speed').value),
@@ -886,10 +1146,9 @@
     notice('常用任务已保存 / Case saved');
   });
 
-  /* ------------------------------------------------- reference material (zip) */
-  /* The file is chosen and previewed in the browser; it only reaches the server
-     when the run starts, so picking a zip never changes anything on its own. */
-  const chosenLibrary = () => pendingZip ? pendingZip.name : $('exp-skills-pick').value;
+  /* ------------------------------------------------- reference material (Markdown or ZIP) */
+  /* Selection is local until starting an experiment or saving a named case. */
+  const chosenLibrary = () => pendingReference ? pendingReference.label : $('exp-skills-pick').value;
 
   function readZipEntries(bytes) {
     const view = new DataView(bytes.buffer), text = new TextDecoder();
@@ -911,33 +1170,59 @@
     return entries;
   }
 
+  function markdownSelection(files) {
+    if (!files.length) return null;
+    return {label: files[0].name + (files.length > 1 ? ' +' + (files.length - 1) : ''),
+      size: files.reduce((total, file) => total + file.size, 0),
+      keep: files.map(file => ({name: file.name, bytes: file.size})), drop: [], files};
+  }
+
+  function removeMarkdownFile(name) {
+    if (locked() || !pendingReference?.files) return;
+    pendingReference = markdownSelection(pendingReference.files.filter(file => file.name !== name));
+    renderSkillChoice();
+    renderPresets();
+  }
+
   function renderSkillChoice() {
     const preview = $('exp-skills-preview'), picker = $('exp-skills-pick');
-    picker.disabled = locked() || Boolean(pendingZip);
+    const scrollTop = preview.querySelector('.exp-skills-list')?.scrollTop || 0;
+    $('exp-skills-drop').setAttribute('aria-disabled', String(locked()));
+    $('exp-skills-choose').textContent = pendingReference?.files
+      ? '继续添加 .md / Add more .md' : '添加文件 / Add files';
+    picker.disabled = locked() || Boolean(pendingReference);
     $('exp-skills-choose').disabled = locked();
     preview.replaceChildren();
-    if (pendingZip) {
+    if (pendingReference) {
       const head = el('div', 'exp-attach-chosen');
-      head.append(el('strong', '', '已选择 / Chosen: ' + pendingZip.file),
-        el('small', '', `${pendingZip.keep.length} 个文本文件将发给 Agent，${pendingZip.drop.length} 个会被忽略 · ${Math.round(pendingZip.size / 1024)} KB`));
-      const clear = el('button', 'quiet', '取消选择 / Clear');
+      head.append(el('strong', '', '已选择 / Chosen: ' + pendingReference.label),
+        el('small', '', `${pendingReference.keep.length} 个文本文件将保存为参考资料，${pendingReference.drop.length} 个会被忽略 · ${Math.round(pendingReference.size / 1024)} KB`));
+      const clear = el('button', 'quiet', '清空选择 / Clear all');
       clear.type = 'button';
       clear.disabled = locked();
-      clear.onclick = () => { pendingZip = null; $('exp-skills-file').value = ''; renderSkillChoice(); renderPresets(); };
+      clear.onclick = () => { pendingReference = null; $('exp-skills-file').value = ''; renderSkillChoice(); renderPresets(); };
       head.append(clear);
       preview.append(head);
       const list = el('div', 'exp-skills-list');
-      for (const entry of pendingZip.keep.slice(0, 40)) {
+      for (const entry of pendingReference.keep) {
         const row = el('div', 'exp-skill-row');
         row.append(el('strong', '', entry.name), el('small', '', entry.bytes + ' B'));
+        if (pendingReference.files) {
+          const remove = el('button', 'quiet exp-reference-remove', '移除 / Remove');
+          remove.type = 'button';
+          remove.disabled = locked();
+          remove.setAttribute('aria-label', '移除 / Remove ' + entry.name);
+          remove.onclick = () => removeMarkdownFile(entry.name);
+          row.append(remove);
+        }
         list.append(row);
       }
-      if (pendingZip.keep.length > 40) list.append(el('p', 'exp-trail-hint', `…另有 ${pendingZip.keep.length - 40} 个`));
-      for (const entry of pendingZip.drop.slice(0, 8)) {
+      for (const entry of pendingReference.drop.slice(0, 8)) {
         list.append(el('p', 'exp-skill-skipped', '将忽略 / Ignored: ' + entry.name));
       }
       preview.append(list);
-      preview.append(el('p', 'exp-trail-hint', '点「开始实验」时才会上传 / Uploaded when you start the experiment'));
+      list.scrollTop = scrollTop;
+      preview.append(el('p', 'exp-trail-hint', '开始实验或保存常用任务时上传；每轮模型输入最多 60 KiB，超出会标注截断 / Uploaded on Start or Save case; model reference context is limited to 60 KiB per turn, with truncation reported'));
       return;
     }
     const name = picker.value;
@@ -957,46 +1242,99 @@
   }
 
   $('exp-skills-choose').onclick = () => $('exp-skills-file').click();
-  $('exp-skills-pick').onchange = () => { pendingZip = null; renderSkillChoice(); renderPresets(); };
+  $('exp-skills-pick').onchange = () => { pendingReference = null; renderSkillChoice(); renderPresets(); };
   $('exp-skills-file').onchange = async () => {
-    const file = $('exp-skills-file').files[0];
-    if (!file) return;
-    notice('');
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const entries = readZipEntries(bytes).filter(e => !e.name.endsWith('/'));
-      const usable = e => TEXT_SUFFIX.test(e.name) && !e.name.split('/').some(p => p.startsWith('.'))
-        && !e.name.split('/').includes('..');
-      const keep = entries.filter(usable), drop = entries.filter(e => !usable(e));
-      if (!keep.length) throw Error('这个 zip 里没有可用的文本文件 / This zip has no usable text files');
-      pendingZip = {file: file.name, name: file.name.replace(/\.zip$/i, ''), size: file.size,
-                    keep, drop, bytes};
-      renderSkillChoice();
-      renderPresets();
-    } catch (error) {
-      pendingZip = null;
-      $('exp-skills-file').value = '';
-      notice(error.message);
-      renderSkillChoice();
-    }
+    const input = $('exp-skills-file');
+    try { await addReferenceFiles(Array.from(input.files)); }
+    finally { input.value = ''; }
+  };
+  const referenceDrop = $('exp-skills-drop');
+  referenceDrop.ondragover = event => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = locked() ? 'none' : 'copy';
+    referenceDrop.classList.toggle('is-dragover', !locked());
+  };
+  referenceDrop.ondragleave = event => {
+    if (!referenceDrop.contains(event.relatedTarget)) referenceDrop.classList.remove('is-dragover');
+  };
+  referenceDrop.ondrop = async event => {
+    event.preventDefault();
+    referenceDrop.classList.remove('is-dragover');
+    await addReferenceFiles(Array.from(event.dataTransfer.files));
   };
 
-  async function uploadPendingZip() {
-    let binary = '';
-    for (let i = 0; i < pendingZip.bytes.length; i += 0x8000) {
-      binary += String.fromCharCode.apply(null, pendingZip.bytes.subarray(i, i + 0x8000));
+  async function addReferenceFiles(files) {
+    if (!files.length || locked()) return;
+    referenceFormBusy = true;
+    renderControls();
+    notice('');
+    try {
+      const first = files[0];
+      const size = files.reduce((total, file) => total + file.size, 0);
+      if (files.length === 1 && /\.zip$/i.test(first.name)) {
+        if (pendingReference?.files) throw Error('已选 .md 文件；请先清空选择再改用 ZIP / Clear the Markdown selection before switching to ZIP');
+        if (size > 8 * 1024 * 1024) throw Error('ZIP 最大 8 MiB / ZIP limit is 8 MiB');
+        const bytes = new Uint8Array(await first.arrayBuffer());
+        const entries = readZipEntries(bytes).filter(e => !e.name.endsWith('/'));
+        const usable = e => TEXT_SUFFIX.test(e.name) && !e.name.split('/').some(p => p.startsWith('.')) && !e.name.startsWith('/') && !e.name.split('/').includes('..');
+        const keep = entries.filter(usable), drop = entries.filter(e => !usable(e));
+        if (!keep.length) throw Error('这个 ZIP 里没有可用的文本文件 / This ZIP has no usable text files');
+        pendingReference = {label: first.name, size, keep, drop, bytes};
+      } else {
+        if (!files.every(f => /\.md$/i.test(f.name))) {
+          throw Error('请选择一个 ZIP，或只选 .md 文件 / Choose one ZIP or only .md files');
+        }
+        if (pendingReference && !pendingReference.files) throw Error('已选 ZIP；请先清空选择再添加 .md / Clear the ZIP selection before adding Markdown');
+        const combined = [...(pendingReference?.files || []), ...files];
+        if (combined.reduce((total, file) => total + file.size, 0) > 24 * 1024 * 1024)
+          throw Error('已选文件合计超过 24 MiB / Combined selection exceeds 24 MiB');
+        const names = new Set();
+        for (const file of combined) {
+          if (file.name.startsWith('.') || /[\\/]/.test(file.name)) throw Error('无效文件名 / Invalid filename · ' + file.name);
+          if (names.has(file.name)) throw Error('文件名重复，请先移除同名文件 / Duplicate filename; remove the existing file first · ' + file.name);
+          if (file.size > 256 * 1024) throw Error('文件超过 256 KiB / File exceeds 256 KiB · ' + file.name);
+          names.add(file.name);
+        }
+        pendingReference = markdownSelection(combined);
+      }
+    } catch (error) {
+      notice(error.message);
+    } finally {
+      referenceFormBusy = false;
+      renderControls();
     }
-    const value = await request('experiment/skills', {name: pendingZip.name, archive_base64: btoa(binary)});
-    pendingZip = null;
-    $('exp-skills-file').value = '';
-    renderSkills(value);
-    return value;
+  }
+
+  async function uploadPendingReference() {
+    const selection = pendingReference;
+    let body;
+    if (selection.files) {
+      const markdown = [];
+      const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
+      for (const file of selection.files) {
+        const bytes = await file.arrayBuffer();
+        let content;
+        try { content = decoder.decode(bytes); }
+        catch { throw Error('文件需要使用 UTF-8 编码 / Save the file as UTF-8 · ' + file.name); }
+        markdown.push({name: file.name, content});
+      }
+      body = {markdown_files: markdown};
+    } else {
+      let binary = '';
+      for (let i = 0; i < selection.bytes.length; i += 0x8000) {
+        binary += String.fromCharCode.apply(null, selection.bytes.subarray(i, i + 0x8000));
+      }
+      body = {name: selection.label.replace(/\.zip$/i, ''), archive_base64: btoa(binary)};
+    }
+    const value = await request('experiment/skills', body);
+    pendingReference = null;
+    renderSkills(value, value.active);
   }
 
   /* -------------------------------------------------------- stored libraries */
-  function renderSkills(value) {
+  function renderSkills(value, chosen = $('exp-skills-pick').value) {
     skillSet = value;
-    const picker = $('exp-skills-pick'), chosen = picker.value;
+    const picker = $('exp-skills-pick');
     picker.replaceChildren();
     const none = document.createElement('option');
     none.value = ''; none.textContent = '不使用参考资料 / No reference material';
@@ -1016,7 +1354,7 @@
     if (host) {
       host.replaceChildren();
       if (!(value.libraries || []).length) {
-        host.append(el('p', 'exp-trail-hint', '还没有保存过参考资料。在「开始实验」里选一个 zip 即可。 / None saved yet — pick a zip in Start experiment.'));
+        host.append(el('p', 'exp-trail-hint', '还没有保存过参考资料。在「开始实验」里选择 .md 文件或 ZIP。 / None saved yet — choose .md files or a ZIP in Start experiment.'));
       }
       for (const library of value.libraries || []) {
         const row = el('div', 'exp-profile');
@@ -1030,7 +1368,7 @@
         drop.onclick = async () => {
           if (!confirm(`删除参考资料「${library.name}」？\n\nDelete the reference material "${library.name}"?`)) return;
           try { renderSkills(await request('experiment/skills-remove', {confirmed: true, name: library.name})); }
-          catch (error) { notice(error.message); }
+          catch (error) { notice(error); }
         };
         row.append(drop);
         host.append(row);
@@ -1039,7 +1377,7 @@
     renderSkillChoice();
   }
   async function loadSkills() {
-    try { renderSkills(await request('experiment/skills')); } catch (error) { notice(error.message); }
+    try { renderSkills(await request('experiment/skills')); } catch (error) { notice(error); }
   }
 
   /* ------------------------------------------------------- recording toggles */
@@ -1084,13 +1422,22 @@
 
   let recordRows = [], recordPicked = new Set();
 
+  function filteredRecords() {
+    const terms = $('exp-records-search').value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    return recordRows.filter(row => {
+      const text = [row.operator_summary, row.goal, row.criteria, row.session_id, ...(row.tags || [])].join(' ').toLocaleLowerCase();
+      return terms.every(term => text.includes(term));
+    });
+  }
+
   function renderRecordBulk() {
     const count = recordPicked.size;
     $('exp-records-selected').textContent = count ? `已选 ${count} 条 / ${count} selected` : '未选择 / none selected';
     for (const id of ['exp-records-tag', 'exp-records-delete']) $(id).disabled = !count;
-    const all = $('exp-records-all'), eligible = recordRows.filter(r => !r.locked).length;
-    all.checked = count > 0 && count === eligible;
-    all.indeterminate = count > 0 && count < eligible;
+    const all = $('exp-records-all'), eligible = filteredRecords().filter(r => !r.locked);
+    const picked = eligible.filter(r => recordPicked.has(r.session_id)).length;
+    all.checked = eligible.length > 0 && picked === eligible.length;
+    all.indeterminate = picked > 0 && picked < eligible.length;
   }
 
   function renderRecords() {
@@ -1098,12 +1445,13 @@
     host.replaceChildren();
     $('exp-records-path').textContent = recordRows.length
       ? '目录 / Directory: ' + recordRows[0].directory.replace(/\/[^/]+$/, '') : '';
-    if (!recordRows.length) {
-      host.append(el('p', 'exp-trail-hint', '尚无实验记录 / No records yet'));
+    const visible = filteredRecords();
+    if (!visible.length) {
+      host.append(el('p', 'exp-trail-hint', recordRows.length ? '没有匹配的实验 / No matching experiments' : '尚无实验记录 / No records yet'));
       renderRecordBulk();
       return;
     }
-    for (const row of recordRows) {
+    for (const row of visible) {
       const box = el('details', 'exp-record-row');
       box.dataset.success = row.succeeded ? 'yes' : 'no';
       const summary = el('summary');
@@ -1122,11 +1470,15 @@
         el('span', 'exp-record-when', new Date((row.updated_s || 0) * 1000).toLocaleString()),
         el('span', `chat-tag ${row.succeeded ? '' : 'error'}`, row.succeeded ? '完成 / Complete' : '未完成 / Not complete'),
         el('span', 'exp-version-sum', row.goal || '(no goal)'));
+      summary.append(el('span', 'exp-record-summary', row.operator_summary
+        ? '实验者总结 / Operator summary: ' + row.operator_summary
+        : '实验者总结：未填写 / No operator summary'));
       for (const tag of row.tags || []) summary.append(el('span', 'exp-record-tag', tag));
       if ((row.videos || []).length) summary.append(el('span', 'exp-record-meta', '🎥 ' + row.videos.length));
       summary.append(el('span', 'exp-record-meta',
         `${row.versions} 版 · ${RECORD_STATUS[row.status] || row.status}${row.synthetic ? ' · Mock' : ''}${row.active ? ' · 当前 / current' : ''}`));
       const body = el('div', 'exp-version-body');
+      if (summaryTerminal(row)) body.append(summaryEditor(row));
       body.append(el('p', 'exp-records-path', '路径 / Path: ' + row.directory));
       const actions = el('div', 'actions');
       const open = el('button', '', '查看记录 / View record');
@@ -1136,6 +1488,10 @@
         try {
           const full = await request('experiment/record?id=' + encodeURIComponent(row.session_id));
           for (const version of full.versions || []) {
+            const versionBox = el('details', 'exp-source');
+            versionBox.append(el('summary', '', version.version + ' · ' + (version.reason || '')),
+              replayControls(version, full), replayReceipts(full, version.version));
+            body.append(versionBox);
             for (const [camera, video] of Object.entries(version.videos || {})) {
               const clip = el('div', 'exp-video');
               clip.append(el('strong', '', `${version.version} · ${camera}`));
@@ -1153,7 +1509,8 @@
             }
           }
           fold(body, '完整记录 / Full record', full, true);
-        } catch (error) { body.append(el('p', 'chat-error', errorText_({message: error.message}))); }
+          renderReplayControls();
+        } catch (error) { body.append(R.errorNode(error)); }
         finally { open.disabled = false; }
       };
       const download = el('a', 'exp-download', '导出 zip / Export zip');
@@ -1165,7 +1522,7 @@
         if (!confirm(`删除这次实验的全部记录和图像？无法撤销。\n${row.goal}\n\nDelete this run's records and images? This cannot be undone.`)) return;
         drop.disabled = true;
         try { await request('experiment/records-delete', {id: row.session_id, confirmed: true}); await loadRecords(); }
-        catch (error) { notice(error.message); drop.disabled = false; }
+        catch (error) { notice(error); drop.disabled = false; }
       };
       actions.append(open, download, drop);
       body.append(actions);
@@ -1181,13 +1538,13 @@
       const live = new Set(recordRows.map(r => r.session_id));
       recordPicked = new Set([...recordPicked].filter(id => live.has(id)));
       renderRecords();
-    } catch (error) { $('exp-records').replaceChildren(el('p', 'chat-error', errorText_({message: error.message}))); }
+    } catch (error) { $('exp-records').replaceChildren(R.errorNode(error)); }
   }
 
   $('exp-records-all').onchange = () => {
     // Never select a run that is still in progress; it cannot be deleted.
     recordPicked = $('exp-records-all').checked
-      ? new Set(recordRows.filter(r => !r.locked).map(r => r.session_id)) : new Set();
+      ? new Set(filteredRecords().filter(r => !r.locked).map(r => r.session_id)) : new Set();
     renderRecords();
   };
   bind('exp-records-tag', async () => {
@@ -1206,6 +1563,7 @@
     notice(`已删除 ${ids.length} 条记录 / Deleted ${ids.length} records`);
   });
   $('exp-records-refresh').onclick = loadRecords;
+  $('exp-records-search').oninput = () => { recordPicked.clear(); renderRecords(); };
 
   /* ---------------------------------------------------------------------- poll */
   async function refresh() {
@@ -1213,6 +1571,7 @@
     refreshing = true;
     try {
       const next = await request('experiment/state');
+      replayStateReady = true;
       const changed = next.session_id !== experiment.session_id;
       if (changed) {
         $('exp-versions').replaceChildren();
@@ -1221,23 +1580,36 @@
         if (next.criteria) $('exp-criteria').value = next.criteria;
       }
       const settled = experiment.busy && !next.busy;
+      const ended = summaryTerminal(next) && !summaryTerminal(experiment);
       experiment = next;
       render();
       // A finished run is a new archive entry; refresh the list once, not per poll.
-      if (changed || settled) loadRecords();
+      if (changed || settled || ended) loadRecords();
+    } catch (error) {
+      replayStateReady = false; renderReplayControls(); renderResetOnlyControls(); throw error;
     } finally { refreshing = false; }
+  }
+
+  for (const link of document.querySelectorAll('.exp-layout a[href^="#"]')) {
+    link.addEventListener('click', event => {
+      const target = document.getElementById(link.getAttribute('href').slice(1));
+      if (!target) return;
+      event.preventDefault();
+      if (target.tagName === 'DETAILS') target.open = true;
+      target.scrollIntoView({block:'start', behavior:'smooth'});
+    });
   }
 
   buildFlow();
   window.addEventListener('resize', sizeWorkspace);
   render();
-  loadSettings().catch(error => notice(error.message));
+  loadSettings().catch(error => notice(error));
   loadPresets();
   loadSkills();
   loadCameras();
   loadRecords();
-  refresh().catch(error => notice(error.message));
+  refresh().catch(error => notice(error));
   setInterval(() => {
-    if (!$('experiment-panel').hidden) refresh().catch(error => { $('exp-now-detail').textContent = error.message; });
+    if (!$('experiment-panel').hidden) refresh().catch(error => { R.renderError($('exp-now-detail'), error); });
   }, 1200);
 })();

@@ -12,3 +12,5 @@ This repository is the ARX physical deployment source snapshot, not the workstat
 - Do not publish .env, model keys, runtime archives, calibration image captures, videos, weights or virtual environments.
 
 - Preserve Code as Policy: the model generates a complete program, the program executes with tools and its own branches/loops, and the model reviews afterward. get_observation does not call a decision model.
+
+2026-12-01 source sync: read `docs/single-task-experiment.md`, `docs/device-reliability.md`, and `docs/arx-software-stop.md` before changing these flows. Start returns to the saved arm/gripper target before capturing the real initial scene. Independent replay does not spend the eight-version budget. Operator summaries are archive metadata, not model verdicts. Source publication does not authorize deployment or hardware maintenance; preserve current physical-support confirmation, software-stop latch and no-automatic-replay requirements. Temperature alerts at 70/75 C are operator-requested empirical reminders, not SDK protection thresholds.

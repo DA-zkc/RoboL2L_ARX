@@ -37,38 +37,123 @@ def rectify(frame):
     return rgb,depth,k
 
 class CameraOwner:
-    def __init__(self, source):
-        self.source=source; self.condition=threading.Condition();self.frame=None;self.error=None
-        self.stop=threading.Event();self.thread=None;self.retry_after=0.
+    """Latest-frame cache with bounded waits, cancellation and independent recovery."""
+    def __init__(self, source, *, budgets=None):
+        from .reliability import IOBudgets
+        self.source = source
+        self.serial = getattr(source, 'serial', 'unidentified')
+        self.budgets = budgets or IOBudgets()
+        self.condition = threading.Condition()
+        self.frame = self.error = self.last_error = None
+        self.stop = threading.Event()
+        self.thread = None
+        self.retry_after = 0.
+        self.generation = 0
+        self.phase = 'not_started'
+        self.changed_s = time.time()
+        self.last_frame_s = None
+        self.failures = 0
+
     def start(self):
         with self.condition:
-            if self.stop.is_set() or (self.thread and self.thread.is_alive()) or time.monotonic() < self.retry_after: return
-            self.error = self.frame = None
-            self.thread=threading.Thread(target=self._run,daemon=True);self.thread.start()
+            if self.stop.is_set() or (self.thread and self.thread.is_alive()): return
+            self.thread = threading.Thread(target=self._run, daemon=True, name='camera-'+self.serial)
+            self.thread.start()
+
     def _run(self):
-        try:
-            self.source.open()
-            while not self.stop.is_set():
-                frame=self.source.read()
-                with self.condition:
-                    self.frame=frame;self.error=None;self.condition.notify_all()
-        except Exception as error:
+        while not self.stop.is_set():
             with self.condition:
-                self.frame=None;self.error=str(error);self.retry_after=time.monotonic()+2.;self.condition.notify_all()
-        finally: self.source.close()
-    def latest(self, *, after=0, timeout=None):
-        self.start(); deadline=None if timeout is None else time.monotonic()+timeout
+                self.generation += 1
+                self.frame = None
+                self.phase = 'opening'
+                self.changed_s = time.time()
+            try:
+                self.source.open()
+                while not self.stop.is_set():
+                    frame = self.source.read()
+                    with self.condition:
+                        if self.stop.is_set(): break
+                        self.frame = frame
+                        self.error = None
+                        self.failures = 0
+                        self.phase = 'ready'
+                        self.last_frame_s = time.time()
+                        self.condition.notify_all()
+            except Exception as error:
+                with self.condition:
+                    self.frame = None
+                    self.error = self.last_error = error
+                    self.failures += 1
+                    self.phase = 'unavailable'
+                    self.changed_s = time.time()
+                    self.condition.notify_all()
+            finally:
+                try: self.source.close()
+                except Exception as error:
+                    with self.condition:
+                        self.frame = None
+                        self.error = self.last_error = error
+                        self.phase = 'recovery_failed'
+                        self.condition.notify_all()
+                    return  # Never open a second process over an unreaped worker.
+            delay = min(30., self.budgets.camera_retry_s * 2**min(self.failures-1, 4))
+            self.retry_after = time.monotonic() + delay
+            if self.stop.wait(max(0., delay)): break
+        with self.condition:
+            self.phase = 'closed'
+            self.frame = None
+            self.condition.notify_all()
+
+    def latest(self, *, after=0, timeout=None, cancel=None, deadline=None):
+        from .reliability import camera_error, cancelled
+        self.start()
+        limit = time.monotonic() + (self.budgets.observation_s if timeout is None else timeout)
+        deadline = limit if deadline is None else min(limit, deadline)
         with self.condition:
             while True:
-                if self.error: raise RuntimeError(self.error)
-                if self.stop.is_set():raise RuntimeError('camera_closed')
-                if self.frame and self.frame.monotonic_s>after: return self.frame
-                remaining=None if deadline is None else deadline-time.monotonic()
-                if remaining is not None and remaining<=0: raise TimeoutError('camera_frame_unavailable')
-                self.condition.wait(remaining)
+                if cancel and cancel(): raise cancelled('camera')
+                if self.stop.is_set(): raise camera_error(self.serial, 'camera_closed')
+                if self.error: raise self.error
+                if (self.frame and self.frame.monotonic_s > after
+                        and time.monotonic()-self.frame.monotonic_s <= self.budgets.camera_stale_s):
+                    return self.frame
+                remaining = deadline-time.monotonic()
+                if remaining <= 0:
+                    raise camera_error(self.serial, 'camera_frame_timeout', timeout=True,
+                                       generation=self.generation, phase=self.phase)
+                self.condition.wait(min(remaining, .05))
+
+    def status(self):
+        from .runtime import public
+        with self.condition:
+            age = None if self.frame is None else max(0., time.monotonic()-self.frame.monotonic_s)
+            stale = age is not None and age > self.budgets.camera_stale_s
+            return dict(serial=self.serial, phase='stale' if stale else self.phase,
+                        available=self.phase == 'ready' and not stale,
+                        generation=self.generation, last_frame_s=self.last_frame_s, frame_age_s=age,
+                        changed_s=self.changed_s, retry_in_s=max(0., self.retry_after-time.monotonic()),
+                        error=public(self.error) if hasattr(self.error, 'code') else str(self.error) if self.error else None,
+                        last_error=public(self.last_error) if hasattr(self.last_error, 'code') else str(self.last_error) if self.last_error else None)
+
     def close(self):
         self.stop.set()
-        with self.condition:self.condition.notify_all()
+        with self.condition: self.condition.notify_all()
         request_stop = getattr(self.source, 'request_stop', None)
-        if request_stop is not None: request_stop()
-        if self.thread: self.thread.join()
+        if request_stop: request_stop()
+        if self.thread:
+            self.thread.join(self.budgets.camera_close_s*3 + .5)
+            if self.thread.is_alive():
+                from .reliability import camera_error
+                raise camera_error(self.serial, 'camera_worker_exit_unconfirmed')
+
+    def recover(self, *, cancel=None):
+        self.close()
+        if self.phase == 'recovery_failed':
+            self.source.close()  # Explicit retry of child reaping, never a second opener.
+        with self.condition:
+            self.stop = threading.Event()
+            self.thread = None
+            self.frame = self.error = None
+            self.phase = 'not_started'
+        self.latest(after=time.monotonic(), cancel=cancel)
+        return self.status()

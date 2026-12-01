@@ -8,4 +8,6 @@ This is a source snapshot of the ARX deployment work in https://github.com/Wzz-D
 - Legacy Franka geometry retains `franka_cap/models/LICENSE`.
 - The ARX vendor SDK, SAM3 and Contact-GraspNet model source and weights are external dependencies. Their lock files identify upstream repositories and versions. Obtain and use them under their own terms; they are not bundled here.
 
+- The console stylesheet and grouped layout reference `DA-zkc/RoboL2L_Franka` at commit `65a6d2b38961ecb4ab8398c5768174d003e2a788`; ARX-specific extensions preserve this deployment's control paths. See `docs/franka-console-layout.md` for attribution and scope.
+
 No additional license is assigned to code whose original license is not established by these notices.

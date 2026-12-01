@@ -13,13 +13,14 @@ function panel() {
       dataset: key.includes('recheck-hold') ? {recover: 'recheck-hold'} : {recover: 'acknowledge-parked'}});
     return controls.get(key);
   };
-  return {hidden: true, dataset: {}, querySelector: el, querySelectorAll: () =>
+  return {hidden: true, dataset: {}, insertAdjacentHTML() {}, querySelector: el, querySelectorAll: () =>
     [el('[data-recover="recheck-hold"]'), el('[data-recover="acknowledge-parked"]')]};
 }
 async function fixture(backend = 'arx_x5_2023_dual') {
   const panels = [panel(), panel()], posts = [], timers = [];
   let state = {teach: {phase: 'idle', active: false}}, fail = false, confirmations = 0;
   const context = vm.createContext({document: {querySelectorAll: () => panels},
+    crypto: {randomUUID: () => 'fixture-request'},
     confirm: () => { confirmations++; return true; },
     setInterval: callback => timers.push(callback),
     fetch: async (url, opts = {}) => {
@@ -65,7 +66,24 @@ async function fixture(backend = 'arx_x5_2023_dual') {
   f.fail(true); await f.timers[0]();
   assert.equal(recover.disabled, true);
   assert.equal(f.posts.length, 3);
+  f.fail(false);
+  f.setState({teach:{phase:'idle',active:false}, reset:{kind:'fixed',available:true,profile_id:'pose'}});
+  await f.timers[0]();
+  controls.querySelector('[data-reset-speed]').value = '.2';
+  await controls.querySelector('[data-auto-reset]').onclick();
+  assert.match(f.posts.at(-1).url, /experiment\/fixed-initial-return$/);
+  assert.deepEqual(f.posts.at(-1).body, {confirmed:true,request_id:'manual-reset-fixture-request',profile_id:'pose',speed_multiplier:.2});
+  assert.equal(f.confirms(), 1, 'auto reset is explicitly authorized by its button');
+  const active = await fixture();
+  active.setState({teach:{phase:'idle',active:false}, reset:{kind:'experiment',available:true,session_id:'run',speed_multiplier:.1}});
+  await active.timers[0]();
+  await active.panels[0].querySelector('[data-auto-reset]').onclick();
+  assert.match(active.posts.at(-1).url, /experiment\/return$/);
+  assert.deepEqual(active.posts.at(-1).body,{session_id:'run',confirmed:true});
+  active.setState({teach:{phase:'drag',active:true},reset:{kind:'fixed',available:true}});
+  await active.timers[0]();
+  assert.equal(active.panels[0].querySelector('[data-auto-reset]').disabled,true);
   const other = await fixture('mock');
   assert(other.panels.every(p => p.hidden)); assert.equal(other.posts.length, 0);
-  console.log('Shared manual-positioning UI: one-click countdown, persistent drag, hold and explicit recovery passed');
+  console.log('Shared positioning UI: manual guide, hold, recovery, fixed/experiment reset routing and busy states passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

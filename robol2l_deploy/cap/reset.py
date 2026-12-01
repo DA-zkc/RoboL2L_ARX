@@ -1,4 +1,4 @@
-"""Conservative, per-attempt reset eligibility from Runtime evidence only."""
+"""Per-attempt reset consent boundary; not an SDK or motion execution limit."""
 import numpy as np
 
 JOINT_THRESHOLD_RAD = 0.02
@@ -7,7 +7,6 @@ TCP_THRESHOLD_M = 0.005
 
 class ResetMotionAudit:
     def __init__(self, initial, before):
-        self.numeric_policy = not before.embodiment.startswith("arx_")
         self.initial = initial
         self.last = before
         self.joint_travel = {a: np.zeros(len(q)) for a, q in before.joint_positions.items()}
@@ -63,13 +62,12 @@ class ResetMotionAudit:
     def result(self):
         travel = max([float(np.max(x)) for x in [*self.command_travel.values(), *self.joint_travel.values()]] or [float('inf')])
         if self.dispatches != self.receipts: self.blockers.add('missing_terminal_receipt')
-        if self.numeric_policy:
-            if travel >= JOINT_THRESHOLD_RAD or self.max_initial_delta >= JOINT_THRESHOLD_RAD:
-                self.blockers.add('joint_threshold_exceeded')
-            if self.max_tcp_delta >= TCP_THRESHOLD_M:
-                self.blockers.add('tcp_threshold_exceeded')
+        if travel >= JOINT_THRESHOLD_RAD or self.max_initial_delta >= JOINT_THRESHOLD_RAD:
+            self.blockers.add('joint_threshold_exceeded')
+        if self.max_tcp_delta >= TCP_THRESHOLD_M:
+            self.blockers.add('tcp_threshold_exceeded')
         return dict(eligible=not self.blockers, blockers=sorted(self.blockers),
-                    joint_threshold_rad=JOINT_THRESHOLD_RAD if self.numeric_policy else None,
-                    tcp_threshold_m=TCP_THRESHOLD_M if self.numeric_policy else None,
+                    joint_threshold_rad=JOINT_THRESHOLD_RAD,
+                    tcp_threshold_m=TCP_THRESHOLD_M,
                     max_joint_travel_rad=travel, max_initial_joint_delta_rad=self.max_initial_delta,
                     max_initial_tcp_delta_m=self.max_tcp_delta, dispatches=self.dispatches, receipts=self.receipts)

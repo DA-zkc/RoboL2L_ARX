@@ -178,8 +178,12 @@ class CalibrationSession:
             raise ValueError('工作站或采集批次已改变 / Station or session changed')
         return state
 
-    def capture(self, side, session_id):
+    def capture(self, side, session_id, *, auto_capture=None, cancelled=lambda: False):
         state = self.checked(session_id)
+        def check_cancelled():
+            if auto_capture is not None and cancelled():
+                raise ValueError('auto_capture_cancelled_no_sample_saved')
+        check_cancelled()
         if side not in SIDES:
             raise ValueError('invalid_arm')
         adapter = self.runtime.adapter
@@ -197,6 +201,7 @@ class CalibrationSession:
         for key, role in roles.items():
             cursor = start
             while True:
+                check_cancelled()
                 frame = owners[role].latest(after=cursor)
                 if frame.metadata['captured_s'] >= before.timestamp_s:
                     frames[key] = frame
@@ -207,11 +212,19 @@ class CalibrationSession:
         dq = np.stack([r.joint_velocities['primary'] for r in (before, after)])
         if not np.isfinite(np.r_[q0, q1, dq.ravel()]).all():
             raise ValueError('invalid_joint_feedback')
+        if auto_capture is not None:
+            trigger = np.asarray(auto_capture['trigger']['measured_joints'])
+            spread = np.ptp(np.stack([trigger, q0, q1]), axis=0)
+            if np.any(spread > auto_capture['config']['joint_range_rad']):
+                raise ValueError('auto_capture_pose_changed_after_trigger_no_sample_saved')
         sample = dict(id=uuid.uuid4().hex, side=side, q_rad=q1.tolist(), q_before_rad=q0.tolist(),
                       state_times_s=[before.timestamp_s, after.timestamp_s],
                       joint_velocity_rad_s=dq.tolist(), joint_delta_rad=(q1-q0).tolist(),
                       stationary_verified=False,
                       T_base_from_flange=after.end_effector_poses['primary'].as_matrix().tolist())
+        if auto_capture is not None:
+            from .runtime import public
+            sample['auto_capture'] = public(auto_capture)
         images = {}
         for key, frame in frames.items():
             rgb, _, k = rectify(frame)
@@ -224,13 +237,20 @@ class CalibrationSession:
                                captured_s=frame.metadata['captured_s'])
             images[filename] = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
         for filename, image in images.items():
+            check_cancelled()
             if not cv2.imwrite(str(self.folder / filename), image):
                 raise OSError('image_write_failed')
+        check_cancelled()
         write_json(self.folder / (sample['id'] + '.json'), sample)
         state['samples'].append(dict(id=sample['id'], side=side))
         state['report'] = None
         write_json(self.folder / 'session.json', state)
         return state
+
+    def capture_automatic(self, side, session_id, context, cancelled):
+        saved = self.capture(side, session_id, auto_capture=context, cancelled=cancelled)
+        return dict(sample_id=saved['samples'][-1]['id'], side=side,
+                    count=sum(s['side'] == side for s in saved['samples']))
 
     def calculate(self, session_id):
         state = self.checked(session_id)

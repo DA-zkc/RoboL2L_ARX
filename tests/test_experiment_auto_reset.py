@@ -269,7 +269,7 @@ class ResetTests(unittest.TestCase):
         audit.sample(self.runtime.get_robot_state())
         self.assertFalse(audit.result()['eligible'])
 
-    def test_arx_right_arm_motion_is_reported_without_project_threshold(self):
+    def test_arx_right_arm_out_and_back_requires_fresh_reset_authorization(self):
         from robol2l_deploy.contracts import RobotState, SynchronizedTrajectory
         pose = self.runtime.adapter.pose
         state = RobotState({'left': np.zeros(6), 'right': np.zeros(6)},
@@ -281,7 +281,8 @@ class ResetTests(unittest.TestCase):
         trajectory = SynchronizedTrajectory({'left': np.zeros((3, 6)), 'right': path}, .1,
             state.joint_names, 'mock', False, state, embodiment=state.embodiment)
         audit.event('trajectory_reference', {'trajectory': trajectory})
-        self.assertTrue(audit.result()['eligible'])
+        self.assertFalse(audit.result()['eligible'])
+        self.assertIn('joint_threshold_exceeded', audit.result()['blockers'])
         self.assertAlmostEqual(audit.result()['max_joint_travel_rad'], .2)
 
     def test_scene_changed_during_review_requires_human(self):
@@ -310,3 +311,89 @@ class ResetTests(unittest.TestCase):
         self.assertEqual(restored.snapshot()['status'], 'interrupted')
         self.assertIsNone(restored.thread)
         self.assertEqual(self.runtime.adapter.executions, 0)
+
+
+class ARXResetConsentTests(unittest.TestCase):
+    """Real experiment loop with a synthetic six-joint ARX identity; no SDK."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        adapter = MockAdapter(dof=6)
+        adapter.embodiment = 'arx_x5_2023'
+        self.runtime = StationRuntime(adapter, Path(self.tmp.name))
+        self.source = 'result = get_robot_state()'
+        self.label = 'synthetic_arx_reset_consent'
+        self.controller = ExperimentController(self.runtime, lambda: self)
+
+    def decide(self, messages):
+        return dict(kind='program', reason='software consent test', source=self.source)
+
+    def tearDown(self):
+        self.controller.stop.set()
+        if self.controller.thread:
+            self.controller.thread.join(20)
+        self.runtime.close()
+        self.tmp.cleanup()
+
+    def wait(self):
+        self.controller.thread.join(20)
+        self.assertFalse(self.controller.busy())
+        return self.controller.snapshot()
+
+    def start(self):
+        self.controller.start('Synthetic ARX task', 'Software only', True)
+        state = self.wait()
+        self.assertEqual(state['status'], 'waiting_reset', state.get('reason'))
+        self.assertEqual(state['attempts'], 1)
+        return state
+
+    def authorize(self):
+        state = self.controller.state
+        self.controller.authorize_reset(state['session_id'], True, expected_attempt=state['attempts'])
+        return self.wait()
+
+    def test_each_significant_attempt_requires_new_consent_even_after_returning_itself(self):
+        self.start()  # v00 does not move; its reset still needs the first consent.
+        self.source = ('move_to_joints([0.1, 0, 0, 0, 0, 0])\n'
+                       'result = move_to_joints([0, 0, 0, 0, 0, 0])')
+        for attempt in (2, 3):
+            state = self.authorize()
+            self.assertEqual(state['status'], 'waiting_reset')
+            self.assertEqual(state['attempts'], attempt)
+            self.assertIn('joint_threshold_exceeded', state['versions'][-1]['reset_motion']['blockers'])
+            np.testing.assert_allclose(self.runtime.adapter.q, 0)
+            kinds = [entry['kind'] for entry in state['interventions']]
+            self.assertEqual(kinds.count('human_authorized_reset'), attempt - 1)
+            self.assertEqual(kinds.count('arm_return_result'), attempt - 1)
+            self.assertNotIn('automatic_small_motion_reset', kinds)
+            self.assertFalse(self.runtime.allow_motion)
+
+    def test_below_threshold_motion_can_reuse_consent(self):
+        self.start()
+        self.source = 'result = move_to_joints([0.001, 0, 0, 0, 0, 0])'
+        state = self.authorize()
+        self.assertEqual(state['status'], 'exhausted')
+        self.assertEqual(state['attempts'], 8)
+        self.assertEqual(sum(i['kind'] == 'automatic_small_motion_reset' for i in state['interventions']), 6)
+        self.assertTrue(all(v['reset_motion']['eligible'] for v in state['versions']))
+
+    def test_review_time_joint_or_tcp_change_blocks_automatic_return(self):
+        from robol2l_deploy.contracts import Pose
+        self.start()
+        for joint, tcp in ((.03, 0.), (0., .006)):
+            with self.subTest(joint=joint, tcp=tcp):
+                self.runtime.adapter.q[:] = joint
+                self.runtime.adapter.pose = Pose([tcp, 0, .3], [1, 0, 0, 0], 'base')
+                self.assertFalse(self.controller._restore_initial(automatic=True))
+                self.assertEqual(self.controller.state['reason'], 'scene_changed_before_automatic_reset')
+                self.assertEqual(self.runtime.adapter.executions, 0)
+                self.assertFalse(self.runtime.allow_motion)
+
+    def test_threshold_boundary_is_inclusive_for_arx(self):
+        from robol2l_deploy.contracts import Pose
+        from robol2l_deploy.cap.reset import JOINT_THRESHOLD_RAD, TCP_THRESHOLD_M
+        initial = public(self.runtime.get_robot_state())
+        for joint, tcp in ((JOINT_THRESHOLD_RAD, 0.), (0., TCP_THRESHOLD_M)):
+            with self.subTest(joint=joint, tcp=tcp):
+                self.runtime.adapter.q[:] = joint
+                self.runtime.adapter.pose = Pose([tcp, 0, .3], [1, 0, 0, 0], 'base')
+                self.assertFalse(ResetMotionAudit(initial, self.runtime.get_robot_state()).result()['eligible'])

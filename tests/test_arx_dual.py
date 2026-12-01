@@ -168,8 +168,10 @@ class DualARXTests(unittest.TestCase):
         self.left.offline_joints = ['joint4']
         with self.assertRaises(ApiError) as caught:
             self.station.get_robot_state()
-        self.assertEqual(dict(caught.exception.details), dict(
-            arm='left', port='can1', fault='fixture fault', offline_joints=['joint4']))
+        expected = dict(arm='left', port='can1', fault='fixture fault', offline_joints=['joint4'])
+        self.assertEqual({k:caught.exception.details[k] for k in expected}, expected)
+        self.assertEqual(caught.exception.details['readable_arms'], ['right'])
+        self.assertEqual(caught.exception.details['per_arm']['left']['fault'], 'fixture fault')
         self.assertFalse(self.left.commands or self.right.commands)
 
     def test_encoder_only_single_and_pair(self):
@@ -215,6 +217,9 @@ class DualARXTests(unittest.TestCase):
         self.assertEqual(len(self.left.commands), 2)  # Original motion plus hold request.
 
     def test_experiment_repairs_after_reset_and_returns_both(self):
+        # The current return contract also restores recorded gripper targets.
+        self.station.unsupported_operations.difference_update({'set_gripper','set_grippers','open_gripper','close_gripper'})
+        for unit in self.station.arms.values(): unit.gripper = (0., 5.)
         def decide(messages):
             ctx = json.loads(messages[1]['content'][0]['text'])
             attempt = ctx['experiment']['attempts']
