@@ -84,6 +84,19 @@ class ManualTests(unittest.TestCase):
         self.rt.closed = False
         self.assertFalse(self.station.arms['right'].driver.arm.commands)
 
+    def test_old_teach_worker_does_not_overwrite_stop_or_manual_takeover(self):
+        with (patch('robol2l_deploy.arx_teach.authorize', self.authorize),
+              patch.object(self.station, 'teach_drag'), patch.object(self.station, 'teach_hold') as hold):
+            self.key.delay_s = 0
+            self.key.prepare('left', delayed=True)
+            self.wait_phase('drag')
+            self.rt._emergency_stopped = True
+            self.rt.paused = True
+            self.finish()
+            hold.assert_not_called()
+        self.assertEqual(self.key.phase, 'interrupted')
+        self.assertFalse(self.rt.faulted)
+
     def test_faulted_start_and_old_owner_reject_without_queued_work(self):
         self.rt.faulted = True
         with self.assertRaisesRegex(ValueError, 'faulted'):

@@ -341,10 +341,7 @@ class ARXResetConsentTests(unittest.TestCase):
 
     def start(self):
         self.controller.start('Synthetic ARX task', 'Software only', True)
-        state = self.wait()
-        self.assertEqual(state['status'], 'waiting_reset', state.get('reason'))
-        self.assertEqual(state['attempts'], 1)
-        return state
+        return self.wait()
 
     def authorize(self):
         state = self.controller.state
@@ -352,11 +349,10 @@ class ARXResetConsentTests(unittest.TestCase):
         return self.wait()
 
     def test_each_significant_attempt_requires_new_consent_even_after_returning_itself(self):
-        self.start()  # v00 does not move; its reset still needs the first consent.
         self.source = ('move_to_joints([0.1, 0, 0, 0, 0, 0])\n'
                        'result = move_to_joints([0, 0, 0, 0, 0, 0])')
-        for attempt in (2, 3):
-            state = self.authorize()
+        for attempt in (1, 2, 3):
+            state = self.start() if attempt == 1 else self.authorize()
             self.assertEqual(state['status'], 'waiting_reset')
             self.assertEqual(state['attempts'], attempt)
             self.assertIn('joint_threshold_exceeded', state['versions'][-1]['reset_motion']['blockers'])
@@ -367,24 +363,35 @@ class ARXResetConsentTests(unittest.TestCase):
             self.assertNotIn('automatic_small_motion_reset', kinds)
             self.assertFalse(self.runtime.allow_motion)
 
-    def test_below_threshold_motion_can_reuse_consent(self):
-        self.start()
+    def test_below_threshold_motion_can_reuse_start_consent(self):
         self.source = 'result = move_to_joints([0.001, 0, 0, 0, 0, 0])'
-        state = self.authorize()
+        state = self.start()
         self.assertEqual(state['status'], 'exhausted')
         self.assertEqual(state['attempts'], 8)
-        self.assertEqual(sum(i['kind'] == 'automatic_small_motion_reset' for i in state['interventions']), 6)
+        self.assertEqual(sum(i['kind'] == 'automatic_small_motion_reset' for i in state['interventions']), 7)
         self.assertTrue(all(v['reset_motion']['eligible'] for v in state['versions']))
 
     def test_review_time_joint_or_tcp_change_blocks_automatic_return(self):
         from robol2l_deploy.contracts import Pose
-        self.start()
+        original = self.decide
         for joint, tcp in ((.03, 0.), (0., .006)):
             with self.subTest(joint=joint, tcp=tcp):
-                self.runtime.adapter.q[:] = joint
-                self.runtime.adapter.pose = Pose([tcp, 0, .3], [1, 0, 0, 0], 'base')
-                self.assertFalse(self.controller._restore_initial(automatic=True))
-                self.assertEqual(self.controller.state['reason'], 'scene_changed_before_automatic_reset')
+                if self.controller.state:
+                    self.controller.state['status'] = 'stopped'
+                self.runtime.adapter.q[:] = 0
+                self.runtime.adapter.pose = Pose([0, 0, .3], [1, 0, 0, 0], 'base')
+                def review_change(messages):
+                    ctx = json.loads(messages[-1]['content'][0]['text'])['experiment']
+                    if ctx['phase'] == 'review':
+                        self.runtime.adapter.q[:] = joint
+                        self.runtime.adapter.pose = Pose([tcp, 0, .3], [1, 0, 0, 0], 'base')
+                    return original(messages)
+                with patch.object(self, 'decide', side_effect=review_change):
+                    state = self.start()
+                self.assertEqual(state['attempts'], 1)
+                self.assertEqual(state['status'], 'waiting_reset')
+                self.assertTrue(state['versions'][0]['reset_motion']['eligible'])
+                self.assertEqual(state['reason'], 'scene_changed_before_automatic_reset')
                 self.assertEqual(self.runtime.adapter.executions, 0)
                 self.assertFalse(self.runtime.allow_motion)
 

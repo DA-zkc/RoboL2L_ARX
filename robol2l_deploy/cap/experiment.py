@@ -35,7 +35,9 @@ fixed target captured their initial scene without returning. On subsequent retri
 the host returns the arms to the frozen reset target using Runtime after operator authorization,
 then observes and asks for the next program. For an attempt with verified negligible arm
 movement and no gripper command, the host may automatically return and continue
-under the operator's reset policy. Significant arm movement requires fresh operator
+under the operator's reset policy. For new ARX experiments, Start already enables
+this bounded automatic retry policy, including after a read-only first attempt.
+Significant arm movement requires fresh operator
 reset authorization for that attempt; an earlier reset authorization does not cover it.
 The host never restores props. For ARX, a return first moves the arms and then
 commands the saved normalized gripper openings. Gripper command completion is
@@ -140,6 +142,7 @@ class ExperimentController(ExperimentReplay):
         self.directory = Path(directory) if directory else runtime.directory / 'experiments'
         self.directory.mkdir(parents=True, exist_ok=True)
         self.skills = skills
+        self._record_reference_cache = {}
         from .initial_pose import FixedInitialPose
         self.fixed_initial_pose = FixedInitialPose(runtime, self.directory.parent / "fixed-initial-pose.json")
         self.lock = threading.RLock()
@@ -221,6 +224,7 @@ class ExperimentController(ExperimentReplay):
             result['maximum_attempts'] = self.maximum_attempts
             result['reset_authorization_supported'] = True
             result['gripper_reset_supported'] = self.is_arx
+            result['independent_reset_speed_supported'] = self.is_arx
             result['review_retry_supported'] = self._can_retry_review()
             result['version_replay_supported'] = True
             result['operator_summary_supported'] = True
@@ -326,7 +330,7 @@ class ExperimentController(ExperimentReplay):
         return observation, value
 
     def start(self, goal, criteria, confirmed, authorization='', task_metadata=None, speed_factor=None,
-              record_cameras=None):
+              record_cameras=None, reset_speed_multiplier=0.3):
         with self.lock:
             if self.busy() or self.active(): raise ValueError('experiment_already_active')
             if confirmed is not True: raise ValueError('experiment_confirmation_required')
@@ -353,10 +357,19 @@ class ExperimentController(ExperimentReplay):
                 recommended = speed * default
                 if not math.isfinite(recommended) or recommended <= 0:
                     raise ValueError('positive_finite_recommended_speed_required')
+                if (isinstance(reset_speed_multiplier, bool)
+                        or not isinstance(reset_speed_multiplier, (int, float))
+                        or not math.isfinite(reset_speed_multiplier) or reset_speed_multiplier <= 0):
+                    raise ValueError('positive_finite_return_speed_required')
+                reset_factor = reset_speed_multiplier * default
+                if not math.isfinite(reset_factor) or reset_factor <= 0:
+                    raise ValueError('positive_finite_return_speed_required')
                 # Freeze this experiment's baseline; old records retain their
                 # original absolute recommendation without being rescaled.
                 speed_fields = dict(speed_default_factor=float(default),
-                                    speed_recommendation_factor=float(recommended))
+                                    speed_recommendation_factor=float(recommended),
+                                    reset_speed_multiplier=float(reset_speed_multiplier),
+                                    reset_speed_factor=float(reset_factor))
             if getattr(model, 'label', '') == 'feedback_fixture_not_llm' and self.runtime.adapter.synthetic:
                 task_metadata = {'target_position_m': [0, 0, .31], 'gripper_position': .5}
             # Last, so a rejected model or form leaves the station exactly as it was.
@@ -364,7 +377,9 @@ class ExperimentController(ExperimentReplay):
             session = uuid4().hex
             self.folder = self.directory / session
             self.folder.mkdir()
+            from .record_summary import configured_references
             self.state = dict(session_id=session, status='capturing', goal=goal, criteria=criteria,
+                reference_material=configured_references(self.skills), maximum_attempts=self.maximum_attempts,
                 authorization=authorization or 'Human started and confirmed this experiment: ' + goal,
                 synthetic=self.runtime.adapter.synthetic, physical_task_success=False,
                 attempts=0, versions=[], history=[], events=[], pending=None, steps=[],
@@ -375,6 +390,12 @@ class ExperimentController(ExperimentReplay):
                 device_binding=self.runtime.adapter.device_binding(),
                 start_policy='return_then_capture' if fixed_pose else 'mock_capture_only',
                 model=getattr(model, 'settings', {'model': model.label}), task_metadata=task_metadata or {})
+            if self.is_arx:
+                # Start includes the existing bounded automatic-retry policy.
+                # Do not require a second click after a read-only first attempt.
+                from .reset import JOINT_THRESHOLD_RAD, TCP_THRESHOLD_M
+                self.state['reset_policy'] = dict(automatic_small_motion=True,
+                    joint_threshold_rad=JOINT_THRESHOLD_RAD, tcp_threshold_m=TCP_THRESHOLD_M)
             self.save('returning' if fixed_pose else 'capturing')
             for node in ('START', 'SETUP', 'CLICK'): self.step(node)
             def capture():
@@ -711,6 +732,19 @@ class ExperimentController(ExperimentReplay):
             self.save('paused'); return
         self._handle(value, 'review')
 
+    def _archive_summary(self, value, folder):
+        from .record_summary import archived_references, summarize_record
+        files = sorted((folder / 'model-requests').glob('*.json'))
+        signature = (json.dumps(value.get('reference_material'), sort_keys=True),
+                     tuple((v.get('version'), v.get('outcome'), bool(v.get('post'))) for v in value.get('versions', [])),
+                     tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in files))
+        key = str(folder)
+        cached = self._record_reference_cache.get(key)
+        if cached is None or cached[0] != signature:
+            cached = (signature, archived_references(value, folder))
+            self._record_reference_cache[key] = cached
+        return summarize_record(value, cached[1])
+
     def records(self):
         """Summaries of every stored experiment, newest first, for the console list."""
         rows = []
@@ -726,6 +760,7 @@ class ExperimentController(ExperimentReplay):
                 operator_summary=value.get('operator_summary', ''),
                 operator_summary_updated_s=value.get('operator_summary_updated_s'),
                 attempts=value.get('attempts', 0), versions=len(versions),
+                record_summary=self._archive_summary(value, path.parent),
                 synthetic=value.get('synthetic'), outcome=value.get('outcome'),
                 physical_task_success=value.get('physical_task_success', False),
                 succeeded=any(v.get('outcome') == 'task_complete' for v in versions),
@@ -909,7 +944,7 @@ class ExperimentController(ExperimentReplay):
     def _return_speed_options(self):
         if not self.is_arx:
             return {}
-        factor = self.state.get('speed_recommendation_factor')
+        factor = self.state.get('reset_speed_factor', self.state.get('speed_recommendation_factor'))
         if factor is None:
             # Older experiments have no frozen baseline. Apply the user's
             # reset rule without rewriting their historical model advice.

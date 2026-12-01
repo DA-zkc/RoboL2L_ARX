@@ -192,10 +192,17 @@ class TeachKey:
                         with self.lock:
                             self.phase = 'locking'
                         rt.event('teach_hold_requested', arm=side, reason=self.exit_reason)
-                        receipt = rt.adapter.teach_hold(side)
-                        rt.event('teach_held', arm=side, receipt=receipt)
-                        with self.lock:
-                            self.receipt, self.phase = receipt, 'held'
+                        if rt.emergency_stopped:
+                            # Stop already owns the native hold; its dedicated
+                            # human override may now be guiding this same arm.
+                            # An old teaching worker must not overwrite it.
+                            with self.lock:
+                                self.receipt, self.phase = rt.stop_receipt, 'interrupted'
+                        else:
+                            receipt = rt.adapter.teach_hold(side)
+                            rt.event('teach_held', arm=side, receipt=receipt)
+                            with self.lock:
+                                self.receipt, self.phase = receipt, 'held'
                     if trigger is not None and not self._cancelled():
                         with self.lock:
                             self.phase = 'capturing'
@@ -213,14 +220,14 @@ class TeachKey:
         except Exception as error:
             with self.lock:
                 self.error_details = dict(getattr(error,'details',{}))
-                if self.phase == 'locking':
+                if self.phase == 'locking' and not rt.emergency_stopped:
                     rt.teach_fault = None if rt.faulted else teaching_fault(side, str(error))
                     rt.faulted = True
                     rt.event('outcome_unknown', operation='teach_hold', arm=side,
                              error=str(error), details=self.error_details)
                 if self.phase in ('pressed', 'countdown'):
                     rt.event('teach_start_failed', arm=side, error=str(error), details=self.error_details)
-                self.phase, self.error = 'error', str(error)
+                self.phase, self.error = ('interrupted' if rt.emergency_stopped else 'error'), str(error)
         finally:
             with self.lock:
                 self.token = None

@@ -6,7 +6,7 @@ Native trajectory limits still apply; accepted targets do not prove standstill.
 import numpy as np
 
 
-def hold_current(unit):
+def hold_current(unit, *, include_gripper=True):
     from .arx import JOINT_NAMES
     row = dict(hold_verified=False, physical_arrival_verified=False,
                joint_request_accepted=False, gripper_request_accepted=False)
@@ -30,6 +30,8 @@ def hold_current(unit):
                 positions=target, joint_names=JOINT_NAMES, duration=0.))
         except Exception as error:
             row['joint_error'] = str(error)
+        if not include_gripper:
+            return row
         # Independently cancel an outstanding gripper target. Do not open it.
         try:
             measured = float(arm.get_gripper_pos())

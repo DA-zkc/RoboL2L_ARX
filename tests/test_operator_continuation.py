@@ -103,6 +103,8 @@ class OperatorContinuationTests(unittest.TestCase):
         self.assertFalse(self.runtime.allow_motion)
 
     def test_legacy_confirm_reset_also_records_explicit_continue(self):
+        # Legacy experiments predate the automatic retry policy now set by Start.
+        self.controller.state.pop('reset_policy', None)
         self.model.decide.side_effect = [PROGRAM, dict(kind='finish', reason='Mock completion')]
         self.controller.confirm_reset(self.controller.state['session_id'], True, 'Continue', 1)
         self.wait()

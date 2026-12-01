@@ -340,9 +340,38 @@ class StationRuntime:
         return self._emergency_stopped or bool(getattr(self.adapter, 'emergency_stopped', False))
 
     def emergency_status(self):
+        owner = getattr(self.adapter, 'owner_client', None)
+        manual = dict(getattr(owner, 'manual_override', {'version': 0}))
+        # Let the native RPC deadline expire before the browser gives up on a
+        # queued manual request. Already-submitted native calls remain unknown.
+        manual['request_timeout_s'] = getattr(getattr(owner, 'budgets', None), 'owner_rpc_s', 10.) + 5.
         return public(dict(supported=bool(getattr(self.adapter, 'supports_emergency_stop', False)),
                     latched=self.emergency_stopped, receipt=self.stop_receipt or
-                    getattr(getattr(self.adapter, 'owner_client', None), 'stop_receipt', None)))
+                    getattr(getattr(self.adapter, 'owner_client', None), 'stop_receipt', None),
+                    manual_override=manual))
+
+    def operator_manual(self, **request):
+        """HTTP-only human takeover. Never exposed through the generated CaP API."""
+        owner = getattr(self.adapter, 'owner_client', None)
+        if not owner or getattr(owner, 'manual_override', {}).get('version', 0) < 1:
+            raise ValueError('manual_override_requires_owner_maintenance_update')
+        if self.closed:
+            raise ValueError('station_closed')
+        if not self.emergency_stopped:
+            raise ValueError('manual_override_requires_software_stop')
+        if request.get('expected_stop_id') != (self.emergency_status().get('receipt') or {}).get('request_id'):
+            raise ValueError('manual_stop_changed_refresh_required')
+        # No normal lease or stop-request lock: even a delayed manual RPC must
+        # not hold up submission of another Stop. Owner atomically validates
+        # the exact latch ID and serializes the short native writes with Stop.
+        result = owner.call('operator_manual', **request)
+        self.paused = True
+        self.allow_motion = False
+        self._signal_abort()
+        if self.physical_session:
+            self.physical_session.active = False
+        self.event('operator_manual_override', request=request, receipt=result['receipt'])
+        return public(dict(self.emergency_status(), manual_receipt=result['receipt']))
 
     def emergency_stop(self):
         # No runtime lease, program lock, model wait or disk IO before signalling.

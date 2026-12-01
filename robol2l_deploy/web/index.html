@@ -12,7 +12,7 @@
 </div></details></nav>
 <main><h1 id="page-title" hidden>控制面板</h1>
 <div id="simulation-banner" class="simulation-banner" hidden>软件模拟：不会连接或移动真实机器人。<small>Software simulation — no physical devices.</small><a id="real-link" href="http://127.0.0.1:8770">连接我的 FR3 / Connect my FR3 ↗</a></div>
-<div class="status-strip"><span id="status">正在连接 / Connecting…</span><div><button id="connect">重新连接 / Reconnect</button><button id="pause">暂停 / Pause</button><button id="resume" hidden>继续 / Continue</button><button id="disconnect-top">结束会话 / End session</button><button id="disarm" hidden>禁用运动 / Disable motion</button></div></div>
+<div class="status-strip"><span id="status">正在连接 / Connecting…</span><div><button id="connect">重新连接 / Reconnect</button><button id="pause">暂停 / Pause</button><button id="resume" hidden>恢复操作按钮 / Enable controls</button><button id="disconnect-top">结束会话 / End session</button><button id="disarm" hidden>禁用运动 / Disable motion</button></div></div>
 <div id="notice" role="status" hidden></div><div id="action-result" role="status" class="action-result" hidden></div>
 <section class="page-panel" id="observe-panel">
 <section id="endpoint-feedback" class="card" hidden><h2 id="endpoint-title">终点偏差 / Endpoint deviation</h2><strong id="endpoint-summary"></strong><p id="endpoint-delta"></p><p id="endpoint-next"></p><details><summary>各关节偏差与精度阈值 / Joint errors & tolerance</summary><pre id="endpoint-joints"></pre></details></section>
@@ -21,9 +21,10 @@
 
 
 
-<div class="control-primary-grid"><section class="card" data-manual-positioning hidden></section><section class="card" id="gripper-release"><h2>松开夹爪 <small>Open gripper</small></h2>
+<div class="control-primary-grid"><section class="card" data-manual-positioning data-gripper-controls="gripper-release" hidden></section><section class="card" id="gripper-release"><h4>松开夹爪 <small>Open gripper</small></h4>
 
 <div class="actions"><button type="button" class="primary" data-release-arm="left" disabled>松开左爪 / Open left</button><button type="button" class="primary" data-release-arm="right" disabled>松开右爪 / Open right</button></div>
+<p data-device-fault-hint hidden>设备故障锁定，左右松爪暂不可用。<a href="#device-health" data-device-fault-link>查看原因并恢复 / Review fault &amp; recover</a></p>
 <p id="gripper-release-feedback" role="status"></p></section></div></section>
 <div class="control-grid" id="single-controls">
 <article class="card"><h2>移动机械臂 <small>Move robot</small></h2><p>相对当前位置，单位 mm。 / Offset from current position, in mm.</p>
@@ -95,31 +96,33 @@
     <div id="exp-flow-trail" class="exp-flow-trail" aria-label="最近经过的步骤 / Recent steps"></div>
     <div id="exp-flow" class="exp-flow" role="img" aria-label="实验流程图 / Experiment flow diagram"></div>
     <p class="exp-legend"><span class="exp-key exp-key-human"></span>需要你动手 / Your turn<span class="exp-key exp-key-machine"></span>机器在做 / Machine<span class="exp-key exp-key-done"></span>已走过 / Done</p>
-  </figure></aside><div class="exp-workspace" id="exp-editor" tabindex="0" aria-label="实验操作区 / Experiment controls"><div class="exp-workspace-heading"><div><span class="eyebrow">WORKSPACE</span><h2>双臂实验 <small>Dual-arm experiment</small></h2></div><nav class="exp-quick-nav" aria-label="操作区导航"><a href="#exp-start-card">任务<small>Task</small></a><a href="#exp-reset-card">下一版<small>Next</small></a><a href="#exp-manual-positioning">摆位<small>Position</small></a><a href="#exp-settings">API 测试<small>API test</small></a><a href="#exp-more">更多<small>More</small></a></nav></div><article class="card" id="exp-start-card"><div class="section-heading"><h3>开始实验 <small>Start experiment</small></h3><span class="exp-section-number">01</span></div><div class="exp-task-presets"><details id="exp-preset-box" class="exp-preset-box"><summary>从常用任务载入 <span id="exp-preset-count" class="badge"></span></summary>
+  </figure></aside><div class="exp-workspace" id="exp-editor" tabindex="0" aria-label="实验操作区 / Experiment controls"><div class="exp-workspace-heading"><div><span class="eyebrow">WORKSPACE</span><h2>双臂实验 <small>Dual-arm experiment</small></h2></div><nav class="exp-quick-nav" aria-label="操作区导航"><a href="#exp-start-card">任务<small>Task</small></a><a href="#exp-meta-attach">Meta<small>参考资料</small></a><a href="#exp-reset-card">下一版<small>Next</small></a><a href="#exp-manual-positioning">摆位<small>Position</small></a><a href="#exp-settings">API 测试<small>API test</small></a><a href="#exp-more">更多<small>More</small></a></nav></div><article class="card" id="exp-start-card"><div class="section-heading"><h3>开始实验 <small>Start experiment</small></h3><span class="exp-section-number">01</span></div><div class="exp-task-presets"><details id="exp-preset-box" class="exp-preset-box"><summary>从常用任务载入 <span id="exp-preset-count" class="badge"></span></summary>
 <input id="exp-preset-search" placeholder="按名称搜索 / Search by name" autocomplete="off">
 <div id="exp-preset-list" class="exp-preset-list"></div>
 </details><details class="exp-save-case"><summary>把当前内容存为常用任务 / Save this as a case</summary>
 <div class="exp-preset-save"><label>名称 / Name<input id="exp-preset-name" maxlength="120" placeholder="给这个任务起个名字 / Name this case"></label>
 <button id="exp-preset-save" class="quiet">保存 / Save</button></div>
 <p id="exp-preset-state" class="exp-preset-state"></p>
-</details></div><div class="exp-task-fields"><label>1 · 任务目标 / Task goal<textarea id="exp-goal" rows="3" placeholder="例如：把绿色方块放进盘子 / Place the green cube inside the plate"></textarea></label><label>2 · 完成条件 / Completion criteria<textarea id="exp-criteria" rows="2" placeholder="描述可观察的完成现象 / Describe observable completion"></textarea></label></div><details class="exp-inline-options"><summary>参考资料、速度与录像 <small>References, speed &amp; video</small></summary><div class="exp-attach">
-<span class="exp-attach-label">3 · 参考资料（可选） / Reference material (optional)</span>
-<p>可逐个或分批添加 .md，后选的文件会追加到清单，也可拖入多个文件。或单独选择一个 ZIP。资料作为每轮模型参考；.md 单文件最大 256 KiB、每批最大 24 MiB，ZIP 最大 8 MiB。模型每轮最多读取 60 KiB，超出会标注截断。<br>Add .md files one at a time, in batches, or by drag and drop. Each batch is appended. Alternatively, choose one ZIP. Markdown: 256 KiB per file, 24 MiB per batch; ZIP: 8 MiB. Reference context: up to 60 KiB per turn, with truncation reported.</p>
+</details></div><div class="exp-task-fields"><label>1 · 任务目标 / Task goal<textarea id="exp-goal" rows="3" placeholder="例如：把绿色方块放进盘子 / Place the green cube inside the plate"></textarea></label><label>2 · 完成条件 / Completion criteria<textarea id="exp-criteria" rows="2" placeholder="描述可观察的完成现象 / Describe observable completion"></textarea></label></div><div class="exp-attach" id="exp-meta-attach">
+<span class="exp-attach-label">3 · 添加 Meta / 参考资料（可选） <small>Add Meta / references (optional)</small></span>
+<p>拖入 .md 文件或一个 .zip；可分批添加 Markdown。开始实验或保存常用任务时保存。<br>Drop Markdown files or one ZIP. Saved on Start or Save case.</p>
 <div class="exp-attach-row">
-<div id="exp-skills-drop" class="exp-reference-drop"><button id="exp-skills-choose" type="button">添加文件 / Add files</button><span>也可拖入 .md 文件<br><small>Drop Markdown files here</small></span></div>
+<div id="exp-skills-drop" class="exp-reference-drop"><button id="exp-skills-choose" type="button">选择 .md / .zip</button><span>拖动 .md 文件或一个 .zip 到这里<br><small>Drop Markdown files or one ZIP here</small></span></div>
 <select id="exp-skills-pick"></select>
 </div>
 <input id="exp-skills-file" type="file" accept=".md,.zip,text/markdown,application/zip" multiple hidden>
 <div id="exp-skills-preview" class="exp-skills-preview"></div>
-</div><p class="exp-speed-note">取值 0 &lt; s ≤ 1；1 为默认速度，越小越慢。 / Range: 0 &lt; s ≤ 1; 1 = default speed; smaller is slower.</p><div class="exp-attach">
+<details class="exp-inline-options"><summary>格式与容量说明 <small>Formats &amp; limits</small></summary><p>可逐个或分批添加 .md，后选的文件会追加到清单，也可拖入多个文件。或单独选择一个 ZIP。资料作为每轮模型参考；.md 单文件最大 256 KiB、每批最大 24 MiB，ZIP 最大 8 MiB。模型每轮最多读取 60 KiB，超出会标注截断。<br>Add .md files one at a time, in batches, or by drag and drop. Each batch is appended. Alternatively, choose one ZIP. Markdown: 256 KiB per file, 24 MiB per batch; ZIP: 8 MiB. Reference context: up to 60 KiB per turn, with truncation reported.</p></details>
+</div><details class="exp-inline-options"><summary>速度与录像 <small>Speed &amp; video</small></summary><label id="exp-reset-speed-field">复位速度系数 / Reset speed multiplier<input id="exp-reset-speed" type="number" min="0" step="any" value="0.3"></label><p id="exp-reset-speed-note">复位默认 0.3 × 默认运动倍率；新实验开始时冻结，用于首轮回位、后续复位和版本重跑。<br>Default reset: 0.3 × configured speed; frozen at Start for initial return, retries and replays.</p><p class="exp-speed-note">取值 0 &lt; s ≤ 1；1 为默认速度，越小越慢。 / Range: 0 &lt; s ≤ 1; 1 = default speed; smaller is slower.</p><div class="exp-attach">
 <span class="exp-attach-label">5 · 录像（可选） / Record video (optional)</span>
 <p>勾选的相机会在每一版执行期间录制 RGB，存进该版记录。录像只采样现有画面，不影响采集或动作。<br>Checked cameras record RGB while each version executes, stored with that version. Recording only samples the existing stream; it never affects capture or motion.</p>
 <div id="exp-record-cameras" class="exp-record-cameras"></div>
-</div><label><span id="exp-speed-label">4 · 推荐运行速度 / Recommended speed factor</span><input id="exp-speed" type="number" min="0.01" max="1" step="0.01" value="0.05"></label><p>请整理道具与夹爪，确认回位路径畅通。点击一次即授权：双臂回到固定目标 → 恢复夹爪开度 → 指令成功后记录关节、夹爪状态与图像 → 生成并执行第一版，无第二次确认。复位或采集失败则停止，不进入第一版。真实设备须先保存固定姿态。<br>Prepare props and grippers and clear the return path. One click authorizes arm return, saved gripper opening commands, initial-state capture, then generation and execution. Return or capture failure stops before the first program. Save a fixed pose before starting physical experiments.</p></details><div class="actions exp-task-actions"><button id="exp-start" class="primary">开始实验（复位并记录初态） / Start, reset &amp; capture</button><button id="exp-pause">暂停下一次派发 / Pause dispatch</button><button id="exp-end">结束实验 / End experiment</button></div><p class="exp-brief">一次点击：臂爪复位 → 记录初态 → 生成并执行首版。<small>Reset, capture the initial scene, then generate and execute.</small></p></article><article class="card" id="exp-summary-card" hidden><h3>本次实验总结 <small>Experiment summary</small></h3><p>实验已结束。用一句话记录本次结果和复现要点，保存后会直接显示在历史列表中。<br>This run has ended. Save a short result and reproduction note for the history list.</p><div id="exp-summary-editor"></div><a href="#exp-records-card">查找历史实验 / Find past experiments</a></article><article class="card" id="exp-reset-card"><h3>复位与下一版 <small>Reset & next version</small></h3><p class="exp-reset-authorization">整理物品后，可仅复位并等待，或复位后继续下一版。<small>Restore the scene, then reset only or reset and continue.</small></p>
+</div><label><span id="exp-speed-label">4 · 推荐运行速度 / Recommended speed factor</span><input id="exp-speed" type="number" min="0.01" max="1" step="0.01" value="0.05"></label><p>请整理道具与夹爪，确认回位路径畅通。点击一次即授权：双臂回到固定目标 → 恢复夹爪开度 → 指令成功后记录关节、夹爪状态与图像 → 生成并执行第一版，无第二次确认。复位或采集失败则停止，不进入第一版。真实设备须先保存固定姿态。<br>Prepare props and grippers and clear the return path. One click authorizes arm return, saved gripper opening commands, initial-state capture, then generation and execution. Return or capture failure stops before the first program. Save a fixed pose before starting physical experiments.</p></details><div class="actions exp-task-actions"><button id="exp-start" class="primary">开始实验（复位并记录初态） / Start, reset &amp; capture</button><button id="exp-pause">暂停下一次派发 / Pause dispatch</button><button id="exp-end">结束实验 / End experiment</button></div><p class="exp-brief">一次点击：臂爪复位 → 记录初态 → 生成并执行首版。<small>Reset, capture the initial scene, then generate and execute.</small></p></article><article class="card" id="exp-summary-card" hidden><h3><span id="exp-summary-title">本次实验总结</span> <small id="exp-summary-title-en">Experiment summary</small></h3><p>实验已结束。用一句话记录本次结果和复现要点，保存后会直接显示在历史列表中。<br>This run has ended. Save a short result and reproduction note for the history list.</p><div id="exp-summary-editor"></div><a href="#exp-records-card">查找历史实验 / Find past experiments</a></article><article class="card" id="exp-reset-card"><h3>复位与下一版 <small>Reset & next version</small></h3>
 <div id="exp-review-retry-controls" hidden><p>模型复盘失败可单独重试；不复位、不执行程序、不增加实验次数。<br>Retry model review only, without returning the arms, executing code or consuming an attempt.</p><button id="exp-retry-review" class="primary">仅重试复盘 / Retry review only</button></div>
 
 
 <div class="actions"><button type="button" class="primary" data-release-arm="left" data-release-feedback="exp-reset-gripper-feedback" disabled>松开左爪 / Open left</button><button type="button" class="primary" data-release-arm="right" data-release-feedback="exp-reset-gripper-feedback" disabled>松开右爪 / Open right</button></div>
+<p data-device-fault-hint hidden>设备故障锁定，左右松爪暂不可用。<a href="#device-health" data-device-fault-link>查看原因并恢复 / Review fault &amp; recover</a></p>
 <p id="exp-reset-gripper-feedback" role="status"></p>
 <div class="actions"><button id="exp-unlock">恢复控制器故障 / Recover controller fault</button></div>
 
@@ -138,7 +141,7 @@
 <p id="exp-gripper-reset-loading">夹爪复位功能等待后台加载；当前旧后台仍只复位机械臂。 / Gripper reset awaits backend reload; the old backend returns arms only.</p>
 <div class="actions"><button type="button" id="exp-fixed-save">将当前位置设为固定初始姿态 / Save current pose</button>
 <button type="button" id="exp-fixed-return">返回固定初始姿态 / Return to fixed pose</button></div>
-<p>保存只读取双臂位置与夹爪开度。开始实验会自动回到此目标，使用上方输入系数 × 默认运动倍率，再记录初态。单独返回按钮仅用于摆位，不开始实验；双臂回位后恢复保存的左右夹爪开度。新实验冻结此目标，重新保存不改变旧实验。<br>Save records the arm pose and gripper openings. Start returns at input multiplier × default speed, then captures the initial state. The separate Return button only positions the arms. After arm return, both saved gripper openings are commanded; existing runs retain their target.</p>
+<p>保存只读取双臂位置与夹爪开度。开始实验会自动回到此目标，使用上方复位速度系数 × 默认运动倍率，再记录初态。单独返回按钮仅用于摆位，不开始实验；双臂回位后恢复保存的左右夹爪开度。新实验冻结此目标，重新保存不改变旧实验。<br>Save records the arm pose and gripper openings. Start returns at reset multiplier × default speed, then captures the initial state. The separate Return button only positions the arms. After arm return, both saved gripper openings are commanded; existing runs retain their target.</p>
 <p id="exp-fixed-return-result" role="status"></p>
 </div></details><details class="card exp-fold" id="exp-prompt-card"><summary><span>发给 Agent 的内容<small>Agent input</small></span></summary><div class="exp-fold-body"><div class="section-heading"><div><p>任务目标、完成条件和技能库是这条消息里的填空；其余是机器生成的上下文。<br>Goal, criteria and the skill library are the blanks you fill in this message; the rest is machine-generated context.</p></div><button id="exp-prompt-refresh">读取当前内容 / Load current payload</button></div>
 <div id="exp-prompt-summary" class="exp-prompt-summary">实验开始后可读取。<br>Available once an experiment has started.</div>
@@ -198,7 +201,7 @@
   </article><article class="card exp-version-panel" id="exp-versions-card"><div class="exp-monitor-heading exp-version-heading"><h3>版本记录 <small>Version records</small></h3><span id="exp-version-count" class="badge">0</span></div><div class="exp-version-list" tabindex="0" role="region" aria-label="版本列表 / Version list">
 <p id="exp-versions-empty">开始实验后，每一版的分析、程序和执行轨迹都会出现在这里。<br>After starting, every version’s analysis, program and execution trace appears here.</p>
 <div id="exp-versions" class="exp-versions"></div></div></article><article class="card exp-machine-status exp-monitor-device" id="exp-machine-status" aria-live="polite">
-<h3>机器状态 <small>Machine status</small></h3>
+<h3>连接与配置 <small>Connection &amp; settings</small></h3>
 <dl class="exp-status-grid">
 <div><dt>设备连接 / Connection</dt><dd id="exp-machine-connection">读取中 / Loading</dd></div>
 <div><dt>故障闭锁 / Fault lock</dt><dd id="exp-machine-fault">读取中 / Loading</dd></div>
@@ -206,7 +209,7 @@
 <div><dt>模型保存 / Model settings</dt><dd id="exp-machine-settings">读取中 / Loading</dd></div>
 </dl>
 <p id="exp-machine-error" hidden></p>
-<div class="actions"></div>
+<div id="exp-device-health"></div><div id="exp-stop-recovery"></div>
 <p>暂停是派发边界，不是急停。重启只加载记录，不续跑。<br>Pause is a dispatch boundary, not an emergency stop. Restart loads records only and never resumes.</p></article></aside></div>
 </section>
 <section class="page-panel" id="evidence-panel" hidden>

@@ -719,8 +719,14 @@ function updateHandControls() {
   const blocked = busy || caps?.paused || caps?.closed;
   for (const button of document.querySelectorAll('[data-release-arm]')) {
     const calibrated = caps?.calibrated_grippers?.includes(button.dataset.releaseArm);
+    const takeover = caps?.software_stop?.latched && caps.software_stop.manual_override?.version >= 1;
+    if (takeover) {
+      button.disabled = !sessionId || !calibrated;
+      button.title = '人工松爪：保留停止锁定，手动摆位中也可使用 / Manual open; automatic motion stays locked';
+      continue;
+    }
     button.disabled = blocked || caps?.faulted || !calibrated;
-    button.title = calibrated ? '' : '该侧夹爪尚未标定 / This gripper is not calibrated';
+    button.title = caps?.faulted ? '设备故障锁定：请在故障卡片查看原因并恢复 / Device fault: review and recover above' : !calibrated ? '该侧夹爪尚未标定 / This gripper is not calibrated' : blocked ? '当前忙碌、暂停或连接不可用 / Busy, paused or disconnected' : '';
   }
   handSide.disabled = busy;
   handSlider.disabled = blocked || caps.faulted;
@@ -788,6 +794,10 @@ for (const button of document.querySelectorAll('[data-release-arm]')) {
   button.addEventListener('click', async () => {
     if (button.disabled) return;
     const arm = button.dataset.releaseArm;
+    if (state?.capabilities?.software_stop?.latched && state.capabilities.software_stop.manual_override?.version >= 1) {
+      await window.robotManualOverride('open_gripper', arm);
+      return;
+    }
     const label = arm === 'left' ? '左爪 / Left gripper' : '右爪 / Right gripper';
     const feedback = $(button.dataset.releaseFeedback || 'gripper-release-feedback');
     handBusy = true;
@@ -797,10 +807,10 @@ for (const button of document.querySelectorAll('[data-release-arm]')) {
     try {
       const reply = await call('open_gripper', {arm});
       const receipt = reply.value.diagnostics?.grippers?.[arm];
-      if (!receipt?.target_reached || !Number.isFinite(receipt.measured_rad)) {
-        throw Error('未确认夹爪到达开位，请查看反馈 / Open position was not verified; inspect feedback');
+      if (!reply.value.ok || !receipt || !Number.isFinite(receipt.measured_rad)) {
+        throw Error('松爪请求未成功或缺少反馈，请查看记录 / Open request failed or feedback is missing; inspect the record');
       }
-      feedback.textContent = label + ' · 已到开位 / Open position reached · ' +
+      feedback.textContent = label + ' · 松爪指令已完成返回；请检查实际开度 / Open command returned; check the physical opening · ' +
         receipt.measured_rad.toFixed(3) + ' rad';
     } catch (error) {
       renderError(feedback, error, label + ' · ' + errorText(error));

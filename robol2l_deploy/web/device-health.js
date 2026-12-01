@@ -1,33 +1,55 @@
 'use strict';
 (() => {
+  // Compact fault handling, with a small global alert outside hidden tabs.
   const panel = document.createElement('section');
   panel.id = 'device-health';
-  panel.setAttribute('aria-label', '设备监控与恢复 / Device health and recovery');
-  panel.innerHTML = `<details id="device-health-details"><summary><strong>设备监控 / Device health</strong> <span id="device-health-summary" role="status">正在读取</span></summary>
-    <div class="health-content"><p id="device-health-warning" role="alert"></p><div id="device-health-devices"></div>
+  panel.hidden = true;
+  panel.setAttribute('aria-label', '故障与恢复 / Faults & recovery');
+  panel.innerHTML = `<details id="device-health-drawer"><summary id="device-health-compact">故障与恢复 / Faults &amp; recovery</summary><div class="health-heading"><h2 id="device-health-summary">故障与恢复 / Faults & recovery</h2><button id="device-health-dismiss" type="button" hidden>收起 / Dismiss</button></div>
+    <p id="device-health-warning" role="alert"></p><ul id="device-health-devices"></ul>
+    <p id="device-health-impact"></p><p id="device-health-plan"></p>
     <p id="device-health-operation"></p><p id="device-health-recovery" role="status"></p>
-    <div class="health-actions"><button id="device-health-cancel" type="button">取消当前等待 / Cancel operation</button><button id="device-health-recover" type="button" disabled>检查并恢复 / Check and recover</button></div>
-    <div id="device-health-confirmations" hidden><label id="device-health-support-row" hidden><input id="device-health-support" type="checkbox"> 双臂已放稳并有实物支撑，允许恢复当前位置保持及必要的控制器重启 / Both arms supported; allow recovery</label>
-    <label id="device-health-inspection-row" hidden><input id="device-health-inspection" type="checkbox"> 已检查中断动作的实际结果 / Interrupted motion inspected</label>
-    <button id="device-health-confirm" type="button">确认并恢复 / Confirm recovery</button></div>
-    <small>恢复保留实验记录，不自动复位、不续跑。温度为 SDK 原始读数；预警采用本次故障前读数推定的现场经验值，不是厂家保护或安全重启温度。自动停靠路线尚未确认。 / Empirical early warnings are not manufacturer limits. Automatic parking is not configured.</small></div></details><a id="device-health-alert" href="#device-health" role="alert" hidden></a>`;
-  document.body.prepend(panel);
+    <div id="device-health-confirmations" hidden>
+      <label id="device-health-support-row" hidden><input id="device-health-support" type="checkbox"> 双臂已放稳并有实物支撑，允许恢复当前位置保持及必要的控制器重启 / Both arms supported; allow recovery</label>
+      <label id="device-health-inspection-row" hidden><input id="device-health-inspection" type="checkbox"> 已检查双臂和夹持物，确认中断动作的实际结果，现场安全 / Interrupted motion inspected; site safe</label>
+    </div>
+    <div class="health-actions"><button id="device-health-cancel" type="button" hidden>取消当前等待 / Cancel operation</button><button id="device-health-recover" type="button" disabled>恢复设备 / Recover devices</button></div>
+    <details id="device-health-details"><summary>原始故障记录 / Error details</summary><pre id="device-health-raw"></pre></details>
+    <small>恢复不会自动松爪、复位或续跑。完成后由你选择下一步。 / Recovery does not open grippers, reset or resume the experiment.</small></details>`;
+  const host = document.getElementById('exp-device-health');
+  if (host) host.append(panel); else (document.querySelector('#software-stop-viewport main') || document.body).prepend(panel);
   const el = id => document.getElementById('device-health-' + id);
-  let session = '', latest = null, recovery = {status:'idle'}, busy = false, polling = false, epoch = 0;
-  let supportRequired = false, inspectionRequired = false, criticalUnconfirmed = false;
-  const names = {left:'左臂', right:'右臂', global:'全局相机', left_wrist:'左腕相机', right_wrist:'右腕相机'};
-  const steps = {checking:'正在检查设备', preserving_interruption:'保存中断记录', restarting_controllers:'正在重启双臂控制器',
-    reconnecting_console:'正在重连控制台', stopping_supported_controllers:'正在关闭已支撑的控制器', restoring_can:'正在恢复 CAN 连接', can_restored:'CAN 连接已恢复',
-    waiting_for_startup:'等待启动读取', restoring_devices:'恢复设备并验证新数据', ready:'恢复完成，可由你重新运行',
-    support_required:'需要确认双臂有实物支撑', inspection_required:'需要检查中断动作', failed:'恢复未完成'};
-  const errors = {inspect_interrupted_motion_result:'请检查中断动作的实际结果', confirm_both_arms_physically_supported:'请先可靠支撑双臂',
-    fixed_can_recovery_service_not_installed:'CAN 恢复服务尚未安装，本次没有停止控制器',
-    cancel_active_operation_before_recovery:'请先取消当前任务，等待退出后再恢复',
-    native_health_unavailable_inspect_owner_before_recovery:'控制器健康数据不可用；请检查控制器连接',
-    camera_frame_timeout:'相机超时，未取得新画面', camera_capture_failed:'相机采集失败', camera_disconnected:'相机已断开'};
-  const errorText = error => !error ? '' : typeof error === 'string' ? (errors[error] || error) : error.message_zh || errors[error.message] || error.message || JSON.stringify(error);
+  const alert = document.createElement('a');
+  alert.id = 'device-health-alert'; alert.href = '#device-health'; alert.hidden = true;
+  alert.setAttribute('role', 'alert'); document.body.append(alert);
+  function focusPanel(event) {
+    event?.preventDefault();
+    if (host) document.querySelector('[data-panel="experiment-panel"]')?.click();
+    el('drawer').open = true;
+    panel.scrollIntoView({block:'nearest', behavior:'smooth'});
+  }
+  alert.addEventListener('click', focusPanel);
+  document.querySelectorAll('[data-device-fault-link]').forEach(link => link.addEventListener('click', focusPanel));
+  const names = {left:'左臂 / Left arm', right:'右臂 / Right arm', global:'全局相机 / Global camera', left_wrist:'左腕相机 / Left wrist camera', right_wrist:'右腕相机 / Right wrist camera'};
+  const label = name => names[name] || name;
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const num = value => Number.isFinite(value) ? value.toFixed(1) : '—';
+  const errors = {
+    inspect_interrupted_motion_result:'请先检查中断动作的实际结果 / Inspect the interrupted motion first',
+    confirm_both_arms_physically_supported:'请先可靠支撑双臂 / Support both arms first',
+    fixed_can_recovery_service_not_installed:'CAN 恢复服务未安装，控制器未停止。需要先完成 CAN 维护服务安装 / CAN recovery service is not installed; controllers were not stopped',
+    cancel_active_operation_before_recovery:'当前任务仍在运行，请先取消并等待退出 / Cancel the active operation and wait for it to exit',
+    native_health_unavailable_inspect_owner_before_recovery:'无法确认控制器状态，请检查控制器连接 / Controller status unavailable; check its connection',
+    camera_frame_timeout:'相机等待新画面超时 / Camera frame timeout', camera_capture_failed:'相机采集失败 / Camera capture failed', camera_disconnected:'相机已断开 / Camera disconnected',
+    station_busy:'设备正在处理操作，请等待完成 / Device busy; wait for completion',
+    recovery_process_restarted_no_replay:'恢复服务已重启，先前恢复未自动继续 / Recovery service restarted; recovery was not replayed'
+  };
+  const errorText = error => !error ? '' : typeof error === 'string' ? (errors[error] || error) : error.message_zh || errors[error.message] || error.message || JSON.stringify(error);
+  let epoch = 0;
+  let session = '', latest = null, feedback = null, faultKey = '', busy = false, polling = false;
+  let pending = null, completion = '', dismissed = false, coordinatorAvailable = null;
+  const storageKey = 'robol2l-device-recovery-v2';
+  try { pending = JSON.parse(sessionStorage.getItem(storageKey) || 'null'); } catch (_) {}
+  function persist() { try { if (pending) sessionStorage.setItem(storageKey,JSON.stringify(pending)); else sessionStorage.removeItem(storageKey); } catch (_) {} }
   async function api(path, body) {
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 5000);
     try {
@@ -38,91 +60,151 @@
       return value;
     } finally { clearTimeout(timer); }
   }
+  function conditions(value) {
+    const robot = value.robot || {}, arms = Object.entries(robot.arms || {});
+    const unknown = !!(robot.stale || !arms.length || arms.some(([,a])=>a.stale));
+    const canDown = Object.values(robot.can || {}).some(c => !c.up);
+    const native = !!robot.native_fault || canDown;
+    const unavailable = arms.some(([,a])=>a.available === false);
+    return {unknown, native, coordinator:native || !!robot.client_lost,
+      support:native || arms.some(([,a])=>!a.holding),
+      inspection:!!value.recovery_requires_inspection,
+      taskBusy:!!(value.busy || value.task_busy),
+      blocked:unknown || (unavailable && !native && !robot.client_lost)};
+  }
+  function describe(value) {
+    const robot = value.robot || {}, c = conditions(value), issues = [];
+    if (c.unknown || robot.client_lost) issues.push('设备连接异常，暂时无法确认机械臂状态 / Robot connection or status unavailable');
+    for (const [side,a] of Object.entries(robot.arms || {})) {
+      if (a.fault || a.offline?.length) issues.push(`${label(side)}：${errorText(a.fault) || '电机离线 / Motor offline'} ${a.offline?.join(', ') || ''}`);
+      else if (!a.holding) issues.push(`${label(side)}：未处于位置保持模式（${a.mode || 'unknown'}） / Position holding is not active`);
+    }
+    for (const [side,c] of Object.entries(robot.can || {})) if (!c.up) issues.push(`${label(side)}：CAN 连接不可用 / CAN link unavailable`);
+    for (const [name,camera] of Object.entries(value.cameras || {})) if (!camera.available) issues.push(`${label(name)}：${errorText(camera.error) || '画面不可用 / Image unavailable'}`);
+    for (const a of robot.thermal_alerts || []) issues.push(`${label(a.arm)} ${a.motor}：${a.temperature}°C，${a.level==='critical'?'高温强提醒':'温度预警'}；请检查支撑与卸载 / High temperature; inspect support and load`);
+    if (value.faulted && !c.native) {
+      const perArm = feedback?.diagnostics?.per_arm || {};
+      const failed = Object.entries(perArm).filter(([,a]) => a.native_reference?.reference_error);
+      if (failed.length) for (const [side,a] of failed) {
+        const error = a.native_reference.reference_error;
+        issues.push(`${label(side)}：${/ruckig/i.test(JSON.stringify(error)) ? '运动轨迹计算失败（Ruckig），已锁定后续运动 / Trajectory calculation failed; motion locked' : '执行反馈异常，已锁定后续运动 / Execution feedback failed; motion locked'}`);
+      } else issues.push('上次动作失败或结果未确认，运动已锁定 / Previous motion failed or its outcome is unverified; motion locked');
+    }
+    if (value.data_fault) issues.push('设备读取失败 / Device read failed：'+errorText(value.data_fault.error));
+    const hasProblem = issues.length > 0 || value.faulted;
+    const actionable = c.unknown || c.coordinator || c.support || !!value.faulted || !!value.data_fault || Object.values(value.cameras || {}).some(camera=>!camera.available);
+    // Active operation is offered only as an optional cancellation entry, not a live monitor.
+    return {issues, hasProblem, actionable, ...c};
+  }
   function render(value) {
     latest = value; session = value.session_id || '';
-    const robot = value.robot || {}, arms = Object.entries(robot.arms || {}), cameras = Object.entries(value.cameras || {});
-    const unknown = robot.stale || robot.client_lost || !arms.length, fault = robot.native_fault;
-    const unheld = arms.filter(([,a]) => !a.holding), missing = cameras.filter(([,c]) => !c.available);
-    const warming = arms.some(([,a]) => Object.values(a.motors || {}).some(m => m.temperature_change_60s > 0));
-    const alerts = robot.thermal_alerts || [], critical = alerts.some(a=>a.level === 'critical');
-    const warning = unknown ? '机械臂状态未知，旧数据不能确认设备正常 / Robot health unavailable' : fault ? '原生故障：可能已经失去位置保持，请检查实物支撑 / Native fault; holding may be lost' :
-      unheld.length ? '机械臂未处于位置保持模式，请检查实物支撑 / Position holding is not active' : !value.busy ? '任务空闲，机械臂仍在通电保持；请留意温度和持续承重 / Idle, motors still holding' : '';
-    el('warning').textContent = (alerts.length ? alerts.map(a=>`${names[a.arm] || a.arm} ${a.motor} ${num(a.temperature)}°C`).join('；')+
-      (critical ? '：过热强提醒，请尽快可靠支撑并卸载；悬空暂停不能降温。 / High temperature; support and unload. ' : '：温度预警，请准备支撑和卸载。 / Temperature warning. ') : '') +
-      warning + (warming ? '；近一分钟温度上升，请关注持续承重 / Temperature rising over the last minute' : '');
-    el('summary').textContent = unknown ? '状态失联' : fault ? '机械臂故障' : critical ? '高温强提醒' : alerts.length ? '温度预警' : missing.length ? missing.map(([n])=>names[n] || n).join('、')+'不可用' : unheld.length ? '未保持位置' : '数据正常';
-    if (!unknown) criticalUnconfirmed = critical || !!fault;
-    el('alert').hidden = !criticalUnconfirmed;
-    el('alert').textContent = unknown ? '监控失联，上次高温或原生故障尚未确认解除。请检查实物支撑。' : fault ? '机械臂原生故障：请确认实物支撑。点击查看详情。' :
-      alerts.filter(a=>a.level==='critical').map(a=>`${names[a.arm] || a.arm} ${a.motor} ${num(a.temperature)}°C`).join('；')+'：请尽快支撑并卸载。';
-    el('summary').textContent += arms.map(([side,a]) => {
-      const values=Object.values(a.motors || {}).map(m=>m.temperature).filter(Number.isFinite);
-      return values.length ? ` · ${names[side] || side}最高 ${num(Math.max(...values))}°C` : '';
-    }).join('') + (warming ? ' · 温度上升' : '');
-    panel.dataset.alert = String(!!(unknown || fault || missing.length || unheld.length || warming || alerts.length));
-    panel.dataset.critical = String(critical || !!fault);
-    if (unknown || fault || missing.length || unheld.length || warming || alerts.length || value.data_fault) el('details').open = true;
-    const rows = arms.map(([side,a]) => {
-      const motors = Object.entries(a.motors || {}).map(([name,m]) => `${esc(name)}: ${num(m.temperature)}°C / 转子 ${num(m.temp_rotor)}°C / ${num(m.current_A)}A / Δ60s ${num(m.temperature_change_60s)}°C${m.error ? ' · '+esc(m.error_name || m.error) : ''}`).join('<br>');
-      return `<div><strong>${esc(names[side] || side)} · ${esc(a.stale ? '状态过期' : a.mode || a.state)} · ${a.holding ? '保持指令模式（实物未验证）' : '未确认保持'}</strong><p>${esc(a.fault || a.error || '')}</p><details><summary>关节温度 / Temperature</summary>${motors || '遥测不可用'}</details></div>`;
-    });
-    for (const [name,c] of cameras) rows.push(`<div><strong>${esc(names[name] || name)} · ${c.available ? '新画面' : esc(c.phase)}</strong><p>帧龄 ${num(c.frame_age_s)}s · ${esc(errorText(c.error))}</p></div>`);
-    for (const [side,c] of Object.entries(robot.can || {})) rows.push(`<div><strong>${esc(names[side] || side)} CAN · ${c.up ? '链路已启用' : '链路不可用'}</strong><p>${esc(c.interface)}</p></div>`);
-    el('devices').innerHTML = rows.join('');
-    const op = value.active_operation;
-    el('operation').textContent = op ? `当前：${op.name} · ${names[op.device] || op.device || op.phase} · 已等待 ${num(Date.now()/1000-op.started_s)}s` : value.data_fault ? '最近读取失败：'+errorText(value.data_fault.error) : '当前没有设备读取等待';
-    el('cancel').disabled = busy || !(value.busy || value.task_busy || op);
-    el('recover').disabled = busy || value.busy || value.task_busy || unknown || recovery.status === 'running';
+    const d = describe(value);
+    const key = JSON.stringify([session,d.issues,d.inspection,d.support,d.coordinator, value.faulted ? feedback : null]);
+    if (key !== faultKey) { el('support').checked = el('inspection').checked = false; faultKey = key; dismissed = false; }
+    panel.hidden = !(d.hasProblem || pending || (completion && !dismissed));
+    panel.dataset.alert = String(d.hasProblem); panel.dataset.critical = String(!!value.faulted || d.native || d.unknown);
+    el('compact').textContent = pending ? '正在恢复 / Recovering' : d.hasProblem ? '故障原因与恢复 / Review fault & recover' : '恢复结果 / Recovery result';
+    el('summary').textContent = pending ? '正在恢复 / Recovering' : d.hasProblem ? '需要处理：故障与恢复 / Action needed: faults & recovery' : '设备恢复完成 / Recovery complete';
+    el('warning').textContent = d.hasProblem ? '请先处理以下问题，再进行下一步操作。 / Resolve these issues before the next operation.' : '';
+    el('devices').innerHTML = d.issues.map(text=>`<li>${esc(text)}</li>`).join('');
+    el('impact').textContent = value.faulted ? '受影响：左右松爪、机械臂动作及复位。设备故障锁定解除后才能操作。 / Affected: both grippers, arm motion and reset.' : '';
+    el('plan').textContent = !d.hasProblem ? '' : !d.actionable ? '请检查实物支撑并卸载、降温。清除软件锁定不能消除高温。 / Support, unload and allow cooling; clearing a software lock does not remove heat.' : d.blocked ? '先检查连接，收到新状态后才能恢复。 / Check the connection; recovery requires fresh status.' : d.coordinator ?
+      '恢复方式：检查控制器与 CAN；必要时重启控制器，再恢复当前实测位置保持。 / Check controllers and CAN; restart if needed, then hold the measured position.' : d.support ?
+      '恢复方式：重新读取设备，并恢复当前实测关节与夹爪位置保持。 / Read devices and hold the current measured arm and gripper positions.' :
+      '恢复方式：重新读取设备与相机；通过检查后解除软件故障锁定。 / Recheck devices and cameras, then clear the software fault lock.';
+    el('operation').textContent = d.taskBusy && d.hasProblem ? '当前操作尚未退出，请先取消等待。 / An operation is still active; cancel it and wait for it to exit.' : '';
+    el('recovery').textContent = completion;
+    el('confirmations').hidden = !d.hasProblem || !!pending || !(d.inspection || d.support);
+    el('support-row').hidden = !d.support; el('inspection-row').hidden = !d.inspection;
+    el('recover').hidden = !d.actionable && !pending;
+    el('recover').disabled = busy || !!pending || d.taskBusy || d.blocked || (d.coordinator && coordinatorAvailable === false);
+    el('recover').textContent = d.inspection || d.support ? '确认并恢复 / Confirm & recover' : '重新检查并恢复 / Recheck & recover';
+    el('cancel').hidden = !d.taskBusy || !d.hasProblem; el('cancel').disabled = busy || !!pending;
+    el('dismiss').hidden = d.hasProblem || !!pending || !completion;
+    el('raw').textContent = JSON.stringify({failure:value.faulted ? feedback : undefined, read_error:value.data_fault || undefined,
+      devices:d.hasProblem ? {robot:value.robot,cameras:value.cameras} : undefined},null,2);
+    alert.hidden = !d.hasProblem;
+    alert.textContent = (d.issues[0] || '设备故障 / Device fault') + ' · 查看原因并恢复 / Review & recover';
+    document.querySelectorAll('[data-device-fault-hint]').forEach(hint => { hint.hidden = !value.faulted; });
+    if (d.coordinator && coordinatorAvailable === false) el('recovery').textContent = '控制器维护入口尚未加载；当前未执行恢复。请更新恢复服务后重试。 / Controller recovery service unavailable; no recovery was dispatched.';
   }
-  function renderRecovery(value) {
-    recovery = value;
-    el('recovery').textContent = value.status === 'idle' ? '' : `${steps[value.step] || value.status}${value.error ? '：'+errorText(value.error) : ''}`;
-    supportRequired = !!value.requires_support;
-    inspectionRequired = !!value.requires_inspection;
-    const confirm = ['needs_support','needs_inspection'].includes(value.status);
-    el('confirmations').hidden = !confirm;
-    el('support-row').hidden = !supportRequired;
-    el('inspection-row').hidden = !inspectionRequired;
-    if (confirm || value.status === 'failed') el('details').open = true;
-  }
-  async function recover(confirmed = false) {
-    if (busy) return;
-    if (confirmed && ((supportRequired && !el('support').checked) || (inspectionRequired && !el('inspection').checked))) {
-      el('recovery').textContent = '请完成上述现场确认'; return;
+  function finish(message) { pending = null; persist(); completion = message; dismissed = false; }
+  async function checkPending() {
+    if (!pending) return;
+    if (pending.kind === 'local') {
+      if (pending.session !== session) { finish('恢复期间会话已变化，旧请求未重发，请检查当前故障。 / Session changed; the old request was not replayed.'); return; }
+      const state = await api('state'), job = state.jobs?.[pending.id];
+      if (!job) { completion = '恢复请求尚未找到回执，正在核对；不会重复提交。 / Awaiting recovery receipt; request will not be replayed.'; return; }
+      if (job.status === 'completed') finish('恢复完成。可由你松爪或选择下一步；实验未自动继续。 / Recovery complete. Choose the next action; experiment not resumed.');
+      else if (!['accepted','running'].includes(job.status)) finish('恢复未完成 / Recovery failed：'+errorText(job.error || job.result?.error || job.status));
+      else completion = '正在检查设备并等待恢复回执… / Checking devices; awaiting receipt…';
+    } else {
+      const result = await api('recovery');
+      if (result.request_id !== pending.id) { completion = '正在核对恢复请求；不会自动重复提交。 / Reconciling recovery request; no automatic replay.'; return; }
+      if (result.status === 'completed') finish('恢复完成。请检查现场，再选择下一步；实验未自动继续。 / Recovery complete; inspect the site before choosing the next action.');
+      else if (['failed','interrupted','needs_support','needs_inspection'].includes(result.status)) finish('恢复未完成 / Recovery incomplete：'+errorText(result.error || result.step));
+      else completion = '正在恢复设备，请等待… / Recovering devices; please wait…';
     }
-    busy = true; epoch++;
-    el('recover').disabled = el('confirm').disabled = true;
-    try {
-      renderRecovery(await api('recovery', {request_id:crypto.randomUUID(),
-        hardware_supported:confirmed && el('support').checked,
-        inspection_confirmed:confirmed && el('inspection').checked}));
-      el('support').checked = el('inspection').checked = false;
-    } catch(error) { el('recovery').textContent = '恢复请求未确认，正在核对后台记录：'+error.message; }
-    finally { busy = false; el('confirm').disabled = false; poll(); }
   }
-  el('recover').addEventListener('click', () => recover());
-  el('confirm').addEventListener('click', () => recover(true));
+  async function recover() {
+    if (busy || pending || !latest || el('recover').disabled) return;
+    const oldKey = faultKey, inspection = el('inspection').checked, support = el('support').checked;
+    const before = conditions(latest);
+    if ((before.inspection && !inspection) || (before.support && !support)) { el('recovery').textContent = '请先勾选上方现场确认，然后恢复。 / Complete the site confirmation above first.'; return; }
+    busy = true; epoch++; render(latest);
+    try {
+      const fresh = await api('health');
+      if (fresh.faulted) feedback = (await api('state')).last_execution;
+      render(fresh);
+      const d = describe(fresh);
+      if (faultKey !== oldKey || d.taskBusy || d.blocked || !d.hasProblem) { completion = '设备状态已变化，请查看最新提示后操作。 / Device state changed; review the latest message.'; return; }
+      pending = {kind:d.coordinator?'coordinator':'local', id:crypto.randomUUID(), session, started:Date.now()}; persist();
+      completion = '恢复请求已提交，等待回执… / Recovery requested; awaiting receipt…';
+      const body = {request_id:pending.id, hardware_supported:support, inspection_confirmed:inspection};
+      if (!d.coordinator) body.restore_hold = d.support;
+      await api(d.coordinator ? 'recovery' : 'recovery/devices', body);
+      el('support').checked = el('inspection').checked = false;
+    } catch(error) {
+      // A lost response is not a failed action. Reconcile the same request, never retry it.
+      if (error.status && error.status < 500) finish('恢复被拒绝 / Recovery rejected：'+error.message);
+      else completion = '恢复响应尚未确认，正在查询原请求；不会重复执行。 / Response unconfirmed; checking the original request without replay.';
+    } finally { busy = false; render(latest); await poll(); }
+  }
+  el('recover').addEventListener('click', recover);
+  el('dismiss').addEventListener('click', () => { dismissed = true; render(latest); });
   el('cancel').addEventListener('click', async () => {
-    busy = true; epoch++; el('cancel').disabled = true;
-    try { await api('cancel', {}); el('operation').textContent = '已请求取消，正在等待本次调用退出；不会续跑'; }
-    catch(error) { el('operation').textContent = '取消未确认：'+error.message; }
-    finally { busy = false; poll(); }
+    if (busy || pending) return;
+    busy = true; epoch++;
+    try { await api('cancel', {}); completion = '已请求取消，请等待当前操作退出。 / Cancellation requested; wait for the operation to exit.'; }
+    catch(error) { completion = '取消结果未确认 / Cancellation unconfirmed：'+error.message; }
+    finally { busy = false; await poll(); }
   });
   async function poll() {
     if (polling || busy) return;
     polling = true; const generation = epoch;
     try {
-      const value = await api('health');
+      let value = await api('health');
+      if (generation !== epoch) return;
+      // The normal screen stays quiet. Fetch detailed receipts only for a fault/recovery.
+      if (value.faulted) {
+        try { const snapshot = await api('state'); if (generation !== epoch) return; feedback = snapshot.last_execution; } catch (_) { if (generation !== epoch) return; feedback = null; }
+      } else feedback = null;
+      session = value.session_id || '';
+      if (pending) { await checkPending(); value = await api('health'); }
+      if (conditions(value).coordinator && !pending) {
+        try { await api('recovery'); coordinatorAvailable = true; }
+        catch(error) { coordinatorAvailable = error.status === 404 ? false : null; }
+      }
       if (generation !== epoch) return;
       render(value);
-      try { const result = await api('recovery'); if (generation === epoch) { renderRecovery(result); render(value); } }
-      catch(error) { el('recovery').textContent = error.status === 404 ? '恢复服务更新待加载' : '恢复服务连接不可用：'+error.message; }
     } catch(error) {
       if (generation !== epoch) return;
-      el('summary').textContent = error.status === 404 ? '监控更新待加载，当前实验仍由原服务执行' :
-        recovery.status === 'running' ? '恢复中，等待服务重新连接' : '监控连接中断，状态未知';
-      panel.dataset.alert = 'true'; el('details').open = true; el('recover').disabled = true;
-      if (criticalUnconfirmed) el('alert').textContent = '监控失联，上次高温或原生故障尚未确认解除。请检查实物支撑。';
+      panel.hidden = false; panel.dataset.alert = 'true'; panel.dataset.critical = 'true';
+      el('summary').textContent = '设备连接中断 / Device connection lost';
+      el('warning').textContent = '未收到新的设备状态，无法确认当前是否正常。 / No fresh device status; current condition is unknown.';
+      el('recovery').textContent = pending ? '正在核对原恢复请求；不会重复执行。 / Checking the original recovery request; no replay.' : error.message;
+      el('recover').disabled = true; el('confirmations').hidden = true;
+      alert.hidden = false; alert.textContent = '设备连接中断，状态未知 · 查看详情 / Device offline; review details';
     } finally { polling = false; }
   }
   poll(); setInterval(poll, 1500);

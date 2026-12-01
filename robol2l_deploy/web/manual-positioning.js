@@ -12,13 +12,14 @@
     locking: '正在锁位并验证反馈，请继续持稳 / Verifying hold; keep supporting the arm',
     held: '已请求当前位置保持，请现场确认 / Hold commanded; confirm physically',
     cancelled: '倒计时已取消，未进入拖动 / Cancelled before drag',
+    interrupted: '已由即停接管，请使用上方人工操作 / Stopped; use the manual takeover controls above',
     error: '操作未完成，请查看反馈 / Operation incomplete; see feedback'
   };
   const reasons = {
     experiment_busy: '实验正在执行，请先暂停并等待当前步骤结束 / Pause the experiment and wait for its current step',
     cap_session_busy: 'CaP 正在执行，请先暂停并等待 / Pause CaP and wait',
     station_faulted: '存在未解除的故障；示教锁位故障可在下方复验 / Fault pending; teaching hold faults can be rechecked below',
-    station_paused: '控制台已暂停，请先恢复派发 / Console paused; resume dispatch first',
+    station_paused: '控制台已暂停，请使用上方的停止恢复入口 / Console paused; use the recovery controls above',
     station_busy: '设备正在执行其他操作 / Station busy',
     manual_positioning_requires_owner_maintenance_update: '手动摆位更新尚未加载到硬件 owner / Hardware owner update required'
   };
@@ -46,6 +47,8 @@
       const speed = panel.querySelector('[data-reset-speed]');
       speed.disabled = pending || !!returnRequest || reset?.kind === 'experiment';
       if (reset?.kind === 'experiment') speed.value = reset.speed_multiplier;
+      else if (speed.dataset.resetKind === 'experiment') speed.value = '0.3';
+      speed.dataset.resetKind = reset?.kind || '';
       panel.querySelector('[data-reset-state]').textContent = returnMessage || (active
         ? '请先锁定当前位置，再自动复位 / Hold before resetting'
         : reasons[state?.blocked_reason] || (reset?.available
@@ -101,6 +104,7 @@
   }
   for (const panel of panels) {
     panel.innerHTML = `<div class="section-heading"><h3>摆位与复位 <small>Position & reset</small></h3></div>
+      <div data-stop-recovery hidden></div>
       <div class="positioning-grid"><div class="manual-guide-controls"><h4>手动摆位 <small>Manual guidance</small></h4>
       <p>点击后 10 秒开始拖动，摆好后锁定。<small>Guide after the countdown, then hold.</small></p>
       <label>机械臂 / Arm <select><option value="left">左臂 / Left</option><option value="right">右臂 / Right</option></select></label>
@@ -113,10 +117,15 @@
       <p>返回保存的臂爪状态，不开始实验。<small>Restore saved arm and gripper targets only.</small></p>
       <div class="actions"><button type="button" class="primary" data-auto-reset disabled>自动复位 / Auto reset</button></div>
       <p data-reset-state role="status" aria-live="polite"></p>
-      <details class="exp-inline-options"><summary>复位速度 <small>Reset speed</small></summary><label>速度系数 / Multiplier <input data-reset-speed type="number" min="0" step="0.05" value="0.1"></label></details></div></div>
+      <details class="exp-inline-options"><summary>复位速度 <small>Reset speed</small></summary><label>速度系数 / Multiplier <input data-reset-speed type="number" min="0" step="0.05" value="0.3"></label></details></div></div>
       <details class="exp-inline-options"><summary>摆位与复位说明 <small>Positioning guide</small></summary>
       <p>利用倒计时去持稳所选机械臂；无需按住按钮，没有自动结束时限。切换页面不会结束拖动，完成后点击锁定当前位置。<small>Support the selected arm during the countdown. Guidance continues until Hold, including across page changes.</small></p>
       <p>自动复位恢复保存的双臂和夹爪目标；物品仍需手动整理。速度使用输入系数 × 默认倍率，未结束实验沿用其冻结倍率。<small>Arrange props manually. Reset uses multiplier × default speed; active experiments retain their frozen setting.</small></p></details>`;
+    if (panel.dataset.gripperControls) {
+      const grippers = document.getElementById(panel.dataset.gripperControls);
+      grippers.classList.remove('card');
+      panel.querySelector('.manual-reset-controls').appendChild(grippers);
+    }
     panel.querySelector('[data-auto-reset]').onclick = async () => {
       if (panel.querySelector('[data-auto-reset]').disabled || pending || returnRequest) return;
       const reset = state.reset;

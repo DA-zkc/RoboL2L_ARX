@@ -1060,6 +1060,18 @@ class TaskPresetTests(unittest.TestCase):
         self.assertEqual(self.presets.public()['presets'][0]['name'],'b')
         self.assertEqual(self.presets.touch(a['id'])['presets'][0]['name'],'a')
 
+    def test_independent_reset_speed_defaults_and_roundtrips(self):
+        saved = self.presets.save({'name':'reset','goal':'g','criteria':'c','speed':.1})['presets'][0]
+        self.assertEqual(saved['reset_speed_multiplier'], .3)
+        saved = self.presets.save({'name':'reset','goal':'g','criteria':'c','speed':.1,
+                                   'reset_speed_multiplier':1.2})['presets'][0]
+        self.assertEqual(saved['reset_speed_multiplier'], 1.2)
+        self.assertEqual(saved['speed'], .1)
+        for invalid in (0, -1, True, float('nan'), float('inf')):
+            with self.assertRaisesRegex(ValueError, 'positive_finite_return_speed_required'):
+                self.presets.save({'name':'bad','goal':'g','criteria':'c','reset_speed_multiplier':invalid})
+        self.assertEqual(self.presets.public()['presets'], [saved])
+
 
 class LauncherEntryTests(unittest.TestCase):
     """One bookmarkable address that never connects hardware by itself."""
@@ -1098,6 +1110,14 @@ class LauncherEntryTests(unittest.TestCase):
 
 
 class ExperimentHTTPTests(unittest.TestCase):
+    def test_start_forwards_independent_reset_speed(self):
+        with patch.object(ExperimentController, 'start', autospec=True, return_value={'accepted': True}) as start:
+            self.post('start', dict(goal='test', criteria='test', confirmed=True,
+                                   speed_factor=.1, reset_speed_multiplier=.3), 202)
+            self.assertEqual(start.call_args.kwargs['reset_speed_multiplier'], .3)
+            self.assertEqual(start.call_args.kwargs['speed_factor'], .1)
+        self.assertEqual(self.runtime.adapter.executions, 0)
+
     def test_operator_summary_http_round_trip(self):
         self.post('settings', {'mode':'fixture'})
         self.post('start', {'goal':'Summary test', 'criteria':'Mock only', 'confirmed':True}, 202)

@@ -284,11 +284,23 @@ class RuntimeStopTests(StopFixture):
                 stopped = client.get(url+'emergency-stop', timeout=2).json()
                 self.assertTrue(stopped['latched'])
                 self.assertEqual(stopped['session_id'], 'fixture-session')
+                response = client.post(url+'pause', json={'paused':False}, headers=headers, timeout=2)
+                self.assertEqual(response.status_code, 409)
+                self.assertTrue(self.runtime.paused)
                 response = client.post(url+'emergency-stop/release', json={
                     'confirmed':True, 'expected_stop_id':stopped['receipt']['request_id']}, headers=headers, timeout=2)
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertTrue(self.runtime.paused)
                 self.assertFalse(self.runtime.allow_motion)
+                self.assertEqual(client.get(url+'manual-positioning/status', timeout=2).json()['blocked_reason'],
+                                 'station_paused')
+                response = client.post(url+'pause', json={'paused':False}, headers=headers, timeout=2)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertFalse(response.json()['capabilities']['paused'])
+                self.assertFalse(self.runtime.allow_motion)
+                self.assertFalse(self.owner.authorized)
+                self.assertFalse(client.get(url+'manual-positioning/status', timeout=2).json()['teach']['active'])
+                self.assertFalse(client.get(url+'experiment/state', timeout=2).json()['busy'])
         finally:
             unblock.set(); server.shutdown(); server.server_close(); thread.join(2)
             client.close(); console.shutdown()

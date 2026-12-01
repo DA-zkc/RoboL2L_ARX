@@ -77,6 +77,8 @@ class OwnerState:
         self.emergency_stopped = False
         self.stop_receipt = None
         self.stop_generation = 0
+        from .arx_manual_override import ManualOverride
+        self.manual_override = ManualOverride(self)
         self.health = dict(version=1, checked_at_s=None, arms={}, available=False, native_fault=False)
         self.health_stop = threading.Event()
         self.health_thread = None
@@ -120,7 +122,7 @@ class OwnerState:
                     native_query_version=2, client_liveness='kernel_process_exit',
                     software_stop_version=1, emergency_stopped=self.emergency_stopped,
                     stop_receipt=self.stop_receipt, stop_generation=self.stop_generation,
-                    health_version=1)
+                    health_version=1, manual_override=self.manual_override.snapshot())
 
     def emergency_stop(self):
         """Called under the same lock as native submissions: no later target can pass."""
@@ -128,6 +130,7 @@ class OwnerState:
         self.emergency_stopped = True
         self.stop_generation += 1
         self.authorized = False
+        self.manual_override.cancel('new_software_stop')
         started = time.time()
         # Keep the latch even if journaling or a device request fails.
         journal_error = None
@@ -162,6 +165,8 @@ class OwnerState:
             return self.status()
         if not self.stop_receipt or expected_stop_id != self.stop_receipt['request_id']:
             raise ValueError('software_stop_changed_request_hold_again')
+        if self.manual_override.active():
+            raise ValueError('hold_manual_arms_before_releasing_stop')
         from .adapters.arx_native import query
         for unit in self.station.arms.values():
             status = unit.driver.arm.get_status()
@@ -182,6 +187,7 @@ class OwnerState:
     def lose_client(self, reason):
         from .adapters.arx_support import preserve_support
         self.authorized = False
+        self.manual_override.cancel(reason)
         self.token = None
         if self.client_process is not None:
             os.close(self.client_process)
@@ -205,18 +211,21 @@ class OwnerState:
         self.teaching.clear()
         self.journal(dict(event=reason, hold=public(self.last_hold), instance=self.instance))
 
-    def expire(self):
+    def expire(self, *, manual_tick=True):
         # The accept loop must keep serving the independent cached health route
         # while a native SDK call owns the dispatch lock.
         if not self.lock.acquire(blocking=False): return
         try:
             if self.token and self.client_process is not None and select.select([self.client_process], [], [], 0)[0]:
                 self.lose_client('client_process_exited')
+            if manual_tick:
+                self.manual_override.tick()
         finally:
             self.lock.release()
 
     def shutdown(self, event):
         self.authorized = False
+        self.manual_override.cancel(event)
         self.closing = True
         self.token = None
         if self.client_process is not None:
@@ -234,7 +243,7 @@ class OwnerState:
             # Cached immutable snapshot: no dispatch lock, SDK call or device creation.
             return self.health
         with self.lock:
-            self.expire()
+            self.expire(manual_tick=False)
             op = body.get('op')
             if time.monotonic() >= body.get('deadline_monotonic', float('inf')):
                 raise ValueError('owner_request_expired_before_dispatch')
@@ -264,9 +273,13 @@ class OwnerState:
                 raise ValueError('arx_owner_lease_lost_new_session_required')
             if op == 'heartbeat':
                 return self.status()
+            if op == 'operator_manual':
+                result = self.manual_override.handle(body)
+                return dict(receipt=result, **self.status())
             if op == 'restore_hold':
                 if body.get('hardware_supported') is not True:
                     raise ValueError('confirm_both_arms_physically_supported')
+                self.manual_override.cancel('operator_device_recovery')
                 # Explicit supported recovery can re-establish current-position
                 # control while retaining the separate software-stop latch.
                 targets = {}
@@ -368,6 +381,7 @@ class OwnerClient:
         self.manual_positioning_version = 0
         self.native_query_version = 0
         self.software_stop_version = 0
+        self.manual_override = dict(version=0)
         self.emergency_stopped = False
         self.stop_receipt = None
         self._stop_generation = -1
@@ -396,7 +410,7 @@ class OwnerClient:
         self.attach()
         try:
             result = rpc(self.path, dict(op=op, token=self.token, **args),timeout=self.budgets.owner_rpc_s)
-            if op in ('heartbeat', 'authorize', 'emergency_stop', 'release_emergency_stop'):
+            if op in ('heartbeat', 'authorize', 'emergency_stop', 'release_emergency_stop', 'operator_manual'):
                 self._stop_status(result)
             return result
         except OwnerRejected:
@@ -415,6 +429,9 @@ class OwnerClient:
         self.software_stop_version = result.get('software_stop_version', 0)
         self.emergency_stopped = result.get('emergency_stopped', False)
         self.stop_receipt = result.get('stop_receipt')
+        manual = result.get('manual_override', {'version': 0})
+        if manual.get('generation', 0) >= self.manual_override.get('generation', -1):
+            self.manual_override = manual
 
     def _heartbeat(self):
         while not self.done.wait(.5):

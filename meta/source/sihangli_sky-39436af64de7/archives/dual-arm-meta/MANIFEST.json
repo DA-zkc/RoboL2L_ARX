@@ -1,0 +1,39 @@
+{
+ "note": "dual-arm Meta as published, files copied unchanged from <run>/original/branches/<branch>/outer/meta/",
+ "runs": [
+  {
+   "run_id": "formal48-07",
+   "code": "778c718f2aa4f5f83cc4e5b95766c134f6cc9a3c",
+   "versions": [
+    {
+     "version": 1,
+     "parent_version": null,
+     "branch": "x5-ef799205d2037be1c90bff300089d5f6b86daf6137d7e82b105e327325f04358",
+     "batch": "batch-02",
+     "files": {
+      "revision.json": "d8b87977bbae9dd97b578ba999cef5d5486cffa720855502191cfd71dfa70a7e",
+      "append-coach.md": "5b78a7c2e9271287b3aa661cf7ae7ae5bc3d56ad4d771d46c4a2697428cab4e2",
+      "coach-response.json": "e53b9d53db3195a85076d822c18755894133a70f2f4bb70f039cf2da9f9e1568"
+     }
+    }
+   ]
+  },
+  {
+   "run_id": "formal48-11",
+   "code": "b4fe68c8c6fd542ebf0ffb3ce9a5497312bf0274",
+   "versions": [
+    {
+     "version": 1,
+     "parent_version": null,
+     "branch": "x5-f02338a11df7c5a1b5db727ddf211b87c9cbea57fe7d507672f115f79cd116b3",
+     "batch": "batch-04",
+     "files": {
+      "revision.json": "a9a0618706354f0ff058490c63f3efd90621e1ae370277dd249aba8ae9b1a2d0",
+      "append-coach.md": "165ec46e88ee078c5f8ae0bf3b8577e929d03bdb63ca89489e042b9829f1358c",
+      "coach-response.json": "f8c64ae8ece6903a5d4b911b06db3555d2255cf9f3ec93e57beb1c60f799730f"
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -129,10 +129,11 @@ class ExperimentPolicyTests(unittest.TestCase):
         self.controller = controller
 
     def test_eight_program_limit_and_operator_speed_remains_advisory(self):
-        for n in range(1, 9):
-            state = self.fixture.confirm()
-            self.assertEqual(state['attempts'], n)
-            self.assertEqual(state['status'], 'exhausted' if n == 8 else 'waiting_reset')
+        state = self.fixture.confirm()
+        self.assertEqual(state['attempts'], 8)
+        self.assertEqual(state['status'], 'exhausted')
+        self.assertEqual(sum(i['kind'] == 'automatic_small_motion_reset'
+                             for i in state['interventions']), 7)
         with self.assertRaises(ValueError):
             self.fixture.confirm()
         self.assertEqual(len(state['versions']), 8)
@@ -189,20 +190,23 @@ class ExperimentPolicyTests(unittest.TestCase):
         from robol2l_deploy.contracts import ExecutionResult
         from robol2l_deploy.errors import ApiError, ErrorCode
         self.controller.state.update(speed_factor=.25, speed_default_factor=.4,
-                                     speed_recommendation_factor=.1)
+                                     speed_recommendation_factor=.1,
+                                     reset_speed_multiplier=.5, reset_speed_factor=.2)
         runtime = self.fixture.runtime
         with patch.object(runtime.adapter, 'plan_recorded_return', create=True), \
              patch.object(runtime, 'return_recorded_joints', return_value=ExecutionResult(False, 0, error=ApiError(ErrorCode.PLANNING_FAILED, 'fixture'))) as move:
             for automatic in (False, True):
                 self.controller._restore_initial(automatic=automatic)
-                self.assertEqual(move.call_args.kwargs['speed_factor'], .1)
+                self.assertEqual(move.call_args.kwargs['speed_factor'], .2)
             self.controller.return_to_initial(self.controller.state['session_id'], True)
             self.fixture.wait()
             self.assertEqual(move.call_count, 3)
-            self.assertEqual(move.call_args.kwargs['speed_factor'], .1)
+            self.assertEqual(move.call_args.kwargs['speed_factor'], .2)
         self.assertEqual(runtime.adapter.executions, 0)
 
     def test_legacy_return_multiplies_current_default_without_rewriting_model_advice(self):
+        self.controller.state.pop('reset_speed_factor', None)
+        self.controller.state.pop('reset_speed_multiplier', None)
         self.controller.state.pop('speed_default_factor')
         self.controller.state.pop('speed_recommendation_factor')
         self.controller.state['speed_factor'] = .25
@@ -211,6 +215,31 @@ class ExperimentPolicyTests(unittest.TestCase):
             self.assertEqual(self.controller._return_speed_options(), {'speed_factor': .1})
         self.assertEqual(self.controller.state['speed_factor'], .25)
         self.assertNotIn('speed_recommendation_factor', self.controller.state)
+
+    def test_reset_default_is_independent_and_frozen_without_changing_advice(self):
+        self.controller.end(self.controller.state['session_id'])
+        with patch.object(self.controller, '_cycle'), patch.object(self.fixture.runtime.adapter, 'describe',
+                return_value={'embodiment': 'arx_x5_2023_dual', 'motion_speed': {'default_speed_factor': .4}}):
+            self.controller.start('Mock task', 'Mock criteria', True, speed_factor=.25)
+            self.fixture.wait()
+        self.assertEqual(self.controller.state['reset_speed_multiplier'], .3)
+        self.assertEqual(self.controller.state['reset_speed_factor'], .12)
+        self.assertEqual(self.controller.state['speed_recommendation_factor'], .1)
+        # Later configuration changes cannot rescale this run's frozen return.
+        with patch.object(self.fixture.runtime.adapter, 'describe', return_value={'motion_speed': {'default_speed_factor': 1.}}):
+            self.assertEqual(self.controller._return_speed_options(), {'speed_factor': .12})
+        # Pre-update records still use their own frozen recommendation.
+        self.controller.state.pop('reset_speed_factor')
+        self.controller.state.pop('reset_speed_multiplier')
+        self.assertEqual(self.controller._return_speed_options(), {'speed_factor': .1})
+
+    def test_invalid_reset_multiplier_rejects_before_start(self):
+        self.controller.end(self.controller.state['session_id'])
+        before = self.controller.snapshot()
+        for speed in (0, -1, True, float('nan'), float('inf'), '0.3'):
+            with self.assertRaisesRegex(ValueError, 'positive_finite_return_speed_required'):
+                self.controller.start('Mock task', 'Mock criteria', True, reset_speed_multiplier=speed)
+            self.assertEqual(self.controller.snapshot(), before)
 
     def test_end_while_busy_requests_abort_and_finishes_without_dispatch(self):
         from threading import Event

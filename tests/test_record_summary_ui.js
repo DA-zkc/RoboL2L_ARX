@@ -1,0 +1,13 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync('robol2l_deploy/web/experiment.js','utf8'),ctx=vm.createContext({});
+vm.runInContext(source.slice(source.indexOf('  function recordFacts('),source.indexOf('  const RECORD_STATUS')),ctx);
+const facts=r=>ctx.recordFacts(r).join('\n');
+assert.match(facts({succeeded:true,record_summary:{success_versions:['v05'],references:{status:'absent'}}}),/v05（第 6 版）/);
+assert.match(facts({succeeded:true,record_summary:{success_versions:['v03'],references:{status:'present',names:['fold guide']}}}),/有 \/ Yes · fold guide/);
+assert.match(facts({status:'exhausted',attempts:8,record_summary:{references:{status:'unknown'},reason:'cloth slipped'}}),/8 次尝试，额度耗尽/);
+assert.match(facts({status:'exhausted',attempts:8,record_summary:{reason:'cloth slipped'}}),/cloth slipped/);
+assert.match(facts({status:'waiting_operator',record_summary:{reason:'runtime_fault_or_unknown_outcome'}}),/当前状态.*等待人工处理/);
+assert.match(facts({status:'stopped',record_summary:{reason:'operator_ended_experiment'}}),/人工结束/);
+assert.match(facts({succeeded:true}),/待加载新版后台/);
+assert(!facts({succeeded:true,record_summary:{success_versions:[]}}).includes('第 1 版'));
+console.log('Archive facts: successful version numbering, reference labels, budget exhaustion, causes, live status and legacy backend passed');

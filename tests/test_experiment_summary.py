@@ -77,6 +77,22 @@ class ExperimentSummaryTests(unittest.TestCase):
         self.controller.set_operator_summary(latest, '  ')
         self.assertEqual(self.controller.record(latest)['operator_summary'], '')
 
+    def test_archive_details_are_derived_without_rewriting_records(self):
+        sid = self.start()
+        self.controller.state['versions'] = [dict(version='v05', outcome='task_complete')]
+        self.controller.state['attempts'] = 6
+        self.controller.save('completed', reason='cloth folded')
+        path = self.controller.folder / 'experiment.json'
+        original, stamp = path.read_bytes(), path.stat().st_mtime_ns
+        for _ in range(2):
+            row = self.controller.records()[0]
+            self.assertEqual(row['record_summary']['success_versions'], ['v05'])
+            self.assertEqual(row['record_summary']['references']['status'], 'absent')
+            self.assertEqual(row['record_summary']['maximum_attempts'], 8)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(path.stat().st_mtime_ns, stamp)
+        self.assertNotIn('record_summary', self.controller.record(sid))
+
     def test_rejects_active_busy_replay_and_invalid_inputs(self):
         sid = self.start()
         for status in ['waiting_reset', 'generating', 'paused', 'interrupted', 'error']:

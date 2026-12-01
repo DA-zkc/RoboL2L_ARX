@@ -13,4 +13,7 @@ This repository is the ARX physical deployment source snapshot, not the workstat
 
 - Preserve Code as Policy: the model generates a complete program, the program executes with tools and its own branches/loops, and the model reviews afterward. get_observation does not call a decision model.
 
+- During software stop, manual guide/hold/open-gripper actions use only the operator-specific owner channel; do not expose this channel to generated programs or clear the stop latch implicitly.
+- Preserve independent frozen reset speed and the existing bounded no-motion retry consent. Meta files are immutable reference inputs, not AC/C/V/TG processes to run. Archive success labels must follow recorded task completion evidence, not operator summaries.
+
 2026-12-01 source sync: read `docs/single-task-experiment.md`, `docs/device-reliability.md`, and `docs/arx-software-stop.md` before changing these flows. Start returns to the saved arm/gripper target before capturing the real initial scene. Independent replay does not spend the eight-version budget. Operator summaries are archive metadata, not model verdicts. Source publication does not authorize deployment or hardware maintenance; preserve current physical-support confirmation, software-stop latch and no-automatic-replay requirements. Temperature alerts at 70/75 C are operator-requested empirical reminders, not SDK protection thresholds.

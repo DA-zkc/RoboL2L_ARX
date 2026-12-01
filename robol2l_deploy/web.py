@@ -150,7 +150,7 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                         current = experiment.state or {}
                         reset = dict(kind='experiment' if experiment.active() else 'fixed',
                                      session_id=current.get('session_id'), status=current.get('status'),
-                                     busy=experiment.busy(), speed_multiplier=current.get('speed_factor', 1.), available=False)
+                                     busy=experiment.busy(), speed_multiplier=current.get('reset_speed_multiplier', current.get('speed_factor', 0.3)), available=False)
                         if experiment.active():
                             reset['available'] = bool(current.get('initial')) and current.get('status') in (
                                 'waiting_reset', 'waiting_operator', 'paused', 'interrupted', 'error')
@@ -307,6 +307,26 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                         finally:
                             teach.lock.release()
                     return self.send(200, public(result))
+                except Exception as error:
+                    return self.send(409, {'error': str(error)})
+            if route == '/api/hardware/emergency-stop/manual':
+                # Explicit human authority, independent of the ordinary control
+                # lock and Runtime program lease. Owner keeps automatic writes
+                # fenced by the software-stop latch throughout these actions.
+                try:
+                    body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))))
+                    required = {'action', 'side', 'expected_stop_id', 'request_id', 'confirmed'}
+                    if (not required <= set(body) or set(body)-required-{'delay_s'}
+                            or body['confirmed'] is not True):
+                        raise ValueError('invalid_manual_override_request')
+                    result = runtime.operator_manual(**body)
+                    experiment.stop.set()
+                    if cap.session: cap.session.stop.set()
+                    teach.released = True
+                    if teach.lock.acquire(False):
+                        try: teach.lock.notify_all()
+                        finally: teach.lock.release()
+                    return self.send(200, result)
                 except Exception as error:
                     return self.send(409, {'error': str(error)})
             # A model probe never holds the robot control lock or changes the
@@ -530,7 +550,7 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                             return self.send(200,presets.delete(body))
                         if action=='preview' and set(body)<={'phase','goal','criteria'}:
                             return self.send(200,experiment.preview(**body))
-                        if action=='start' and set(body)<={'goal','criteria','confirmed','speed_factor','record_cameras'} and {'goal','criteria','confirmed'}<=set(body):
+                        if action=='start' and set(body)<={'goal','criteria','confirmed','speed_factor','record_cameras','reset_speed_multiplier'} and {'goal','criteria','confirmed'}<=set(body):
                             if runtime.describe()['busy']:raise ValueError('station_busy')
                             return self.send(202,experiment.start(**body))
                         if action=='replay' and set(body)=={'session_id','version','confirmed','expected_attempt','expected_replays','record_global'}:

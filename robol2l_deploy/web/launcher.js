@@ -1,5 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);let pending=false, initialized=false;
+function canOpen(state,backend){return !!(state.running&&state.runtime&&!state.runtime.closed&&state.session.backend===backend);}
 function errorText(message){
   if(message.includes('launcher_update_required'))return '启动器仍是旧版本，尚未加载断开保护。请勿悬空重载或断开；实验结束、双臂可靠支撑后，再加载新版启动器并维护重启。 / The old launcher is still running. Finish the experiment and support both arms before migration.';
   if(message.includes('support_confirmation_required'))return '这次操作会停止硬件控制。请先可靠支撑双臂，再使用下方“硬件维护”。 / Support both arms, then use Hardware maintenance below.';
@@ -26,12 +27,16 @@ async function refresh(){
   $('maintenance-reload').disabled=pending||busy||!$('hardware-supported').checked||!state.lifecycle_protocol;
   $('maintenance-stop').disabled=pending||busy||!$('hardware-supported').checked||!state.lifecycle_protocol;
   if(legacyArx&&!pending)notice(state.lifecycle_protocol?'旧服务仍需支撑确认后维护迁移，不能普通重载。 / The old service requires supported maintenance migration.':errorText('launcher_update_required'));
-  $('connect-real').disabled=pending||busy;$('backend-choice').disabled=pending||busy;
-  for(const button of document.querySelectorAll('[data-backend]'))button.disabled=pending||busy;
   if(!initialized&&state.session.backend&&!mock){$('backend-choice').value=state.session.backend;initialized=true;}
+  const open=canOpen(state,$('backend-choice').value);
+  $('connect-real').textContent=open?'进入已连接面板 / Open connected controls':'连接真机 / Connect robot';
+  $('connect-real').disabled=pending||(busy&&!open);$('backend-choice').disabled=pending||busy;
+  for(const button of document.querySelectorAll('[data-backend]'))button.disabled=pending||busy;
+  if(open)$('session-detail').textContent='真机服务已连接。可直接进入面板；进入页面不会重启设备或继续实验。 / Already connected. Opening controls does not restart devices or resume the experiment.';
   return state;
 }
-async function connect(backend){pending=true;notice(backend==='mock'?'正在打开软件模拟 / Opening simulation…':'正在连接工作站 / Connecting station…');try{const current=await refresh();if(current.session.backend==='arx_x5_2023_dual'&&backend!=='arx_x5_2023_dual'&&!current.session.hardware_disconnected)throw Error('hardware_support_confirmation_required');const state=await request('connect',{backend});window.location.assign(state.session.url+'/hardware');}catch(error){notice(errorText(error.message));}finally{pending=false;await refresh();}}
+async function connect(backend){pending=true;notice(backend==='mock'?'正在打开软件模拟 / Opening simulation…':'正在连接工作站 / Connecting station…');try{const current=await refresh();if(canOpen(current,backend)){window.location.assign(current.session.url+'/hardware');return;}if(current.session.backend==='arx_x5_2023_dual'&&backend!=='arx_x5_2023_dual'&&!current.session.hardware_disconnected)throw Error('hardware_support_confirmation_required');const state=await request('connect',{backend});window.location.assign(state.session.url+'/hardware');}catch(error){notice(errorText(error.message));}finally{pending=false;await refresh();}}
+$('backend-choice').onchange=()=>refresh().catch(error=>notice(errorText(error.message)));
 $('connect-real').onclick=()=>connect($('backend-choice').value);
 for(const button of document.querySelectorAll('[data-backend]'))button.onclick=()=>connect(button.dataset.backend);
 function requireRetainedOwner(state){if(state.session.backend==='arx_x5_2023_dual'&&state.runtime?.hardware_lifecycle?.mode!=='resident_arx_owner_v1')throw Error('hardware_support_confirmation_required');}

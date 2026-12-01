@@ -1,5 +1,6 @@
 """No hardware: saved grippers follow successful arm return, never failed return."""
 import tempfile
+import json
 import copy
 import unittest
 from pathlib import Path
@@ -41,6 +42,67 @@ class GripperResetTests(unittest.TestCase):
 
     def failed(self):
         return ExecutionResult(False, 0, error=ApiError(ErrorCode.PLANNING_FAILED, 'test failure'))
+
+    def test_read_only_first_attempt_auto_retries_without_second_authorization(self):
+        with patch.object(self, 'decide', return_value=dict(
+                kind='program', reason='read only', source='result = get_robot_state()')):
+            state = self.start()
+        self.assertEqual(state['status'], 'exhausted')
+        self.assertEqual(state['attempts'], 8)
+        self.assertTrue(state['reset_policy']['automatic_small_motion'])
+        self.assertTrue(all(v['reset_motion']['eligible'] for v in state['versions']))
+        self.assertTrue(all(v['reset_motion']['dispatches'] == 0 for v in state['versions']))
+        kinds = [i['kind'] for i in state['interventions']]
+        self.assertNotIn('human_authorized_reset', kinds)
+        self.assertEqual(kinds.count('automatic_small_motion_reset'), 7)
+        self.assertEqual(kinds.count('arm_return_result'), 8)  # Start plus retries.
+        self.assertFalse(self.runtime.allow_motion)
+
+    def test_first_attempt_motion_or_gripper_still_requires_confirmation(self):
+        for source, blocker in [
+                ('result = move_to_joints([0.1, 0, 0, 0, 0, 0, 0])', 'joint_threshold_exceeded'),
+                ('result = set_gripper(0.5)', 'gripper_or_other_motion')]:
+            with self.subTest(source=source):
+                if self.controller.state:
+                    self.controller.state['status'] = 'stopped'
+                with patch.object(self, 'decide', return_value=dict(
+                        kind='program', reason='motion', source=source)):
+                    state = self.start()
+                self.assertEqual(state['status'], 'waiting_reset')
+                self.assertEqual(state['attempts'], 1)
+                self.assertIn(blocker, state['versions'][0]['reset_motion']['blockers'])
+                self.assertFalse(any(i['kind'] == 'automatic_small_motion_reset'
+                                     for i in state['interventions']))
+
+    def test_assistance_after_read_only_first_attempt_still_waits(self):
+        def decide(messages):
+            ctx = json.loads(messages[-1]['content'][0]['text'])['experiment']
+            if ctx['phase'] == 'review':
+                return dict(kind='assist', reason='Object obstructed',
+                            assist_type='physical_intervention', assist_evidence='Fixture obstruction')
+            return dict(kind='program', reason='read only', source='result = get_robot_state()')
+        with patch.object(self, 'decide', side_effect=decide):
+            state = self.start()
+        self.assertEqual(state['status'], 'waiting_operator')
+        self.assertEqual(state['attempts'], 1)
+        self.assertTrue(state['versions'][0]['reset_motion']['eligible'])
+        self.assertFalse(any(i['kind'] == 'automatic_small_motion_reset' for i in state['interventions']))
+
+    def test_first_automatic_return_failure_prevents_next_attempt(self):
+        returns = self.runtime.set_grippers
+        count = 0
+        def hands(*args, **kwargs):
+            nonlocal count
+            count += 1
+            return returns(*args, **kwargs) if count == 1 else self.failed()
+        with patch.object(self, 'decide', return_value=dict(
+                kind='program', reason='read only', source='result = get_robot_state()')), \
+                patch.object(self.runtime, 'set_grippers', side_effect=hands):
+            state = self.start()
+        self.assertEqual(state['status'], 'waiting_operator')
+        self.assertEqual(state['attempts'], 1)
+        self.assertEqual(count, 2)
+        self.assertFalse(self.runtime.allow_motion)
 
     def test_start_restores_grippers_before_initial_capture(self):
         calls = []

@@ -8,6 +8,7 @@ const el = (tag, cls='', text='') => ({tag,cls,text,children:[],value:'',files:[
   querySelector(selector){return this.children.find(x=>x.cls===selector.slice(1)) || null;}});
 const $ = id => { if (!nodes.has(id)) nodes.set(id, el('div')); return nodes.get(id); };
 const context = vm.createContext({$, el, TextDecoder, Uint8Array, DataView, btoa,
+  experiment:{independent_reset_speed_supported:true},
   pendingReference:null, referenceFormBusy:false, TEXT_SUFFIX:/\.(md|txt)$/i,skillSet:{libraries:[]},
   locked:()=>context.referenceFormBusy, renderControls(){context.renderSkillChoice();},renderPresets(){},
   notice:e=>notices.push(String(e)),bind:(id,fn)=>callbacks[id]=fn,
@@ -15,7 +16,7 @@ const context = vm.createContext({$, el, TextDecoder, Uint8Array, DataView, btoa
   renderSkills:(v,chosen)=>{$('exp-skills-pick').value=chosen;},
   presets:[],selectedPreset:null,recordWanted:new Set(), chosenLibrary:()=>$('exp-skills-pick').value,
 });
-vm.runInContext(source.slice(source.indexOf('  function markdownSelection('),source.indexOf('  /* -------------------------------------------------------- stored libraries */')),context);
+vm.runInContext(source.slice(source.indexOf('  function readZipEntries('),source.indexOf('  /* -------------------------------------------------------- stored libraries */')),context);
 vm.runInContext(source.slice(source.indexOf("  bind('exp-preset-save'"), source.indexOf('  /* ------------------------------------------------- reference material')),context);
 const file=(name,content)=>{const bytes=Buffer.from(content);return {name,size:bytes.length,arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)};};
 const select=async files=>{$('exp-skills-file').files=files;await $('exp-skills-file').onchange();};
@@ -49,10 +50,12 @@ const list=()=>$('exp-skills-preview').querySelector('.exp-skills-list');
   list().scrollTop=850;context.renderSkillChoice();assert.equal(list().scrollTop,850,'polling must preserve scroll');
   assert.equal(requests.length,0,'selection and removal must stay local');
   $('exp-preset-name').value='任务'; $('exp-goal').value='goal';$('exp-criteria').value='criteria';$('exp-speed').value='.1';
+  $('exp-reset-speed').value='.3';
   await callbacks['exp-preset-save']();
   assert.equal(requests[0].body.markdown_files.length,450);
   assert.equal(requests[0].body.markdown_files[449].content,'# 中文 449');
   assert.equal(requests[1].body.skills,'content-id','save actual persisted library identity');
+  assert.equal(requests[1].body.reset_speed_multiplier,.3);
   assert.equal(context.pendingReference,null);
   await select([file('a.md','a'),file('b.zip','b')]);assert(notices.at(-1).includes('only .md'));
   await select([file('a.md','a'),file('a.md','b')]);assert(notices.at(-1).includes('Duplicate'));
@@ -63,6 +66,14 @@ const list=()=>$('exp-skills-preview').querySelector('.exp-skills-list');
   context.pendingReference={label:'old.zip',bytes:new Uint8Array(),keep:[],drop:[],size:0};
   await select([file('new.md','x')]);assert(notices.at(-1).includes('Clear the ZIP'));
   assert.equal(context.pendingReference.label,'old.zip');
+  context.pendingReference=null;
+  const archive=fs.readFileSync('meta/空中交接-v01.zip');
+  await $('exp-skills-drop').ondrop({preventDefault(){},dataTransfer:{files:[file('空中交接-v01.zip',archive)]}});
+  assert.equal(context.pendingReference.keep.length,1);
+  assert.equal(context.pendingReference.keep[0].name,'空中交接-v01.md');
+  await context.uploadPendingReference();
+  assert.deepEqual(Buffer.from(requests.at(-1).body.archive_base64,'base64'),archive);
+  assert.equal(context.pendingReference,null);
   const html=fs.readFileSync('robol2l_deploy/web/index.html','utf8');
   assert.match(html,/<input[^>]+id="exp-skills-file"[^>]+accept="[^"]*\.md[^>]+multiple/);
   console.log('Markdown UI: incremental batches, drag/drop, individual removal, cancellation, duplicates, combined limits, 450 files, scroll retention, UTF-8 and saved-task identity passed');

@@ -14,6 +14,7 @@
   let refreshing = false, draft = null, jumpTo = null;
   let replaySubmitting = false, replayStateReady = false;
   let apiTestBusy = false;
+  let showingActiveResetSpeed = false;
   let resetOnlySubmitting = false, resetOnlyRequest = null, resetOnlyFeedback = '';
   const replayVideoChoices = new Map();
 
@@ -149,7 +150,11 @@
   const REPLAY_MS = 260;
   let shown = 0, replayTimer = null;
 
-  function steps() { return experiment.steps || []; }
+  function workflowReset() {
+    return summaryTerminal(experiment) && !!experiment.operator_summary_updated_s && !experiment.active_replay;
+  }
+
+  function steps() { return workflowReset() ? [] : experiment.steps || []; }
 
   function pumpReplay() {
     if (replayTimer) return;
@@ -197,7 +202,7 @@
   }
 
   function renderFlow() {
-    const stage = STAGE[experiment.status] || STAGE.idle;
+    const stage = workflowReset() ? STAGE.idle : STAGE[experiment.status] || STAGE.idle;
     const list = steps();
     if (shown > list.length) shown = list.length;
     const caught = shown >= list.length;
@@ -263,7 +268,7 @@
   }
 
   function renderBudget() {
-    const slots = $('exp-budget'), versions = experiment.versions || [];
+    const slots = $('exp-budget'), versions = workflowReset() ? [] : experiment.versions || [];
     slots.replaceChildren();
     for (let i = 0; i < Math.max(experiment.maximum_attempts ?? 1, versions.length); i += 1) {
       const version = versions[i], id = 'v' + String(i).padStart(2, '0');
@@ -279,7 +284,7 @@
     }
     const used = Math.max(experiment.attempts || 0, versions.length);
     const won = versions.filter(v => verdict(v) === 'ok').length;
-    $('exp-budget-note').textContent = experiment.session_id
+    $('exp-budget-note').textContent = experiment.session_id && !workflowReset()
       ? `已启动 ${used}${experiment.maximum_attempts == null ? "" : " / " + experiment.maximum_attempts} 版 · 完成 ${won} 版 · ${experiment.synthetic ? 'Mock 软件验证 / Synthetic' : '实机 / Physical'}`
       : '版本记录 / Program versions';
   }
@@ -370,7 +375,8 @@
   }
 
   function renderVersions() {
-    const host = $('exp-versions'), versions = experiment.versions || [];
+    const host = $('exp-versions'), versions = workflowReset() ? [] : experiment.versions || [];
+    if (workflowReset()) { host.replaceChildren(); jumpTo = null; }
     $('exp-version-count').textContent = String(versions.length);
     $('exp-versions-empty').hidden = versions.length > 0;
     for (const entry of versions) {
@@ -545,6 +551,7 @@
       }
       renderSummary();
       renderRecords();
+      if (experiment.session_id === id) render();
     };
     form.append(label, save, status);
     return form;
@@ -553,6 +560,9 @@
   function renderSummary() {
     const host = $('exp-summary-editor');
     $('exp-summary-card').hidden = !experiment.session_id || !summaryTerminal(experiment);
+    const saved = !!experiment.operator_summary_updated_s;
+    $('exp-summary-title').textContent = saved ? '上次实验总结' : '本次实验总结';
+    $('exp-summary-title-en').textContent = saved ? 'Previous experiment summary' : 'Experiment summary';
     const signature = JSON.stringify([experiment.session_id, experiment.operator_summary,
       experiment.operator_summary_updated_s, experiment.operator_summary_supported, experiment.busy]);
     // Polling must not replace a focused field or discard an unsaved draft.
@@ -571,10 +581,17 @@
       !experiment.start_returns_before_capture || (experiment.fixed_pose_required && !experiment.fixed_initial_pose);
     $('exp-goal').disabled = !terminal;
     $('exp-criteria').disabled = !terminal;
-    for (const id of ['exp-preset-search', 'exp-preset-name', 'exp-speed'])
+    for (const id of ['exp-preset-search', 'exp-preset-name', 'exp-speed', 'exp-reset-speed'])
       $(id).disabled = !terminal || experiment.busy;
     if (!terminal && Number.isFinite(experiment.speed_factor))
       $('exp-speed').value = experiment.speed_factor;
+    if (!terminal && Number.isFinite(experiment.reset_speed_multiplier ?? experiment.speed_factor)) {
+      $('exp-reset-speed').value = experiment.reset_speed_multiplier ?? experiment.speed_factor;
+      showingActiveResetSpeed = true;
+    } else if (terminal && showingActiveResetSpeed) {
+      $('exp-reset-speed').value = '0.3';
+      showingActiveResetSpeed = false;
+    }
     renderRecordCameras();
     renderSkillChoice();
     renderPresets();
@@ -668,6 +685,11 @@
     speed.step = arx ? 'any' : '0.01';
     if (arx) speed.removeAttribute('max'); else speed.max = '1';
     speedNote.hidden = false;
+    $('exp-reset-speed-field').hidden = !arx;
+    $('exp-reset-speed-note').hidden = !arx;
+    $('exp-reset-speed-note').textContent = experiment.independent_reset_speed_supported
+      ? '复位速度 = 此系数 × 默认运动倍率。新实验默认 0.3，开始时冻结，首轮回位、后续复位和重跑共用。 / Reset speed = multiplier × configured speed. Default 0.3, frozen at Start for initial return, retries and replays.'
+      : '独立复位速度待后台普通重载；当前实验继续使用已保存速度。 / Reload the console backend to enable independent reset speed; existing runs retain their saved speed.';
     $('exp-speed-label').textContent = arx
       ? '4 · 推荐速度系数（相对默认） / Recommended speed multiplier'
       : '4 · 推荐运行速度 / Recommended speed factor';
@@ -701,12 +723,17 @@
       idle: 'exp-start-card', capturing: 'exp-initial-card',
       waiting_reset: 'exp-reset-card', returning: 'exp-reset-card',
       observing: 'exp-prompt-card', generating: 'exp-prompt-card',
-      executing: 'exp-versions-card', feedback: 'exp-versions-card', reviewing: 'exp-versions-card',
+      executing: 'exp-current-card', feedback: 'exp-current-card', reviewing: 'exp-current-card', finalizing: 'exp-current-card',
       paused: 'exp-reset-card', interrupted: 'exp-reset-card', waiting_operator: 'exp-reset-card', error: 'exp-reset-card',
-      completed: 'exp-records-card', exhausted: 'exp-records-card', stopped: 'exp-records-card'
+      completed: 'exp-summary-card', exhausted: 'exp-summary-card', stopped: 'exp-summary-card'
     };
     let current = cards[experiment.status || 'idle'] || 'exp-start-card';
-    if (experiment.error_category === 'model_configuration') current = 'exp-settings';
+    // A saved summary closes the operator's wrap-up, including an empty summary.
+    // Use persisted metadata so polling and service reloads preserve this step.
+    if (summaryTerminal(experiment) && experiment.operator_summary_updated_s) current = 'exp-start-card';
+    if (experiment.error_category === 'model_configuration' && !summaryTerminal(experiment)) current = 'exp-settings';
+    if (experiment.active_replay) current = experiment.active_replay.status === 'returning'
+      ? 'exp-reset-card' : 'exp-current-card';
     const manual = $('exp-manual-positioning');
     if (!manual.hidden && (manual.dataset.positioningActive === 'true' || manual.dataset.positioningRecovery === 'true'))
       current = manual.id;
@@ -720,14 +747,15 @@
 
   function render() {
     const stage = renderFlow();
-    const [title, detail] = TITLES[experiment.status] || TITLES.idle;
+    const reset = workflowReset();
+    const [title, detail] = TITLES[reset ? 'idle' : experiment.status] || TITLES.idle;
     $('exp-now').dataset.actor = stage.actor;
     $('exp-actor').textContent = ACTORS[stage.actor];
-    const configurationError = experiment.error_category === 'model_configuration';
-    const protocolError = experiment.error_category === 'model_protocol';
-    const modelServiceError = experiment.error_category === 'model_service';
+    const configurationError = !reset && experiment.error_category === 'model_configuration';
+    const protocolError = !reset && experiment.error_category === 'model_protocol';
+    const modelServiceError = !reset && experiment.error_category === 'model_service';
     $('exp-now-title').textContent = modelServiceError ? '模型请求失败 / Model request failed' : configurationError ? '模型配置错误 / Model configuration error' : protocolError ? '模型协助请求错误 / Invalid assistance request' : title;
-    $('exp-now-detail').textContent = (configurationError ? '请结束当前实验后修改模型配置；不会自动重试或派发。 / End this experiment to edit model settings; no automatic retry or dispatch.' : protocolError ? '模型未能提供有效的外部问题依据，已停止；不是要求你开启运动授权。 / The model failed to identify an external problem. Stopped; no manual motion authorization is requested.' : detail) + (experiment.reason ? '\n' + errorText_({message: experiment.reason}) : '');
+    $('exp-now-detail').textContent = (configurationError ? '请结束当前实验后修改模型配置；不会自动重试或派发。 / End this experiment to edit model settings; no automatic retry or dispatch.' : protocolError ? '模型未能提供有效的外部问题依据，已停止；不是要求你开启运动授权。 / The model failed to identify an external problem. Stopped; no manual motion authorization is requested.' : detail) + (!reset && experiment.reason ? '\n' + errorText_({message: experiment.reason}) : '');
     if (modelServiceError) {
       const categories = {context_limit: '请求超过模型容量 / Context limit exceeded', rate_limit: '模型服务限流 / Provider rate limit', provider_unavailable: '模型服务暂不可用 / Provider unavailable', invalid_request: '模型服务拒绝请求参数 / Provider rejected request', http_error: '模型接口错误 / Model HTTP error'};
       const diagnostic = experiment.model_error;
@@ -735,7 +763,7 @@
         (experiment.review_retry_supported ? '\n可仅重试复盘，无需复位或开启运动授权。 / Retry review without resetting or enabling motion.' : '\n已停止派发；请检查模型服务。 / Dispatch stopped; check the model service.');
     }
     if (experiment.active_replay) $('exp-now-title').textContent = '独立重跑 ' + experiment.active_replay.version + ' · ' + (REPLAY_LABELS[experiment.active_replay.status] || experiment.active_replay.status);
-    $('exp-device').textContent = !experiment.session_id ? '未启动 / Idle'
+    $('exp-device').textContent = !experiment.session_id || reset ? '未启动 / Idle'
       : (experiment.synthetic ? 'Mock 软件验证 / Synthetic' : '实机 / Physical') + ' · ' + (experiment.attempts || 0) + (experiment.maximum_attempts == null ? '' : ' / ' + experiment.maximum_attempts);
     renderBudget();
     renderVersions();
@@ -794,11 +822,14 @@
     if (!profile) throw Error('尚未保存固定初始姿态 / No fixed pose saved');
     const job = await request('experiment/fixed-initial-return', {
       confirmed: true, request_id: 'fixed-initial-' + crypto.randomUUID(),
-      profile_id: profile.id, speed_multiplier: Number($('exp-speed').value)});
+      profile_id: profile.id, speed_multiplier: Number($('exp-reset-speed').value)});
     fixedReturnJob = job.id;
     $('exp-fixed-return-result').textContent = '回位请求已提交，等待回执 / Return requested; awaiting receipt';
   });
   bind('exp-start', async () => {
+    const arx = (state?.capabilities?.embodiment || '').startsWith('arx_');
+    if (arx && !experiment.independent_reset_speed_supported)
+      throw Error('请在当前实验结束后普通重载后台，加载默认 0.3 的独立复位速度 / Reload the console after the current run to enable independent reset speed');
     // The button itself is the authorization: no separate box to tick first.
     // Selected reference files are saved before the experiment starts.
     if (pendingReference) await uploadPendingReference();
@@ -808,6 +839,7 @@
     }
     await request('experiment/start', {goal: $('exp-goal').value, criteria: $('exp-criteria').value,
       confirmed: true, speed_factor: Number($('exp-speed').value),
+      ...(arx ? {reset_speed_multiplier: Number($('exp-reset-speed').value)} : {}),
       record_cameras: [...recordWanted]});
     if (selectedPreset) request('experiment/presets-use', {id: selectedPreset}).catch(() => {});
   });
@@ -1046,6 +1078,7 @@
       && preset.criteria === $('exp-criteria').value.trim()
       && (preset.skills || '') === chosenLibrary()
       && Number(preset.speed || 0.05) === Number($('exp-speed').value)
+      && Number(preset.reset_speed_multiplier ?? 0.3) === Number($('exp-reset-speed').value)
       && (preset.record || '') === [...recordWanted].join(',');
   }
 
@@ -1098,6 +1131,7 @@
     $('exp-criteria').value = preset.criteria;
     $('exp-preset-name').value = preset.name;
     $('exp-speed').value = preset.speed || 0.05;
+    $('exp-reset-speed').value = preset.reset_speed_multiplier ?? 0.3;
     recordWanted = new Set((preset.record || '').split(',').map(x => x.trim()).filter(Boolean));
     renderRecordCameras();
     pendingReference = null;
@@ -1127,7 +1161,7 @@
 
   $('exp-preset-search').oninput = renderPresets;
   $('exp-preset-name').oninput = renderPresets;
-  for (const id of ['exp-goal', 'exp-criteria', 'exp-speed']) $(id).oninput = () => {
+  for (const id of ['exp-goal', 'exp-criteria', 'exp-speed', 'exp-reset-speed']) $(id).oninput = () => {
     renderPresets();
     renderSpeedRecommendation();
   };
@@ -1139,6 +1173,7 @@
     presets = (await request('experiment/presets', {
       name, goal: $('exp-goal').value, criteria: $('exp-criteria').value,
       skills: chosenLibrary(), speed: Number($('exp-speed').value),
+      ...(experiment.independent_reset_speed_supported ? {reset_speed_multiplier: Number($('exp-reset-speed').value)} : {}),
       record: [...recordWanted].join(',')})).presets || [];
     const saved = presets.find(p => p.name === name);
     selectedPreset = saved ? saved.id : null;
@@ -1189,7 +1224,7 @@
     const scrollTop = preview.querySelector('.exp-skills-list')?.scrollTop || 0;
     $('exp-skills-drop').setAttribute('aria-disabled', String(locked()));
     $('exp-skills-choose').textContent = pendingReference?.files
-      ? '继续添加 .md / Add more .md' : '添加文件 / Add files';
+      ? '继续添加 .md / Add more .md' : '选择 .md / .zip';
     picker.disabled = locked() || Boolean(pendingReference);
     $('exp-skills-choose').disabled = locked();
     preview.replaceChildren();
@@ -1249,19 +1284,23 @@
     finally { input.value = ''; }
   };
   const referenceDrop = $('exp-skills-drop');
+  const referenceArea = $('exp-meta-attach');
   referenceDrop.ondragover = event => {
     event.preventDefault();
     event.dataTransfer.dropEffect = locked() ? 'none' : 'copy';
     referenceDrop.classList.toggle('is-dragover', !locked());
   };
   referenceDrop.ondragleave = event => {
-    if (!referenceDrop.contains(event.relatedTarget)) referenceDrop.classList.remove('is-dragover');
+    if (!referenceArea.contains(event.relatedTarget)) referenceDrop.classList.remove('is-dragover');
   };
   referenceDrop.ondrop = async event => {
     event.preventDefault();
+    event.stopPropagation?.();
     referenceDrop.classList.remove('is-dragover');
     await addReferenceFiles(Array.from(event.dataTransfer.files));
   };
+  // Dropping onto the picker, instructions or preview uses the same importer.
+  for (const event of ['ondragover', 'ondragleave', 'ondrop']) referenceArea[event] = referenceDrop[event];
 
   async function addReferenceFiles(files) {
     if (!files.length || locked()) return;
@@ -1416,6 +1455,43 @@
   }
 
   /* ----------------------------------------------------------- record archive */
+  function recordFacts(row) {
+    const detail = row.record_summary;
+    const facts = [];
+    if (row.succeeded) {
+      const versions = detail?.success_versions || [];
+      const names = versions.map(version => {
+        const match = /^v(\d+)$/.exec(version);
+        return match ? `${version}（第 ${Number(match[1]) + 1} 版）` : version;
+      });
+      facts.push('成功版本 / Successful version: ' + (names.join('、') || (detail ? '未记录 / Not recorded' : '待加载新版后台 / Backend update pending')));
+    }
+    const reference = detail?.references;
+    facts.push('参考资料 / References: ' + (reference?.status === 'present'
+      ? '有 / Yes' + (reference.names?.length ? ' · ' + reference.names.join('、') : '')
+      : reference?.status === 'absent' ? '无 / No' : detail ? '未记录 / Unknown' : '待加载新版后台 / Backend update pending'));
+    if (!row.succeeded) {
+      const reasons = {exhausted:`${row.attempts} 次尝试，额度耗尽 / Attempt budget exhausted`,
+        stopped:'人工结束 / Ended by operator', interrupted:'实验中断 / Interrupted',
+        error:'发生错误 / Error', completed:'AI 报告完成，但未记录成功版本 / AI reported complete; successful version not recorded', waiting_operator:'等待人工处理 / Waiting for operator',
+        waiting_reset:'等待复位 / Waiting for reset', paused:'已暂停 / Paused'};
+      const prefix = ['exhausted', 'stopped'].includes(row.status) ? '未完成原因 / Not completed: '
+        : '当前状态 / Current status: ';
+      facts.push(prefix + (reasons[row.status] || '实验进行中 / In progress'));
+      const codes = {operator_ended_experiment:'', process_restarted_no_replay:'服务重启后保留记录，未自动续跑 / Preserved after restart; not resumed',
+        operator_requested_device_recovery:'设备恢复导致中断 / Interrupted for device recovery',
+        runtime_fault_or_unknown_outcome:'执行故障或动作结果未确认 / Execution fault or unverified outcome',
+        initial_return_failed_or_unverified:'复位失败或结果未确认 / Reset failed or unverified',
+        three_invalid_model_responses:'模型连续返回无效结果 / Repeated invalid model responses'};
+      const reason = detail?.reason || '';
+      if (reason) {
+        const text = Object.prototype.hasOwnProperty.call(codes, reason) ? codes[reason] : reason;
+        if (text) facts.push('具体原因 / Details: ' + text);
+      }
+    }
+    return facts;
+  }
+
   const RECORD_STATUS = {completed: 'AI 报告完成 / AI reported complete', exhausted: '额度用尽 / Budget exhausted',
     stopped: '人工结束 / Ended by operator', error: '出错 / Error', waiting_operator: '等待人工 / Waiting',
     waiting_reset: '等待复位 / Waiting for reset', interrupted: '重启中断 / Interrupted'};
@@ -1425,7 +1501,7 @@
   function filteredRecords() {
     const terms = $('exp-records-search').value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
     return recordRows.filter(row => {
-      const text = [row.operator_summary, row.goal, row.criteria, row.session_id, ...(row.tags || [])].join(' ').toLocaleLowerCase();
+      const text = [row.operator_summary, row.goal, row.criteria, row.session_id, ...recordFacts(row), ...(row.tags || [])].join(' ').toLocaleLowerCase();
       return terms.every(term => text.includes(term));
     });
   }
@@ -1473,6 +1549,9 @@
       summary.append(el('span', 'exp-record-summary', row.operator_summary
         ? '实验者总结 / Operator summary: ' + row.operator_summary
         : '实验者总结：未填写 / No operator summary'));
+      const facts = el('span', 'exp-record-facts');
+      for (const fact of recordFacts(row)) facts.append(el('span', 'exp-record-fact', fact));
+      summary.append(facts);
       for (const tag of row.tags || []) summary.append(el('span', 'exp-record-tag', tag));
       if ((row.videos || []).length) summary.append(el('span', 'exp-record-meta', '🎥 ' + row.videos.length));
       summary.append(el('span', 'exp-record-meta',

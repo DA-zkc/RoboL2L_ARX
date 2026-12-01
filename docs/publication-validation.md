@@ -67,3 +67,17 @@ test_experiment_summary
 test_markdown_references
 test_model_api_probe
 ```
+
+## 2026-12-01 follow-up source sync
+
+This follow-up copies 58 changed source, documentation, test and Meta reference files from the workstation. It adds operator-only manual override during software stop, inline stop/recovery controls, saved-summary wrapup, evidence-based archive details, Meta drag-and-drop, independently frozen reset speed (default multiplier 0.3), and Start-time consent for the existing bounded no-motion retry policy. The independent publication README, packaging, ignore rules and source notices are preserved and updated separately.
+
+Two test fixtures were brought up to date without changing runtime behavior: the summary renderer fixture now includes its reset-speed display state, and the legacy continuation fixture explicitly omits the automatic retry policy installed by new Start calls.
+
+Validation: the 260-case Python batch initially encountered 19 sandbox socket-permission errors and the legacy fixture failure. With local Mock sockets allowed, 259 of 260 passed; the remaining legacy fixture was corrected and all six operator-continuation cases then passed. The long-running batch had imported the old fixture before that correction. All 16 Node UI suites passed after fixing the summary fixture. Changed Python/JavaScript/JSON syntax and `git diff --check` passed. This is a targeted regression check, not an assertion that the entire historical suite passes.
+
+The Python batch used `PYTHONPATH=.:tests:../ARX5_beta ../RoboL2L/.venv/bin/python -m unittest` with: `test_arx_manual_override`, `test_arx_manual_positioning`, `test_arx_native_policy`, `test_emergency_stop`, `test_device_reliability`, `test_experiment_auto_reset`, `test_experiment_pipeline`, `test_experiment_summary`, `test_gripper_reset`, `test_markdown_references`, `test_record_summary`, `test_fixed_initial_pose`, `test_experiment_replay` and `test_operator_continuation`. UI checks executed each `tests/test_*ui.js` with Node.
+
+The Meta documents and original source archive retain their upstream bytes and provenance. All seven original SHA-256 entries and both single-document import ZIPs were verified. All 58 copied files match the source hashes in `config/source-snapshot.json`. A repository-wide credential-pattern and artifact-name scan found no matching credentials, runtime directories, videos or weights; credential-like string assignments in the changed tests are explicit dummy values. This bounded scan is not an exhaustive secret-detection guarantee.
+
+No live controller, camera, model request, service reload or CAN installation is part of this publication. Mock/software verification is not physical acceptance, and the publication does not assert that each workstation has loaded these changes.
