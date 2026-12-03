@@ -22,6 +22,7 @@ def request_digest(messages):
 
 
 _pending = threading.BoundedSemaphore(2)
+MODEL_RETRY_TIMEOUT_S = 300
 
 
 class ModelCallFailure(RuntimeError):
@@ -124,7 +125,7 @@ def cancellable_decision(model, messages, cancel):
         return value
 
 
-def record_model_call(folder, model, messages, *, phase, attempts, retry, cancel=None):
+def record_model_call(folder, model, messages, *, phase, attempts, retry, cancel=None, timeout_s=None):
     request_id = uuid4().hex
     path = Path(folder) / 'model-requests' / (request_id + '.json')
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -151,9 +152,22 @@ def record_model_call(folder, model, messages, *, phase, attempts, retry, cancel
                   boundary='logical_messages_at_model_decide_not_network_capture',
                   messages_sha256=request_digest(messages), messages=archived,
                   model={k: settings[k] for k in ('model', 'provider', 'reasoning', 'transport') if k in settings})
+    if timeout_s is not None:
+        record['timeout_s'] = timeout_s
     write_json(path, record)
     try:
-        value = model.decide(messages) if cancel is None else cancellable_decision(model, messages, cancel)
+        missing = object()
+        previous_timeout = getattr(model, 'timeout_s', missing)
+        if timeout_s is not None:
+            model.timeout_s = timeout_s
+        try:
+            value = model.decide(messages) if cancel is None else cancellable_decision(model, messages, cancel)
+        finally:
+            if timeout_s is not None:
+                if previous_timeout is missing:
+                    del model.timeout_s
+                else:
+                    model.timeout_s = previous_timeout
     except Exception as error:
         record.update(status='cancelled_response_discarded' if cancel and cancel() else 'error',
                       finished_s=time.time(), error_type=type(error).__name__,

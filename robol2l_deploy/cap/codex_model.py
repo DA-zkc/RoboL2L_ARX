@@ -41,12 +41,12 @@ def configuration():
     local = Path(__file__).resolve().parents[2] / '.franka-player/tools/codex/node_modules/.bin/codex'
     # The first live experiment call (gpt-6-astra, medium, two camera images) had
     # not returned when the original fixed 240 s budget ran out. How long it
-    # really needs is unknown, so the default is a looser 600 s and
+    # really needs is unknown, so the default is a looser 900 s and
     # ROBOL2L_CODEX_TIMEOUT_S can override it (clamped to 30..3600 s).
     try:
-        timeout_s = int(os.environ.get('ROBOL2L_CODEX_TIMEOUT_S') or 600)
+        timeout_s = int(os.environ.get('ROBOL2L_CODEX_TIMEOUT_S') or 900)
     except ValueError:
-        timeout_s = 600
+        timeout_s = 900
     return {
         'model': os.environ.get('ROBOL2L_CODEX_MODEL', 'gpt-6-astra'),
         'reasoning': os.environ.get('ROBOL2L_CODEX_REASONING', 'medium'),

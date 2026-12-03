@@ -781,10 +781,10 @@ class ModelSettingsTests(unittest.TestCase):
     def test_api_timeout_is_a_named_error_and_configurable(self):
         import requests
         self.configure();model=ExperimentAPIModel(self.profiles.read())
-        self.assertEqual(model.timeout_s,600)
+        self.assertEqual(model.timeout_s,900)
         with patch('requests.post',side_effect=requests.Timeout()) as post, self.assertRaisesRegex(RuntimeError,'^model_request_timeout$'):
             model.decide([])
-        self.assertEqual(post.call_args.kwargs['timeout'],600)
+        self.assertEqual(post.call_args.kwargs['timeout'],900)
         with patch.dict(os.environ,{'ROBOL2L_MODEL_TIMEOUT_S':'1200'}):
             self.assertEqual(ExperimentAPIModel(self.profiles.read()).timeout_s,1200)
 
@@ -1108,6 +1108,36 @@ class LauncherEntryTests(unittest.TestCase):
 
 
 class ExperimentHTTPTests(unittest.TestCase):
+    def test_initial_capture_failure_has_explicit_retry_route(self):
+        model = Mock(label='initialization_http', settings={'model': 'test'})
+        model.decide.return_value = dict(kind='finish', reason='mock completed')
+        self.runtime.get_observation()  # Simulate cameras already recovered/ready.
+        with patch('robol2l_deploy.cap.experiment_models.ModelProfiles.model', return_value=model):
+            self.post('fixed-initial-capture', {'confirmed': True})
+            with patch.object(self.runtime, 'get_observation', side_effect=RuntimeError('camera_frame_timeout')):
+                self.post('start', dict(goal='test', criteria='test', confirmed=True), 202)
+                first = self.wait()
+            self.assertEqual(first['status'], 'error')
+            self.assertTrue(first['initialization_retry_available'])
+            model.decide.assert_not_called()
+            body = dict(session_id=first['session_id'], confirmed=True, expected_retries=0)
+            self.post('retry-initialization', dict(body, confirmed=False), 409)
+            self.post('retry-initialization', dict(body, expected_retries=1), 409)
+            # Missing confirmation header must never authorize the physical sequence.
+            response = self.client.post(self.url+'/api/hardware/experiment/retry-initialization',
+                                        json=body, timeout=5)
+            self.assertEqual(response.status_code, 403)
+            self.post('retry-initialization', body, 202)
+            after = self.wait()
+            self.assertEqual(after['status'], 'completed')
+            self.assertEqual(after['session_id'], first['session_id'])
+            self.assertEqual(after['attempts'], 0)
+            self.assertTrue(after['initial'])
+            self.assertEqual(after['reset_target'], first['reset_target'])
+            self.assertEqual(after['initialization_retry_count'], 1)
+            self.post('retry-initialization', body, 409)
+            self.assertEqual(model.decide.call_count, 1)
+
     def test_start_forwards_independent_reset_speed(self):
         with patch.object(ExperimentController, 'start', autospec=True, return_value={'accepted': True}) as start:
             self.post('start', dict(goal='test', criteria='test', confirmed=True,

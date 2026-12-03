@@ -33,6 +33,10 @@ def collision_prediction_message(message, details=None):
 
 
 RULES = (
+    ('initialization_retry_unavailable', '当前实验不能重试初态，请刷新状态；已有初态的实验使用原有继续流程。'),
+    ('initialization_retry_target_missing', '旧实验缺少冻结的复位目标，请结束本次实验后重新开始。'),
+    ('initialization_retry_recover_devices_first', '请先完成设备恢复并解除停止或暂停，再重新复位并记录初态。'),
+    ('stale_initialization_retry_refresh_panel', '本次初态重试已处理或状态已变化，请刷新状态；不会重复派发。'),
     ('agent_codex_not_installed', '未找到官方 Codex CLI；请安装后重试 API coding agent。不会退回普通聊天接口。'),
     ('agent_claude_not_installed', '未找到官方 Claude Code CLI；请安装后重试 API coding agent。不会退回普通聊天接口。'),
     ('agent_cli_unavailable', '无法启动 coding agent，请检查 CLI 安装和权限。'),

@@ -60,6 +60,8 @@ class ModelAPIProbeTests(unittest.TestCase):
             post.assert_not_called()
         self.assertFalse(self.path.exists())
         self.assertTrue(self.profiles.public()['api_test_supported'])
+        self.assertEqual(self.profiles.public()['api_test_mode'], 'cli_smoke_v1')
+        self.assertEqual(self.profiles.public()['api_test_timeout_s'], 30)
 
 
 class APIProbeHTTPTests(unittest.TestCase):

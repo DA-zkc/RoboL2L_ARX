@@ -3,6 +3,7 @@
 The MCP process sees only the supplied snapshot and two writable draft files.
 Validation compiles but NEVER executes the proposed robot policy.
 """
+import copy
 import ast
 import base64
 import hashlib
@@ -12,6 +13,7 @@ import sys
 import time
 
 from . import player_pre
+from .storage import write_json
 
 FIELDS = ('pre_a', 'pre_b', 'post', 'assist_type', 'assist_evidence')
 MAX_TEXT = 512_000
@@ -62,19 +64,72 @@ PLAYER_TOOLS = [
                                  unexpected=STRING, root_cause=STRING), ('verdicts','unexpected','root_cause'))),
 ]
 
+def coding_toolset(player, phase, *, merged, direct_review=False):
+    if direct_review and phase == 'review' and not player:
+        tool = copy.deepcopy(next(t for t in TOOLS if t['name'] == 'submit_decision'))
+        tool['description'] = 'Submit the review verdict and POST evidence. program requests a later attempt; no source is executed.'
+        tool['inputSchema']['required'] = ['kind', 'reason', 'post']
+        return [tool]
+    tools = TOOLS + PLAYER_TOOLS if player else TOOLS
+    phase = player['phase'] if player else phase
+    if merged and phase == 'generate':
+        return [tool for tool in tools if tool['name'] not in ('validate_program', 'submit_pre_b')]
+    return tools
+
 
 class CodingWorkspace:
-    def __init__(self, root):
+    def __init__(self, root, *, claude=False):
         self.root = Path(root).resolve()
         self.manifest = json.loads((self.root / 'manifest.json').read_text())
         self.stage = None
-        self.tools = TOOLS
         self.validated = None
         if 'player' in self.manifest:
             archive = (self.root / 'stage-path').read_text()
             self.stage = player_pre.Stage(self.manifest['player'], archive, self.root)
             self.validated = self.stage.data.get('validated')
-            self.tools = TOOLS + PLAYER_TOOLS
+        self.decision_phase = self.manifest.get('decision_phase')
+        merged = self.manifest.get('decision_source') == 'validate_on_submit'
+        self.direct_review = self.manifest.get('review_input_mode') == 'direct_v1'
+        self.tools = coding_toolset(self.manifest.get('player'), self.decision_phase,
+                                   merged=merged, direct_review=self.direct_review)
+        # A running console may still create workspaces using the previous
+        # inline-source protocol until its operator reloads it.
+        self.inline_source = self.decision_phase and 'decision_source' not in self.manifest
+        ordered_generation = self.stage and self.stage.config['phase'] == 'generate'
+        self.combined_generation = merged and self.decision_phase == 'generate'
+        if self.inline_source or claude or ordered_generation or self.combined_generation:
+            self.tools = copy.deepcopy(self.tools)
+        if ordered_generation or self.combined_generation:
+            submit = next(tool for tool in self.tools if tool['name'] == 'submit_decision')
+            submit['description'] = 'For generation, validate current source.py and submit the program and PRE-B together. On success finish the turn. No physical execution.'
+            if ordered_generation:
+                submit['inputSchema']['properties']['risks'] = dict(type='array', minItems=1, maxItems=6,
+                                                                   items=strings(player_pre.RISK_FIELDS))
+                submit['description'] += ' Supply risks to bind structured PRE-B to the validated program hash.'
+        if self.inline_source:
+            submit = next(tool for tool in self.tools if tool['name'] == 'submit_decision')
+            submit['inputSchema']['properties']['source'] = STRING
+            submit['description'] = 'Submit a decision with phase records and complete source for generation.'
+        if claude:
+            for tool in self.tools:
+                spec = tool['inputSchema']
+                if tool['name'] in ('list_files', 'validate_program'):
+                    spec['properties']['mode'] = {'type': 'string', 'enum': ['standard']}
+                elif tool['name'] == 'submit_pre_a':
+                    binding = self.manifest['player']['binding']
+                    first = binding['version'] == 'v00' and binding['program_id'] == 'c001'
+                    spec['properties']['relation'] = {'type': 'string', 'enum': ['first'] if first else ['same-class', 'new-class']}
+                    spec['properties']['failure_mode'] = {'type': 'string', 'enum': ['initial'] if first else list(player_pre.FAILURE_MODES)}
+                elif tool['name'] == 'submit_post':
+                    props = spec['properties']
+                    verdict = props['verdicts']['items']['properties']
+                    # strings() shares its scalar schema among fields. Replace
+                    # each constrained field without narrowing free-text findings.
+                    props['root_cause'] = {'type': 'string', 'enum': [*player_pre.FAILURE_MODES, 'none']}
+                    verdict['verdict'] = {'type': 'string', 'enum': ['hit', 'miss', 'inconclusive']}
+                    target = self.manifest['player'].get('post_target')
+                    if target and target.get('evidence'):
+                        verdict['evidence'] = {'type': 'string', 'enum': target['evidence']}
 
     def path(self, name, allowed):
         if not isinstance(name, str) or name not in allowed:
@@ -98,6 +153,10 @@ class CodingWorkspace:
             raise ValueError('unknown_tool')
         expected = spec['inputSchema']
         if not isinstance(args, dict) or not set(expected['required']) <= args.keys() <= expected['properties'].keys():
+            self.audit(name, False, error_type='invalid_tool_arguments')
+            raise ValueError('invalid_tool_arguments')
+        if 'mode' in args and args['mode'] != 'standard':
+            self.audit(name, False, error_type='invalid_tool_arguments')
             raise ValueError('invalid_tool_arguments')
         details = {}
         try:
@@ -155,10 +214,31 @@ class CodingWorkspace:
             result = dict(valid=True, sha256=self.validated, executed=False,
                           scope='Python compilation and CaP AST validation only; no robot or simulation execution')
         elif name == 'submit_decision':
+            args = dict(args)
+            combined_risks = 'risks' in args
+            risks = args.pop('risks', None)
             if args['kind'] not in ('program', 'finish', 'assist') or not isinstance(args['reason'], str) or not args['reason'].strip():
                 raise ValueError('invalid_decision')
+            if self.direct_review and not (isinstance(args.get('post'), str) and args['post'].strip()):
+                raise ValueError('review_requires_post_evidence')
             if any(not isinstance(v, str) or len(v.encode('utf-8')) > MAX_TEXT for v in args.values()):
                 raise ValueError('invalid_decision_fields')
+            if (self.stage and self.stage.config['phase'] == 'generate' and args['kind'] == 'program'
+                    and self.manifest.get('decision_source') == 'validate_on_submit' and not combined_risks):
+                raise ValueError('submit_decision_requires_structured_risks')
+            if combined_risks or (self.combined_generation and args['kind'] == 'program'):
+                if args['kind'] != 'program':
+                    raise ValueError('risks_require_program')
+                source = self.path('source.py', WRITABLE).read_text()
+                if not source.strip():
+                    raise ValueError('missing_program_source')
+                if self.combined_generation and not args.get('pre_b', '').strip():
+                    raise ValueError('missing_pre_b')
+                validate_source(source)
+                if combined_risks:
+                    self.stage.finalize_validated_source(source, risks)
+                self.validated = digest(source)
+                details['validated_with_pre_b'] = True
             result = dict(args)
             if self.stage:
                 self.stage.post_ready()
@@ -168,23 +248,36 @@ class CodingWorkspace:
                         result[field] = json.dumps(self.stage.data[field], ensure_ascii=False, indent=2)
             if self.stage and self.stage.config['phase'] == 'review' and args['kind'] == 'program':
                 result['source'] = ''  # The host consumes only the review outcome.
+            elif self.decision_phase == 'review' and args['kind'] == 'program':
+                result['source'] = ''
+            elif self.inline_source and args['kind'] != 'program':
+                result.pop('source', None)
+            elif self.inline_source and 'source' in args:
+                source = args['source']
+                if not source.strip():
+                    raise ValueError('missing_program_source')
+                validate_source(source)
+                self.path('source.py', WRITABLE).write_text(source)
+                self.validated = digest(source)
+                details['sha256'] = self.validated
             elif args['kind'] == 'program':
                 source = self.path('source.py', WRITABLE).read_text()
                 if self.validated != digest(source):
                     raise ValueError('validate_current_source_before_submission')
                 if self.stage:
                     player_pre.check_pre(self.stage.data, self.stage.config['binding'], source)
-                validate_source(source)
+                if not details.get('validated_with_pre_b'):
+                    validate_source(source)
                 result['source'] = source
                 details['sha256'] = self.validated
             details['kind'] = args['kind']
-            (self.root / 'decision.json').write_text(json.dumps(result, ensure_ascii=False))
+            write_json(self.root / 'decision.json', result)
             result = dict(submitted=True, kind=args['kind'], executed=False)
         return dict(content=[dict(type='text', text=json.dumps(result, ensure_ascii=False))])
 
 
-def serve(root):
-    workspace = CodingWorkspace(root)
+def serve(root, *, claude=False):
+    workspace = CodingWorkspace(root, claude=claude)
     for line in sys.stdin:
         request = None
         try:

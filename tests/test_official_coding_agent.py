@@ -35,6 +35,96 @@ class AgentTests(unittest.TestCase):
         path = model.prepare(self.root, [{'role': 'system', 'content': 'frozen context'}])
         return model, CodingWorkspace(path)
 
+    def test_quick_probe_requires_reply_and_terminal_success_without_coding(self):
+        outputs = {
+            'openai': '\n'.join([json.dumps({'type':'item.completed', 'item':{'type':'agent_message', 'text':'Connected.'}}),
+                                  '{"type":"turn.completed"}']),
+            'claude': '{"type":"result","subtype":"success","is_error":false,"result":"Connected."}',
+        }
+        for provider, output in outputs.items():
+            model = OfficialCodingAgent(config(provider))
+            original_timeout = model.timeout_s
+            def run(command, prompt, workspace, env, cancel, **kwargs):
+                self.assertEqual(kwargs['timeout_s'], 30)
+                self.assertEqual(list(workspace.iterdir()), [])
+                self.assertNotIn('submit_decision', prompt)
+                self.assertNotIn('private-test-key', str(command))
+                if provider == 'openai':
+                    self.assertFalse(any('mcp_servers.coding' in x for x in command))
+                    self.assertIn('model_reasoning_effort="low"', command)
+                else:
+                    self.assertEqual(json.loads((workspace.parent/'mcp.json').read_text()), {'mcpServers':{}})
+                    self.assertEqual(command[command.index('--max-turns')+1], '1')
+                return output
+            with patch.object(model, 'run', side_effect=run), patch.object(model, 'decide') as decide:
+                self.assertTrue(model.probe())
+                decide.assert_not_called()
+            self.assertEqual(model.timeout_s, original_timeout)
+            self.assertEqual(model.reasoning, 'medium')
+            terminal = '{"type":"turn.completed"}' if provider == 'openai' else '{"type":"result","subtype":"success"}'
+            with patch.object(model, 'run', return_value=terminal):
+                self.assertFalse(model.probe())
+            with patch.object(model, 'run', return_value=''):
+                with self.assertRaisesRegex(RuntimeError, 'agent_incomplete'): model.probe()
+            with patch.object(model, 'run', side_effect=RuntimeError('agent_request_timeout')):
+                with self.assertRaisesRegex(RuntimeError, 'agent_request_timeout'): model.probe()
+
+    def test_run_uses_separate_test_deadline_and_reaps_process(self):
+        model = OfficialCodingAgent(config())
+        original_timeout = model.timeout_s
+        start = time.monotonic()
+        with self.assertRaisesRegex(RuntimeError, 'agent_request_timeout'):
+            model.run([sys.executable, '-c', 'import time; time.sleep(30)'], '', self.root,
+                      dict(os.environ), lambda: False, timeout_s=.1)
+        self.assertLess(time.monotonic()-start, 3)
+        self.assertEqual(model.timeout_s, original_timeout)
+
+    def test_error_classification_uses_cli_diagnostics_only(self):
+        from robol2l_deploy.cap.official_agent import cli_failure
+        success = json.dumps(dict(type='assistant', message=dict(content=[dict(
+            type='text', text='HTTP 401: invalid api key')]), uuid='id403'))
+        failed = json.dumps(dict(type='result', subtype='error_during_execution', is_error=True,
+                                 result='Connection terminated', duration_ms=401))
+        self.assertEqual(cli_failure(success + '\n' + failed, ''), 'agent_request_failed')
+        for code, expected in [(401,'agent_auth_failed'),(403,'agent_auth_failed'),
+                               (429,'agent_rate_limited'),(404,'agent_endpoint_incompatible')]:
+            failure = json.dumps(dict(type='turn.failed', error={'message':f'HTTP {code}'}))
+            self.assertEqual(cli_failure(success + '\n' + failure, ''), expected)
+
+    def test_claude_large_tool_result_keeps_terminal_event_and_safe_error_detail(self):
+        import io
+        from robol2l_deploy.cap.official_agent import claude_output, cli_failure
+        unrelated = json.dumps(dict(type='user', message='x' * 16_000_001 + 'HTTP 401'))
+        failure = json.dumps(dict(type='result', subtype='error_during_execution', is_error=True,
+                                  result='API Error: 502 sensitive-provider-body'))
+        details = {}
+        compact = claude_output(io.BytesIO((unrelated + '\n' + failure).encode()), details)
+        self.assertEqual(cli_failure(compact, '', details), 'agent_request_failed')
+        self.assertEqual(details, dict(user_events=1, result_events=1, http_status=502))
+        self.assertLess(len(compact), 300)
+
+    def test_claude_tool_contract_accepts_explicit_mode_and_advertises_pre_enums(self):
+        model = OfficialCodingAgent(config('claude'))
+        model.player_context = dict(binding=dict(session_id='test', version='v00', program_id='c001'),
+                                    phase='generate', post_target=None)
+        model.player_archive = self.root / 'ledger.json'
+        path = model.prepare(self.root, [])
+        workspace = CodingWorkspace(path, claude=True)
+        specs = {t['name']: t['inputSchema'] for t in workspace.tools}
+        self.assertEqual(specs['submit_pre_a']['properties']['relation']['enum'], ['first'])
+        self.assertEqual(specs['submit_pre_a']['properties']['failure_mode']['enum'], ['initial'])
+        post = specs['submit_post']['properties']
+        self.assertIn('none', post['root_cause']['enum'])
+        self.assertNotIn('enum', post['unexpected'])
+        self.assertNotIn('enum', post['verdicts']['items']['properties']['finding'])
+        for args in ({}, {'mode':'standard'}):
+            self.assertNotIn('isError', workspace.call('list_files', args))
+        for args in ({'_call':True}, {'mode':'unknown'}):
+            with self.assertRaisesRegex(ValueError, 'invalid_tool_arguments'):
+                workspace.call('list_files', args)
+        self.assertFalse(json.loads((path/'audit.jsonl').read_text().splitlines()[-1])['ok'])
+        self.assertEqual(TOOLS[0]['inputSchema']['properties'], {})
+
     def test_actual_validation_feedback_then_repair_and_submission(self):
         model, w = self.workspace()
         w.call('write_file', {'path': 'source.py', 'content': 'import os'})
@@ -50,6 +140,25 @@ class AgentTests(unittest.TestCase):
         self.assertFalse((w.root / 'decision.json').exists())
         self.assertTrue(w.call('submit_decision', {'kind': 'program', 'reason': 'test'})['isError'])
         self.assertNotIn('private-test-key', (w.root / 'audit.jsonl').read_text())
+
+    def test_profile_route_applies_to_cli_only(self):
+        profiles = ModelProfiles(self.root / 'settings.json')
+        variables = {name: 'proxy-test' for name in (
+            'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+            'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY')}
+        with patch.dict(os.environ, variables):
+            for provider in ('openai', 'claude'):
+                profiles.save(dict(mode='api', profile_id=provider,
+                                   profile=dict(model='fixture', api_key='fixture-key')))
+                self.assertTrue(variables.items() <= profiles.model(False).environment(self.root).items())
+                profiles.save(dict(profile_id=provider, profile=dict(connection_mode='direct')))
+                agent = profiles.model(False)
+                self.assertFalse(variables.keys() & agent.environment(self.root).keys())
+                self.assertEqual(profiles.public()['profiles'][provider]['connection_mode'], 'direct')
+                self.assertTrue(variables.items() <= os.environ.items())
+                with self.assertRaisesRegex(ValueError, 'invalid_connection_mode'):
+                    profiles.save(dict(profile_id=provider, profile=dict(connection_mode='unknown')))
+                self.assertEqual(profiles.read()['profiles'][provider]['connection_mode'], 'direct')
 
     def test_workspace_cannot_read_credentials_or_write_host_files(self):
         _, w = self.workspace()

@@ -78,11 +78,14 @@ class ReviewRetryTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.runtime = StationRuntime(MockAdapter(), Path(self.tmp.name) / 'runtime')
         self.fail_review = True
+        self.seen_timeouts = []
         owner = self
         class Model:
             label = 'test_review_failure'
+            timeout_s = 900
             def decide(self, messages):
                 context = json.loads(messages[-1]['content'][0]['text'])
+                owner.seen_timeouts.append((self, context['experiment']['phase'], self.timeout_s))
                 if context['experiment']['phase'] == 'review':
                     if owner.fail_review: raise ModelRequestError(400, 'context_limit', 123456)
                     return dict(kind='program', source='raise ValueError("MUST NOT EXECUTE")',
@@ -104,6 +107,8 @@ class ReviewRetryTests(unittest.TestCase):
 
     def test_retry_review_keeps_attempt_and_never_authorizes_or_returns(self):
         self.assertTrue(self.controller.snapshot()['model_retry_supported'])
+        self.assertEqual(self.controller.snapshot()['model_retry_timeout_s'], 300)
+        self.assertTrue(all(timeout == 900 for _, _, timeout in self.seen_timeouts))
         self.assertEqual(self.controller.state['model_error']['category'], 'context_limit')
         self.fail_review = False
         with patch.object(self.controller, '_authorize', side_effect=AssertionError('motion authorization')):
@@ -112,6 +117,9 @@ class ReviewRetryTests(unittest.TestCase):
             self.wait()
         state = self.controller.snapshot()
         self.assertEqual(state['status'], 'waiting_reset')
+        retried_model, phase, timeout = self.seen_timeouts[-1]
+        self.assertEqual((phase, timeout), ('review', 300))
+        self.assertEqual(retried_model.timeout_s, 900)
         self.assertEqual(state['attempts'], 1)
         self.assertEqual(state['versions'][-1]['post'], 'Recorded incomplete attempt reviewed.')
         self.assertIsNone(state['model_error'])

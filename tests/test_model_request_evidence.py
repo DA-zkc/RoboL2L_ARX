@@ -14,6 +14,27 @@ import test_experiment_pipeline as pipeline
 
 
 class RequestEvidenceTests(unittest.TestCase):
+    def test_retry_budget_is_scoped_and_recorded_on_success_and_failure(self):
+        class Model:
+            label = 'offline'
+            timeout_s = 900
+            def decide(self, messages):
+                if self.timeout_s != 300: raise AssertionError('retry budget missing')
+                if messages: raise RuntimeError('agent_request_timeout')
+                return dict(kind='finish', reason='fixture')
+        for messages in ([], [dict(role='user', content='fail')]):
+            model = Model()
+            with tempfile.TemporaryDirectory() as tmp:
+                if messages:
+                    with self.assertRaises(RuntimeError):
+                        record_model_call(tmp, model, messages, phase='review', attempts=1, retry=1,
+                            timeout_s=300)
+                else:
+                    record_model_call(tmp, model, messages, phase='review', attempts=1, retry=1, timeout_s=300)
+                record = json.loads(next(Path(tmp).glob('model-requests/*.json')).read_text())
+                self.assertEqual(record['timeout_s'], 300)
+                self.assertEqual(model.timeout_s, 900)
+
     def test_api_input_matches_intercepted_transport_without_credentials_or_image_bytes(self):
         messages=[dict(role='system',content='工具说明'),dict(role='user',content=[
             dict(type='text',text='{"history":[],"observation_id":"frozen-frame"}'),

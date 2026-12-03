@@ -129,11 +129,15 @@ def run_cycle(controller, *, resume=None, request=None):
             c.state['versions'].append(entry)
         program_id = 'c%03d' % (len(entry['programs']) + 1)
         relative = version + '/' + program_id
+        # A repair's POST belongs to the previous program, recorded above.
+        records = (c._records(value, ('pre_a', 'pre_b'))
+                   if pre or c.state.get('player_protocol') == 'player_prompt_v2'
+                   else c._records(value))
         program = dict(program_id=program_id, source=value['source'], reason=value['reason'],
                        source_file=relative + '/source.py', result_file=relative + '/result.json',
                        before=before, status='dispatched', counted=None,
                        rejected=c.state.get('gate', {}).get('rejected', 0),
-                       **pre, **(c._records(value, ('pre_a', 'pre_b')) if pre else c._records(value)))
+                       **pre, **records)
         entry['programs'].append(program)
         # Top-level fields consistently identify the most recent code only;
         # all earlier code/receipts remain immutable in programs and on disk.

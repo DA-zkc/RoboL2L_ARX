@@ -1,7 +1,6 @@
 'use strict';
 (() => {
-  // The scroll viewport and dock are siblings. Neither the button nor its
-  // details can cover content, including the experiment's nested scrollers.
+  // The experiment stop lives beside machine status; other pages use the dock.
   const viewport = document.createElement('div');
   viewport.id = 'software-stop-viewport';
   for (const child of [...document.body.children]) {
@@ -25,8 +24,17 @@
     <p id="software-stop-recovery-status" role="status"></p>
     <div id="software-stop-manual" hidden></div></div>`;
   const main = viewport.querySelector('main');
+  function sizeDock() {
+    const inline = bar.parentElement !== document.body;
+    document.body.style.setProperty('--stop-dock-height', inline ? '0px' : bar.getBoundingClientRect().height+'px');
+  }
   function locateDetails() {
     const active = document.querySelector('.page-panel:not([hidden])');
+    const stopHost = active?.id === 'experiment-panel' ? document.getElementById('exp-machine-heading') : null;
+    const stopParent = stopHost || document.body;
+    if (bar.parentElement !== stopParent) stopParent.append(bar);
+    document.body.classList.toggle('has-inline-stop', !!stopHost);
+    sizeDock();
     const host = active?.id === 'experiment-panel' ? document.getElementById('exp-stop-recovery')
       : active?.querySelector('[data-stop-recovery]');
     if (host) {
@@ -35,15 +43,17 @@
     } else if (main && details.parentElement !== main) main.prepend(details);
   }
   locateDetails();
-  document.querySelectorAll('[data-panel]').forEach(button => button.addEventListener('click', locateDetails));
+  document.querySelectorAll('[data-panel]').forEach(button => button.addEventListener('click', () => {
+    locateDetails();
+    // Panel visibility is changed by the app's later click handler.
+    setTimeout(locateDetails, 0);
+  }));
   document.getElementById('software-stop-jump').addEventListener('click', () => {
     locateDetails(); details.open = true;
     details.scrollIntoView({block:'nearest', behavior:'smooth'});
     details.querySelector('summary').focus({preventScroll:true});
   });
-  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => {
-    document.body.style.setProperty('--stop-dock-height', bar.getBoundingClientRect().height+'px');
-  }).observe(bar);
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(sizeDock).observe(bar);
   const stop = document.getElementById('software-stop');
   const release = document.getElementById('software-stop-release');
   const resume = document.getElementById('software-stop-resume');

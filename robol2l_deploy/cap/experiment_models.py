@@ -68,6 +68,7 @@ class ModelProfiles:
             profile.setdefault('provider', key if key in ('openai', 'claude') else 'openai')
             profile.setdefault('name', 'OpenAI 默认 / Default' if key == 'openai' else 'Claude 默认 / Default')
             profile.setdefault('reasoning', value['reasoning'])
+            profile.setdefault('connection_mode', 'proxy')
         value.setdefault('profile_id', value.get('provider', 'openai'))
         value['schema_version'] = 2
         return value
@@ -76,6 +77,10 @@ class ModelProfiles:
         value = self.read()
         value['api_key_env_editable'] = True
         value['api_test_supported'] = True
+        value['connection_mode_supported'] = True
+        from .official_agent import PROBE_TIMEOUT_S
+        value['api_test_mode'] = 'cli_smoke_v1'
+        value['api_test_timeout_s'] = PROBE_TIMEOUT_S
         value['openai_streaming_supported'] = True
         from .official_agent import availability
         value['api_coding_agent_supported'] = True
@@ -102,7 +107,7 @@ class ModelProfiles:
             key = uuid4().hex
             value['profiles'][key] = dict(name='', provider=provider,
                 base_url='https://api.anthropic.com/v1' if provider == 'claude' else 'https://api.openai.com/v1',
-                model='', api_key='', api_key_env='', reasoning=value['reasoning'])
+                model='', api_key='', api_key_env='', reasoning=value['reasoning'], connection_mode='proxy')
         else:
             # Compatibility with the old provider selector; named UI always supplies an ID.
             key = body.get('profile_id', body.get('provider', value['profile_id']))
@@ -128,7 +133,7 @@ class ModelProfiles:
         elif 'reasoning' in body: profile['reasoning'] = body['reasoning']
         value.update(profile_id=key, provider=provider)
         supplied = body.get('profile', {})
-        if not isinstance(supplied, dict) or set(supplied) - {'base_url', 'model', 'api_key', 'api_key_env'}:
+        if not isinstance(supplied, dict) or set(supplied) - {'base_url', 'model', 'api_key', 'api_key_env', 'connection_mode'}:
             raise ValueError('invalid_model_profile')
         for field, item in supplied.items():  # not `key`: that still names the profile
             if not isinstance(item, str):
@@ -137,6 +142,8 @@ class ModelProfiles:
                 profile[field] = item.strip()
                 if field == 'api_key' and body.get('clear_key') is not True:
                     validate_api_key(profile[field])
+        if profile['connection_mode'] not in ('proxy', 'direct'):
+            raise ValueError('invalid_connection_mode')
         key_env = profile.get('api_key_env', '')
         if key_env and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', key_env):
             raise ValueError('invalid_api_key_env')
@@ -182,18 +189,19 @@ class ModelProfiles:
             from .model import FeedbackFixture
             return FeedbackFixture()
         if cfg['mode'] == 'codex':
-            from .codex_model import CodexModel, configuration
+            from .codex_model import configuration
+            from .official_agent import CodexPlanAgent
             from .experiment import DECISION_FIELDS
             settings = configuration()
             if cfg['codex_model']: settings['model'] = cfg['codex_model']
             settings['reasoning'] = cfg['reasoning']
             # Declare the experiment record fields, or the output schema drops them.
-            return CodexModel(**settings, extra_fields=DECISION_FIELDS)
+            return CodexPlanAgent(**settings, extra_fields=DECISION_FIELDS)
         from .official_agent import OfficialCodingAgent
         return OfficialCodingAgent(cfg)
 
     def test_api(self, body):
-        """Probe the actual official agent/tool loop without robot data or execution."""
+        """Check a short official CLI reply without robot data or coding tools."""
         if not isinstance(body, dict) or set(body) != {'profile_id'}:
             raise ValueError('invalid_model_test')
         cfg = self.read()
@@ -361,9 +369,9 @@ def openai_stream_text(response, deadline):
 def request_timeout():
     """Per-request budget for API models; same default and bounds as Codex."""
     try:
-        value = int(os.environ.get('ROBOL2L_MODEL_TIMEOUT_S') or 600)
+        value = int(os.environ.get('ROBOL2L_MODEL_TIMEOUT_S') or 900)
     except ValueError:
-        value = 600
+        value = 900
     return min(max(value, 30), 3600)
 
 

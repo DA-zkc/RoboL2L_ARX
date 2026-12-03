@@ -7,8 +7,11 @@ API mode runs an official coding agent, not a single chat completion:
 | OpenAI | Official `codex exec` | Responses API |
 | Claude | Official `claude -p` (Claude Code) | Anthropic Messages with tool use |
 
-The existing **Codex plan** mode is unchanged: it uses the local ChatGPT login
-and its previous generation-only configuration. API mode uses only the chosen
+**Codex plan** uses the same official coding-agent loop and offline MCP tools,
+authenticated with the existing local ChatGPT login and Codex subscription usage.
+It ignores user CLI configuration and does not inherit API keys or provider overrides.
+Credentials remain managed by the official CLI; no credential copy is created.
+New experiments use the same Player protocol, cancellation and submission checks. API mode uses only the chosen
 profile's API key, endpoint and model. It never falls back to the ChatGPT login,
 a different provider, or the old chat transport.
 
@@ -19,25 +22,39 @@ temporary coding workspace containing `input.md`, the frozen observation images,
 `source.py`, and `notes.md`. Input includes the original task, CaP API contract,
 references, history and feedback. `read_file` returns an explicit continuation
 offset so long contexts can be read completely without silently cutting a line.
+Claude Code receives the complete frozen text and labeled JPEG images in its
+initial stream-json user message. It can revisit them with the same MCP tools.
 
 The six base MCP tools are `list_files`, `read_file`, `read_image`, `write_file`,
 `validate_program`, and `submit_decision`. The agent can inspect the snapshot,
 write/edit a complete program, see compilation/AST errors, repair it, and submit.
 Validation uses the same CaP `_ProgramValidator` and Python compiler as the host.
 Only the current successfully validated source can be submitted as a program.
-New experiments started with either official API harness freeze `player_pre_v1`.
-The host adds three record tools. Before editing a policy, submit PRE-A with the
-known evidence, unknowns, approach, change and targeted failure mode. After
-validating the final draft, submit PRE-B with 1–6 risks, predictions, checkpoints,
-costs and follow-up actions. Risk IDs follow list order (R1, R2, …). Each source
-edit invalidates PRE-B. Immediately before generation dispatch the host verifies
-the session, version/program ID, archived records and SHA-256 of the actual source.
+New official CLI experiments use `player_prompt_v2`. During generation Codex
+reads the frozen text and images with MCP, then writes `source.py` and calls
+`submit_decision` once with PRE-A analysis and PRE-B predictions. The tool reads
+the current file, checks the CaP AST, compiles it and saves the decision with that
+source. The tool audit records its SHA-256. During review, POST accompanies the
+final decision and no source is dispatched. A failed validation can be corrected.
 
-After execution, submit one POST verdict per risk with an existing evidence file
-from that specific program. A same-scene repair closes the preceding program's
-POST before its own PRE-A. Review can request the next attempt without generating
-executable source. The stage checkpoint and draft are retained across explicit
-same-request retries. Existing experiments keep their original record policy.
+For `player_prompt_v2` reviews, Codex receives the full prepared review text in
+its first prompt and the frozen images through native `--image` attachments.
+Claude receives the text and images in its first native multimodal message.
+Review exposes only `submit_decision`, with a required nonempty POST. There is
+no file-reading round trip or code editing during review. The host replaces
+code-authoring instructions and removes API function/type schemas; task criteria,
+operator context, references, existing bounded history, source, measurement
+receipts, uncertainty and image content are preserved. This does not make model
+judgments independent physical verification. Legacy ordered Player reviews retain
+their original protocol.
+Each formal CLI invocation has a default budget of 900 seconds; the quick API
+test retains its independent 30-second budget. Existing `player_pre_v1`
+experiments retain their ordered records and retry checkpoints. After PRE-A
+and the draft write, these experiments pass structured `risks` in the final
+`submit_decision` call. That call checks the source and each risk, binds PRE-B to
+the source hash and writes the submission. An edit invalidates the submission.
+New Player generation workspaces expose a single final submission path.
+Workspaces created by earlier controller versions keep their original tools.
 
 Plain final chat text is not an executable submission. A successful CLI terminal
 event and valid tool submission are both required.
@@ -60,6 +77,13 @@ HTTP failures are not automatically retried; the operator uses the original
 request retry flow. The request archive records the harness, tool names,
 success/failure, draft hashes and terminal status. Raw CLI stderr/stdout, API
 keys and CLI configuration files are not copied into experiment archives.
+The archive records CLI exit code and host deadline markers for both providers,
+plus input mode and safe completion event classifications/order. Claude also
+records event counts. Codex intermediate error events remain in the audit but do
+not reject a later successful `turn.completed`. An explicit `turn.failed`, an
+error after completion, missing completion, unexpected tool, nonzero exit,
+cancellation, or missing/invalid submission still rejects the request. Raw error
+text is never archived. HTTP status is retained when identifiable.
 Codex's nonfatal fallback-model-metadata notice is recorded as
 `model_metadata_fallback`; it is not physical or model-capability validation.
 
@@ -88,12 +112,16 @@ credential store/environment and are passed only to the child process through
 its environment. CLI home/config directories are temporary and do not inherit
 user hooks, plugins, MCP servers, or subscription credentials.
 
-**Test active API agent** uses the same official harness with a small synthetic
-task: read the input, write `result = 2 + 2`, compile/validate it, and submit it.
-It does not run that code or send robot data. It can involve several paid model
-calls. It only passes if actual tool receipts demonstrate the required loop.
-CLI presence alone is not a successful API test. Old running backends display
-the explicit pending-reload notice and retain their original API test behavior.
+**Quick API test** invokes the selected official CLI with the saved endpoint,
+key and model, asking only for a brief reply. A nonempty reply and a successful
+CLI terminal event pass; no exact reply wording, file writes, validation or
+decision submission are required. The test uses an empty temporary workspace,
+no coding MCP server, low reasoning effort and an independent 30-second process
+budget (plus brief process cleanup). It does not send robot data. There is no
+automatic HTTP retry or chat-interface fallback. Production coding requests
+retain their complete tool loop and normal timeout. The UI displays elapsed time.
+Old backends explicitly show that the quick test needs a reload. The full coding
+loop remains available to offline integration fixtures as `probe_coding_loop()`.
 
 ## Verification
 
@@ -115,3 +143,13 @@ do not restart the hardware owner for this feature.
 Official references: [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp),
 [Codex provider configuration](https://learn.chatgpt.com/docs/config-file/config-advanced),
 and [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference).
+
+## Explicit retry budget
+
+A failed model request retried by the operator has a 300-second per-call budget,
+including the official CLI tool loop. This applies to original-input generation
+and review retries and the legacy review-retry entry. Ordinary generation/review
+keep their configured budgets; the API smoke test remains 30 seconds. The scoped
+budget is archived as `timeout_s` and restored before any later ordinary call.
+Provider errors may still arrive before the local deadline; this limit does not
+mask those errors or automatically retry a failed request.

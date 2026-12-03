@@ -6,7 +6,7 @@ async function fixture() {
   const nodes = {}, node = id => {
     if (nodes[id]) return nodes[id];
     const element = {disabled:id==='software-stop',hidden:false,dataset:{},children:[],listeners:{},
-      classList:{add(){}},style:{setProperty(){}},setAttribute(){},scrollIntoView(){this.scrolled=true;},focus(){},
+      classList:{add(){},toggle(){}},getBoundingClientRect(){return {height:86};},style:{setProperty(){}},setAttribute(){},scrollIntoView(){this.scrolled=true;},focus(){},
       addEventListener(type,fn){this.listeners[type]=fn;},
       append(child){if(child.parentElement)child.parentElement.children=child.parentElement.children.filter(c=>c!==child);this.children.push(child);child.parentElement=this;},
       prepend(child){this.append(child);},
@@ -62,12 +62,14 @@ async function fixture() {
   assert.equal(node('software-stop-details').parentElement,node('control-recovery'));
   node('software-stop-manual').querySelector('[data-manual-delay]').value='5';
   f.switchPanel('experiment-panel');
+  assert.equal(node('software-stop-bar').parentElement,node('exp-machine-heading'));
   await node('software-stop-jump').listeners.click();
   assert.equal(node('software-stop-details').parentElement,node('exp-stop-recovery'));
   assert.equal(node('software-stop-details').scrolled,true);
   assert.equal(node('software-stop-manual').querySelector('[data-manual-delay]').value,'5');
   assert.equal(f.posts().length,0,'navigation to inline details cannot send a control command');
   f.switchPanel('api-panel');
+  assert.equal(node('software-stop-bar').parentElement,node('body'));
   assert.equal(node('software-stop-details').parentElement,node('main'));
   f.switchPanel('observe-panel');
   await node('software-stop').listeners.click();

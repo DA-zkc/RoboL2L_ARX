@@ -9,7 +9,7 @@ from ..adapters import STATION_BACKENDS, make_station_adapter
 from ..runtime import StationRuntime
 from ..web import hardware_handler
 from ..physical import authorize,revoke
-from .codex_model import CodexModel
+from .official_agent import CodexPlanAgent
 from .session import CapController
 from .physical_task import DualJointTask,PhysicalPickPlaceTask,PhysicalProbeTask
 
@@ -47,7 +47,7 @@ def main():
     try:
         # Acquire the installed station observation before enabling the session.
         runtime.get_observation()
-        model=CodexModel(args.codex_model,executable=args.codex_bin)
+        model=CodexPlanAgent(args.codex_model,executable=args.codex_bin)
         if args.task == 'joint':
             task = DualJointTask(args.goal)
         else:

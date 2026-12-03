@@ -387,7 +387,7 @@
     $('exp-versions-empty').hidden = versions.length > 0;
     for (const entry of versions) {
       const outcome = verdict(entry);
-      const signature = JSON.stringify([outcome, entry.pre_a, entry.pre_b, entry.post, entry.rejected,
+      const signature = JSON.stringify([outcome, entry.pre_a, entry.pre_b, entry.post, entry.player_pre, entry.player_post, entry.rejected,
         entry.feedback?.call_summary?.total ?? entry.feedback?.calls?.length ?? 0,
         entry.programs, (experiment.replays || []).filter(r => r.version === entry.version)]);
       let box = host.querySelector(`[data-version="${entry.version}"]`);
@@ -410,15 +410,7 @@
       }
       if (entry.rejected) body.append(el('p', 'exp-rejected',
         `机器检查退回 ${entry.rejected} 次后通过，未占用尝试次数 / Bounced by the machine check ${entry.rejected} time(s) before passing; no attempt spent`));
-      if (entry.player_pre) appendPlayerRecords(body, entry);
-      for (const [key, label] of entry.player_pre ? [] : RECORDS) {
-        const record = el('div', 'exp-record');
-        record.dataset.kind = key;
-        if (!entry[key]) record.dataset.missing = 'yes';
-        record.append(el('span', '', label),
-          el('p', '', entry[key] || '模型未提供此项记录 / The model did not provide this record'));
-        body.append(record);
-      }
+      appendProgramRecords(body, entry);
       const source = el('details', 'exp-source');
       source.append(el('summary', '', `这一版执行的程序 / Program executed for ${entry.version}`),
         el('pre', '', entry.source || ''));
@@ -461,20 +453,52 @@
     host.append(el('p', '', post.unexpected + ' · ' + post.root_cause));
   }
 
+  function appendProgramRecords(host, program) {
+    if (program.player_pre) { appendPlayerRecords(host, program); return; }
+    const notes = {};
+    function collect(line, origin) {
+      const match = line.trim().match(/^pre[-_ ]([ab])(?:\s*[:：]\s*|\s+)(.+)$/i);
+      if (!match) return;
+      const key = 'pre_' + match[1].toLowerCase();
+      if (!notes[key]) notes[key] = {origin, lines:[]};
+      if (notes[key].origin === origin && !notes[key].lines.includes(match[2])) notes[key].lines.push(match[2]);
+    }
+    if (!program.pre_a || !program.pre_b) {
+      if (typeof program.feedback?.stdout === 'string') {
+        for (const line of program.feedback.stdout.split('\n')) collect(line, '执行输出 / Output');
+      }
+      // Older API runs put PRE text in literal print calls. Read only the saved text.
+      for (const line of (program.source || '').split('\n')) {
+        const literal = line.match(/^\s*print\(\s*(?:'([^'\\]*)'|"([^"\\]*)")\s*\)\s*$/i);
+        if (literal) collect(literal[1] ?? literal[2], '源码标注 / Source note');
+      }
+    }
+    for (const [key, label] of RECORDS) {
+      const note = !program[key] && notes[key];
+      const text = program[key] || note?.lines.join('\n');
+      const record = el('div', 'exp-record');
+      record.dataset.kind = key;
+      if (!text) record.dataset.missing = 'yes';
+      record.append(el('span', '', note ? label + ' · ' + note.origin : label),
+        el('p', '', text || '未记录 / No record'));
+      host.append(record);
+    }
+  }
+
   function programHistory(entry) {
     const history = el('div', 'exp-program-history');
     history.append(el('p', '', `${entry.programs.length} 份代码 · ${entry.counted ? '已计 1 次 / One try spent' : '未扣额度 / No try spent'}`));
     for (const program of entry.programs) {
-      const row = el('details', 'exp-source');
+      const row = el('section', 'exp-program');
       const count = program.counted === null ? '判定待完成 / Pending' : program.counted ? '计入额度 / Counted' : '不计额度 / Uncounted';
-      row.append(el('summary', '', `${entry.version} / ${program.program_id} · ${count}`));
-      if (program.player_pre) appendPlayerRecords(row, program);
-      for (const [key, label] of program.player_pre ? [] : RECORDS) {
-        if (program[key]) row.append(el('strong', '', label), el('p', '', program[key]));
-      }
-      row.append(el('p', '', program.reason || ''), el('pre', '', program.source || ''));
-      if (program.feedback) row.append(feedbackBody(el('div', 'chat-body'), program.feedback));
-      if (program.motion) row.append(el('pre', '', JSON.stringify(program.motion, null, 2)));
+      row.append(el('h4', '', `${entry.version} / ${program.program_id} · ${count}`));
+      appendProgramRecords(row, program);
+      const details = el('details', 'exp-source');
+      details.append(el('summary', '', '源码与执行反馈 / Source & execution feedback'),
+        el('p', '', program.reason || ''), el('pre', '', program.source || ''));
+      if (program.feedback) details.append(feedbackBody(el('div', 'chat-body'), program.feedback));
+      if (program.motion) details.append(el('pre', '', JSON.stringify(program.motion, null, 2)));
+      row.append(details);
       history.append(row);
     }
     if (entry.post && !entry.player_pre) history.append(el('strong', '', 'POST'), el('p', '', entry.post));
@@ -629,6 +653,42 @@
     }
   }
 
+  let initializationRetrySubmitting = false;
+  function renderInitializationRetry() {
+    const waiting = ['waiting_reset', 'paused', 'interrupted', 'waiting_operator', 'error'].includes(experiment.status);
+    const missing = waiting && !!experiment.session_id && !experiment.initial &&
+      experiment.attempts === 0 && !(experiment.versions || []).length && !experiment.active_replay;
+    const box = $('exp-initialization-retry'), button = $('exp-retry-initialization');
+    box.hidden = !missing;
+    if (!missing) return;
+    const supported = experiment.initialization_retry_supported === true;
+    const available = experiment.initialization_retry_available === true;
+    const blocked = experiment.initialization_retry_blocked;
+    $('exp-initialization-retry-detail').textContent = !supported
+      ? '首次初态未记录成功，旧后台无法继续本次初始化。可点击“结束实验”后重新开始；新重试入口需实验结束后普通重载后台。 / Initial capture failed. End this run and start again; reload after the run to enable initialization retry.'
+      : available
+        ? '首次初态尚未记录。请整理道具、确认回位路径畅通；点击后按本次冻结目标重新复位双臂和夹爪，采集初态，再生成并执行首版。保留失败记录，不因本次初始化重试扣实验次数。 / Retry returns to the frozen target, captures the initial scene, then generates and executes the first program.'
+        : blocked === 'initialization_retry_recover_devices_first'
+          ? '首次初态尚未记录。请先在“故障恢复与人工接管”完成设备恢复、解除停止或暂停，再重新复位并记录初态。 / Recover devices and release stop or pause before retrying initialization.'
+          : blocked === 'initialization_retry_target_missing'
+            ? '旧实验缺少冻结复位目标，请点击“结束实验”后重新开始。 / No frozen target; end this run and start again.'
+            : '首次初态尚未记录，当前步骤尚未退出或状态已变化，请等待状态更新。 / Awaiting the current step or a state update.';
+    button.hidden = !supported;
+    button.disabled = initializationRetrySubmitting || !replayStateReady || !available ||
+      !!experiment.busy || handBusy || !!calling || !!state?.capabilities?.busy ||
+      !!document.querySelector('[data-positioning-active="true"]');
+    button.onclick = async () => {
+      if (button.disabled || initializationRetrySubmitting) return;
+      initializationRetrySubmitting = true;
+      const body = {session_id: experiment.session_id, confirmed: true,
+        expected_retries: experiment.initialization_retry_count || 0};
+      renderInitializationRetry();
+      try { await request('experiment/retry-initialization', body); await refresh(); }
+      catch (error) { notice(error); }
+      finally { initializationRetrySubmitting = false; renderInitializationRetry(); }
+    };
+  }
+
   function renderControls() {
     const status = experiment.status || 'idle';
     const terminal = ['idle', 'completed', 'exhausted', 'stopped'].includes(status);
@@ -653,6 +713,7 @@
     renderSkillChoice();
     renderPresets();
     renderModelFailure();
+    renderInitializationRetry();
     $('exp-review-retry-controls').hidden = !experiment.review_retry_supported;
     $('exp-retry-review').disabled = !experiment.review_retry_supported || !!experiment.busy;
     $('exp-confirm').disabled = resetOnlySubmitting || !!resetOnlyRequest || handBusy || !waiting || !experiment.initial || !experiment.reset_authorization_supported || !!experiment.review_retry_supported || !!experiment.model_failure_blocks_reset;
@@ -708,11 +769,13 @@
     const detail = labels[failure.code] || categories[failure.category] || failure.code;
     const http = Number.isInteger(failure.http_status) ? ` · HTTP ${failure.http_status}` : '';
     const timing = Number.isFinite(failure.elapsed_s) ? ` · ${failure.elapsed_s.toFixed(1)} s` : '';
+    const retryBudget = experiment.model_retry_timeout_s === 300
+      ? '\n每次重试最多等待 5 分钟；服务仍可能提前报错。 / Each retry waits up to 5 minutes; the service may fail earlier.' : '';
     const action = failure.phase === 'generate'
       ? '点击重试后，沿用原观察和反馈继续当前版本的生成与执行，不复位、不因重试扣次数。 / Retry resumes this version using the original scene; no reset or retry charge.'
       : '点击重试只重新评估原结果，不复位、不执行程序、不增加次数。 / Retry only reviews the original result; no reset, execution or attempt charge.';
     $('exp-model-failure-detail').textContent = `${detail}${http}${timing}\n请求 / Request: ${failure.request_id}\n` +
-      (failure.status === 'resolved' ? '失败记录已保留。 / Failure record retained.' : action +
+      (failure.status === 'resolved' ? '失败记录已保留。 / Failure record retained.' : action + retryBudget +
         (!experiment.model_retry_supported && failure.status !== 'retrying' ? '\n原场景或运行状态已变化，当前不可直接重试；请检查状态。 / Original scene or runtime state changed; direct retry unavailable.' : ''));
     button.hidden = failure.status === 'resolved';
     button.disabled = !experiment.model_retry_supported || !!experiment.busy || !!calling;
@@ -970,9 +1033,18 @@
     const profileId = settings.profile_id, profile = settings.profiles[profileId];
     apiTestBusy = true;
     button.disabled = true;
-    output.textContent = `正在测试 / Testing: ${profile.name} · ${profile.model}…`;
+    const lightweight = settings.api_test_mode === 'cli_smoke_v1';
+    const started = Date.now(), timeout = settings.api_test_timeout_s || 30;
+    const showWaiting = () => {
+      const elapsed = Math.floor((Date.now() - started) / 1000);
+      output.textContent = `正在测试 / Testing: ${profile.name} · ${profile.model}…` +
+        (lightweight ? `\n${elapsed} s · 最多等待 ${timeout} 秒 / Up to ${timeout} s` : '');
+    };
+    showWaiting();
+    const timer = lightweight ? setInterval(showWaiting, 1000) : null;
     const details = {
-      ok: settings.api_coding_agent_supported ? '官方 agent 读写、校验与提交流程通过 / Official agent read, write, validation and submission passed' : '网络、鉴权与模型响应通过 / Network, authentication and model response passed',
+      ok: lightweight ? '官方 CLI 已正常返回 / Official CLI replied successfully' :
+        (settings.api_coding_agent_supported ? '官方 agent 读写、校验与提交流程通过 / Official agent read, write, validation and submission passed' : '网络、鉴权与模型响应通过 / Network, authentication and model response passed'),
       agent_codex_not_installed: '未安装官方 Codex CLI / Official Codex CLI is not installed',
       agent_claude_not_installed: '未安装官方 Claude Code CLI / Official Claude Code CLI is not installed',
       agent_cli_unavailable: '无法启动官方 agent / Cannot start official agent',
@@ -1009,6 +1081,7 @@
     } catch (error) {
       output.textContent = '测试未完成 / Test did not complete: ' + error.message;
     } finally {
+      if (timer !== null) clearInterval(timer);
       apiTestBusy = false;
       button.disabled = !settings?.api_test_supported;
     }
@@ -1016,6 +1089,11 @@
 
   function renderSettings() {
     if (!settings) return;
+    const lightweight = settings.api_test_mode === 'cli_smoke_v1';
+    $('exp-test-api').textContent = lightweight ? '快速测试当前 API / Quick API test' : '测试当前 API Agent / Test active API agent';
+    $('exp-api-test-help').textContent = lightweight
+      ? `测试已保存的默认 API 配置，修改后请先保存。官方 CLI 正常回复即通过，最多等待 ${settings.api_test_timeout_s || 30} 秒；会产生少量 API 费用。 / Tests the saved API profile with a short official CLI reply; save edits first. Waits up to ${settings.api_test_timeout_s || 30} s; incurs a small API charge.`
+      : '当前后台仍使用旧版 API 测试流程，快速测试等待后台重载后启用。 / The backend still uses the previous API test; a reload is required for the quick test.';
     $('exp-test-api').disabled = apiTestBusy || !settings.api_test_supported;
     if (!settings.api_test_supported) $('exp-api-test-result').textContent =
       '新功能等待后台重启后启用 / Backend restart required to enable this feature';
@@ -1023,6 +1101,8 @@
     $('exp-codex-fields').hidden = mode !== 'codex';
     $('exp-api-fields').hidden = mode !== 'api';
     $('exp-api-key-env').disabled = !settings.api_key_env_editable;
+    $('exp-api-connection').disabled = !settings.connection_mode_supported;
+    $('exp-route-reload').hidden = !!settings.connection_mode_supported;
     $('exp-env-reload').hidden = !!settings.api_key_env_editable;
     const active = settings.profiles[settings.profile_id];
     const harness = settings.api_agent_harnesses?.[active?.provider];
@@ -1040,6 +1120,7 @@
       const main = el('div', 'exp-profile-main');
       main.append(el('strong', '', profile.name || '（未命名） / (unnamed)'),
         el('small', '', `${PROVIDERS[profile.provider] || profile.provider} · ${profile.model || '未设模型 / no model'} · ` +
+          (settings.connection_mode_supported ? (profile.connection_mode === 'direct' ? '直连 / Direct · ' : '代理 / Proxy · ') : '') +
           (profile.key_saved ? '已存 key / key saved' : profile.environment_key_loaded ? '环境 key / env key' : '无 key / no key')));
       row.append(main);
       const edit = el('button', '', draft && draft.id === id ? '正在编辑 / Editing' : '编辑 / Edit');
@@ -1065,6 +1146,7 @@
     $('exp-profile-name').value = profile.name || '';
     $('exp-provider').value = profile.provider;
     $('exp-base-url').value = profile.base_url || '';
+    $('exp-api-connection').value = profile.connection_mode || 'proxy';
     $('exp-api-model').value = profile.model || '';
     $('exp-api-reasoning').value = profile.reasoning || settings.reasoning || 'medium';
     $('exp-api-key').value = '';
@@ -1114,6 +1196,7 @@
     $('exp-profile-name').value = '';
     $('exp-provider').value = 'openai';
     $('exp-base-url').value = defaultBase('openai');
+    $('exp-api-connection').value = 'proxy';
     $('exp-api-model').value = '';
     $('exp-api-reasoning').value = 'medium';
     $('exp-api-key').value = '';
@@ -1134,6 +1217,7 @@
         profile: {base_url: $('exp-base-url').value, model: $('exp-api-model').value, api_key: $('exp-api-key').value},
         clear_key: $('exp-clear-key').checked},
         draft.id === null ? {create_profile: true} : {profile_id: draft.id});
+      if (settings.connection_mode_supported) body.profile.connection_mode = $('exp-api-connection').value;
       if (settings.api_key_env_editable) body.profile.api_key_env = $('exp-api-key-env').value;
     }
     settings = await request('experiment/settings', body);
@@ -1698,7 +1782,7 @@
               replayControls(version, full), replayReceipts(full, version.version));
             body.append(versionBox);
             if (version.programs) versionBox.append(programHistory(version));
-            else if (version.player_pre) appendPlayerRecords(versionBox, version);
+            else appendProgramRecords(versionBox, version);
             for (const program of version.programs || [version]) {
             for (const [camera, video] of Object.entries(program.videos || {})) {
               const clip = el('div', 'exp-video');
@@ -1797,7 +1881,7 @@
       if (changed || settled || ended) loadRecords();
     } catch (error) {
       setExperimentGripperLock(null);
-      replayStateReady = false; renderReplayControls(); renderResetOnlyControls(); throw error;
+      replayStateReady = false; renderReplayControls(); renderResetOnlyControls(); renderInitializationRetry(); throw error;
     } finally { refreshing = false; }
   }
 

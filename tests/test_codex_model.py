@@ -82,8 +82,8 @@ class CodexModelTests(unittest.TestCase):
         from robol2l_deploy.cap.codex_model import configuration
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop('ROBOL2L_CODEX_TIMEOUT_S', None)
-            self.assertEqual(configuration()['timeout_s'], 600)
-        for given, expected in (('900', 900), ('5', 30), ('999999', 3600), ('not-a-number', 600)):
+            self.assertEqual(configuration()['timeout_s'], 900)
+        for given, expected in (('900', 900), ('5', 30), ('999999', 3600), ('not-a-number', 900)):
             with patch.dict(os.environ, {'ROBOL2L_CODEX_TIMEOUT_S': given}):
                 self.assertEqual(configuration()['timeout_s'], expected, given)
 

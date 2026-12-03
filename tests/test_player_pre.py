@@ -23,12 +23,45 @@ def post_args(target):
 
 
 class PlayerPreTests(unittest.TestCase):
+    def test_single_call_validates_and_freezes_only_the_current_draft(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('robol2l_deploy.cap.official_agent.executable', return_value='/bin/true'):
+            model = OfficialCodingAgent(config())
+            model.player_context = dict(phase='generate', binding=dict(session_id='test', version='v00', program_id='c001'), post_target=None)
+            model.player_archive = Path(tmp) / 'stage.json'
+            w = CodingWorkspace(model.prepare(Path(tmp), []), claude=True)
+            args = dict(kind='program', reason='test', risks=RISKS)
+            decision_path = w.root / 'decision.json'
+            self.assertTrue(w.call('submit_decision', args)['isError'])
+            w.call('submit_pre_a', FIRST)
+            w.call('write_file', dict(path='source.py', content='import os'))
+            self.assertTrue(w.call('submit_decision', args)['isError'])
+            self.assertNotIn('pre_b', w.stage.data)
+            w.call('write_file', dict(path='source.py', content='result = 1'))
+            bad_risks = [dict(RISKS[0], checkpoint='missing')]
+            self.assertTrue(w.call('submit_decision', dict(args, risks=bad_risks))['isError'])
+            self.assertFalse(decision_path.exists())
+            self.assertNotIn('pre_b', w.stage.data)
+            self.assertNotIn('isError', w.call('submit_decision', args))
+            value = json.loads(decision_path.read_text())
+            self.assertEqual(value['source'], 'result = 1')
+            stage = json.loads(model.player_archive.read_text())
+            player_pre.check_pre(stage, model.player_context['binding'], value['source'])
+            self.assertEqual(json.loads(value['pre_b']), stage['pre_b'])
+            w.call('write_file', dict(path='source.py', content='result = 2'))
+            self.assertFalse(decision_path.exists())
+            self.assertNotIn('pre_b', w.stage.data)
+
     def test_changed_draft_invalidates_pre_b_and_rejects_wrong_checkpoint(self):
         with tempfile.TemporaryDirectory() as tmp, patch('robol2l_deploy.cap.official_agent.executable', return_value='/bin/true'):
             model = OfficialCodingAgent(config())
             model.player_context = dict(phase='generate', binding=dict(session_id='a', version='v00', program_id='c001'), post_target=None)
             model.player_archive = Path(tmp) / 'ledger.json'
-            w = CodingWorkspace(model.prepare(Path(tmp), []))
+            workspace = model.prepare(Path(tmp), [])
+            manifest_file = workspace / 'manifest.json'
+            manifest = json.loads(manifest_file.read_text())
+            manifest['decision_source'] = 'validated_file'  # Existing controller workspace.
+            manifest_file.write_text(json.dumps(manifest))
+            w = CodingWorkspace(workspace)
             write = lambda content: w.call('write_file', dict(path='source.py', content=content))
             submit = lambda: w.call('submit_decision', dict(kind='program', reason='test'))
             self.assertTrue(write('result = 1')['isError'])
@@ -79,11 +112,9 @@ class PlayerPreTests(unittest.TestCase):
                     use('write_file', dict(path='source.py', content=(motion.NOOP if first else motion.MOVE)['source']))
                     if not first:
                         raise RuntimeError('agent_request_timeout')
-                use('validate_program', {})
-                use('submit_pre_b', dict(risks=RISKS))
-                use('submit_decision', dict(kind='program', reason='fixture'))
+                use('submit_decision', dict(kind='program', reason='fixture', risks=RISKS))
             return '{"type":"turn.completed"}'
-        with patch('robol2l_deploy.cap.official_agent.executable', return_value='/bin/true'), patch.object(OfficialCodingAgent,'run',run):
+        with patch.object(player_pre, 'PROMPT_POLICY', player_pre.POLICY), patch('robol2l_deploy.cap.official_agent.executable', return_value='/bin/true'), patch.object(OfficialCodingAgent,'run',run):
             controller.model_factory = lambda: OfficialCodingAgent(config())
             failed = fixture.start_model_failure([])
             self.assertEqual(failed['attempts'], 0)
@@ -100,3 +131,34 @@ class PlayerPreTests(unittest.TestCase):
             self.assertEqual(p['player_post']['source_sha256'], player_pre.sha(p['source']))
             self.assertEqual(p['player_post']['verdicts'][0]['evidence'], p['result_file'])
         self.assertEqual(programs[0]['before'], programs[1]['before'])
+
+    def test_new_experiment_records_one_submission_per_phase(self):
+        fixture = motion.MotionAttemptsTests()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        def run(agent, command, prompt, workspace, env, cancel):
+            w = CodingWorkspace(workspace)
+            self.assertNotIn('submit_pre_a', [t['name'] for t in w.tools])
+            if agent.decision_phase == 'generate':
+                repair = fixture.controller.state.get('same_scene_retry')
+                args = dict(motion.MOVE if repair else motion.NOOP,
+                            pre_a='cause and change', pre_b='predicted motion')
+                if repair:
+                    args['post'] = 'first program only read state'
+                self.assertNotIn('isError', w.call('write_file', dict(path='source.py', content=args.pop('source'))))
+                self.assertTrue(w.call('submit_decision', dict(args, pre_b=''))['isError'])
+            else:
+                self.assertNotIn('post', fixture.controller.state['versions'][0]['programs'][-1])
+                args = motion.FINISH
+            self.assertNotIn('isError', w.call('submit_decision', args))
+            return '{"type":"turn.completed"}'
+        with patch('robol2l_deploy.cap.official_agent.executable', return_value='/bin/true'), patch.object(OfficialCodingAgent, 'run', run):
+            fixture.controller.model_factory = lambda: OfficialCodingAgent(config())
+            state = fixture.start([])
+        self.assertEqual(state['player_protocol'], 'player_prompt_v2')
+        self.assertEqual(state['status'], 'completed')
+        self.assertEqual(state['attempts'], 1)
+        first, program = state['versions'][0]['programs']
+        self.assertEqual(first['post'], 'first program only read state')
+        self.assertEqual([program[k] for k in ('pre_a','pre_b','post')],
+                         ['cause and change','predicted motion','fixture review'])

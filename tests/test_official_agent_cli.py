@@ -79,6 +79,28 @@ class Handler(BaseHTTPRequestHandler):
 
 @unittest.skipUnless(os.environ.get('ROBOL2L_TEST_OFFICIAL_CLI') == '1', 'opt-in real CLI loopback fixture')
 class OfficialCLITests(unittest.TestCase):
+    def test_quick_probe_uses_one_request_without_mcp(self):
+        for provider in ('openai', 'claude'):
+            for fail in (False, True):
+                with self.subTest(provider=provider, fail=fail):
+                    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+                    server.provider, server.requests, server.paths, server.tool_names = provider, [], [], set()
+                    server.steps, server.fail_http = [], fail
+                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+                    try:
+                        cfg = dict(provider=provider, reasoning='medium', profiles={provider: dict(
+                            provider=provider, model='gpt-6.2-astra' if provider=='openai' else 'claude-sonnet-4-6',
+                            base_url=f'http://127.0.0.1:{server.server_port}/v1', api_key='fixture-key')})
+                        model = OfficialCodingAgent(cfg)
+                        if fail:
+                            with self.assertRaisesRegex(RuntimeError, 'agent_request_failed'): model.probe()
+                        else: self.assertTrue(model.probe())
+                        self.assertEqual(len(server.requests), 1)
+                        self.assertFalse(any('coding' in name for name in server.tool_names))
+                    finally:
+                        server.shutdown(); server.server_close(); thread.join(2)
+
     def check_provider(self, provider, fail_http=False, player=False):
         self.assertTrue(executable(provider), provider + ' CLI missing')
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -96,7 +118,7 @@ class OfficialCLITests(unittest.TestCase):
             with patch.dict(os.environ, {'NO_PROXY': '127.0.0.1', 'no_proxy': '127.0.0.1'}):
                 if fail_http:
                     with self.assertRaisesRegex(RuntimeError, 'agent_request_failed'):
-                        model.probe()
+                        model.probe_coding_loop()
                     self.assertEqual(len(server.requests), 1, 'failed API request must not silently retry')
                     return
                 if player:
@@ -105,9 +127,15 @@ class OfficialCLITests(unittest.TestCase):
                         binding = dict(session_id='software-test', version='v00', program_id='c001')
                         model.player_context = dict(binding=binding, phase='generate', post_target=None)
                         model.player_archive = Path(tmp) / 'generation.json'
-                        server.steps = [STEPS[0], STEPS[1], ('submit_pre_a', FIRST), *STEPS[1:5],
-                                        ('submit_pre_b', dict(risks=RISKS)), STEPS[-1]]
-                        self.assertTrue(model.probe())
+                        submit = ('submit_decision', dict(kind='program', reason='agent_probe', risks=RISKS))
+                        server.steps = [STEPS[0], STEPS[1], ('submit_pre_a', FIRST),
+                                        STEPS[1], submit, STEPS[3], submit]
+                        value = model.decide([dict(role='user', content='Offline software fixture')])
+                        self.assertEqual(value['source'], 'result = 2 + 2')
+                        self.assertFalse(model.agent_trace['tools'][4]['ok'])  # invalid source
+                        self.assertTrue(model.agent_trace['tools'][-1]['validated_with_pre_b'])
+                        self.assertNotIn('mcp__coding__validate_program', server.tool_names)
+                        self.assertNotIn('mcp__coding__submit_pre_b', server.tool_names)
                         trace = model.agent_trace['tools']
                         self.assertFalse(trace[1]['ok'])  # no code before PRE-A
                         stage = model.agent_trace['player_stage']
@@ -120,7 +148,7 @@ class OfficialCLITests(unittest.TestCase):
                         self.assertEqual(value['source'], '')
                         self.assertEqual(json.loads(value['post'])['target'], binding)
                     return
-                ok = model.probe()
+                ok = model.probe_coding_loop()
             self.assertTrue(ok)
             self.assertEqual(len(server.requests), 7)
             calls = model.agent_trace['tools']
@@ -146,6 +174,72 @@ class OfficialCLITests(unittest.TestCase):
     def test_claude(self): self.check_provider('claude')
     def test_codex_player_gates(self): self.check_provider('openai', player=True)
     def test_claude_player_gates(self): self.check_provider('claude', player=True)
+    def test_combined_submission_with_native_cli_inputs(self):
+        import base64
+        import cv2
+        import numpy as np
+        jpg = cv2.imencode('.jpg', np.zeros((24, 24, 3), dtype=np.uint8))[1]
+        image = 'data:image/jpeg;base64,' + base64.b64encode(jpg).decode()
+        for provider, name in [('openai', 'gpt-5.4'), ('claude', 'claude-sonnet-4-6')]:
+            with self.subTest(provider=provider), ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+                server.provider, server.requests, server.paths, server.tool_names = provider, [], [], set()
+                fields = dict(kind='program', reason='fixture', pre_a='analysis', pre_b='prediction')
+                source = 'result = 4'
+                server.steps = ([('read_file', dict(path='input.md')),
+                                 ('read_image', dict(path='observation-1.jpg'))] if provider == 'openai' else [])
+                server.steps.extend([('write_file', dict(path='source.py', content=source)),
+                                     ('submit_decision', fields)])
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    profile = dict(provider=provider, model=name, connection_mode='direct',
+                                   api_key='fixture-key', base_url=f'http://127.0.0.1:{server.server_port}/v1')
+                    model = OfficialCodingAgent(dict(provider=provider, reasoning='low', profiles={provider:profile}))
+                    model.decision_phase = 'generate'
+                    content = [dict(type='text', text='unique frozen input for combined submission'),
+                               dict(type='image_url', image_url=dict(url=image))]
+                    self.assertEqual(model.decide([dict(role='user',content=content)]), dict(fields, source=source))
+                    first = json.dumps(server.requests[0])
+                    if provider == 'openai':
+                        self.assertNotIn(content[0]['text'], first)
+                        self.assertNotIn(image, first)
+                        self.assertIn(content[0]['text'], json.dumps(server.requests[1]))
+                    else:
+                        self.assertIn(content[0]['text'], first)
+                        self.assertIn('image/jpeg', first)
+                    self.assertEqual([row['tool'] for row in model.agent_trace['tools']],
+                                     [name for name, _ in server.steps])
+                    self.assertTrue(all(row['ok'] for row in model.agent_trace['tools']))
+                    self.assertTrue(model.agent_trace['tools'][-1]['validated_with_pre_b'])
+                finally:
+                    server.shutdown()
+                    thread.join(2)
+
+    def test_claude_first_request_contains_complete_frozen_input_and_images(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        server.provider, server.requests, server.paths, server.tool_names = 'claude', [], [], set()
+        server.steps = [('submit_decision', dict(kind='finish', reason='input fixture'))]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            profile = dict(provider='claude', model='claude-sonnet-4-6', connection_mode='direct',
+                           api_key='loopback-test', base_url=f'http://127.0.0.1:{server.server_port}/v1')
+            model = OfficialCodingAgent(dict(provider='claude', reasoning='low', profiles={'claude': profile}))
+            import base64
+            import cv2
+            import numpy as np
+            pixels = [np.full((32,32,3), rgb, dtype=np.uint8) for rgb in ((0,0,255), (0,255,0))]
+            images = [base64.b64encode(cv2.imencode('.jpg', p)[1]).decode() for p in pixels]
+            task = '完整中文上下文。' * 4500
+            message = [dict(type='text', text=task), *[dict(type='image_url', image_url=dict(
+                       url='data:image/jpeg;base64,' + data)) for data in images]]
+            self.assertEqual(model.decide([dict(role='user', content=message)])['kind'], 'finish')
+            blocks = [block for item in server.requests[0]['messages'] for block in item['content']]
+            self.assertTrue(any(task in b.get('text', '') for b in blocks))
+            self.assertEqual([b['source']['data'] for b in blocks if b['type']=='image'], images)
+            self.assertEqual([v['tool'] for v in model.agent_trace['tools']], ['submit_decision'])
+        finally:
+            server.shutdown(); server.server_close(); thread.join(2)
     def test_codex_http_error_not_retried(self): self.check_provider('openai', True)
     def test_claude_http_error_not_retried(self): self.check_provider('claude', True)
 

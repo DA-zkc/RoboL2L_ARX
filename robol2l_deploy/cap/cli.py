@@ -42,8 +42,8 @@ def main(argv=None):
         write_json(path,prepare_pick_place());print(str(path.resolve()));return 0
     if args.prompt_key and not args.openai_model:parser.error('--prompt-key requires --openai-model')
     if args.codex_model:
-        from .codex_model import CodexModel
-        model=CodexModel(args.codex_model,reasoning=args.reasoning,executable=args.codex_bin)
+        from .official_agent import CodexPlanAgent
+        model=CodexPlanAgent(args.codex_model,reasoning=args.reasoning,executable=args.codex_bin)
     elif args.openai_model:
         if args.prompt_key:
             if not sys.stdin.isatty():parser.error('--prompt-key requires an interactive terminal')

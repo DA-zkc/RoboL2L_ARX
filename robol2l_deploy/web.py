@@ -63,8 +63,9 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
             if not os.environ.get(model.config['api_key_env']):raise ValueError('api_key_missing')
             return model
         if mode=='codex':
-            from .cap.codex_model import CodexModel,configuration
-            return CodexModel(**configuration())
+            from .cap.codex_model import configuration
+            from .cap.official_agent import CodexPlanAgent
+            return CodexPlanAgent(**configuration())
         raise ValueError('model_not_configured')
 
     def run_cap(model,task,*,authorization=None,probe_distance_m=.004,continuation=None,message=''):
@@ -555,6 +556,8 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                             return self.send(202,experiment.start(**body))
                         if action=='replay' and set(body)=={'session_id','version','confirmed','expected_attempt','expected_replays','record_global'}:
                             return self.send(202,experiment.replay_version(**body))
+                        if action=='retry-initialization' and set(body)=={'session_id','confirmed','expected_retries'}:
+                            return self.send(202,experiment.retry_initialization(**body))
                         if action=='authorize-reset' and set(body)=={'session_id','confirmed','note','expected_attempt'}:
                             if runtime.describe()['busy']:raise ValueError('station_busy')
                             return self.send(202,experiment.authorize_reset(**body))

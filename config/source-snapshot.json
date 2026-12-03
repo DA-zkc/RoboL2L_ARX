@@ -594,6 +594,56 @@
         "pyproject.toml"
       ],
       "runtime_deployed_by_publication": false
+    },
+    {
+      "date": "2026-12-03",
+      "description": "Codex subscription coding agent, Player v2 direct review, quick API probe, initialization retry, scoped five-minute model retry and inline stop",
+      "source_files_sha256": {
+        "docs/api-coding-agents.md": "cb71c2c3ebe1b264c673a8a2e14186a214e81795c38c4313a8569fa47f468a71",
+        "robol2l_deploy/cap/agent_tools.py": "f6b3c07f7662a0394392daaa771a5c97225323083017f526f750b25cdbacf5e4",
+        "robol2l_deploy/cap/motion_attempts.py": "d13552192feb7bfa2efb37225ed62f18dc41175ff47f44567e14b374c30be9c6",
+        "robol2l_deploy/cap/official_agent.py": "b0bf5d7d54ba65d865c3b6dc63695af5b2c34144428fd9a08953b4fe7206c8e7",
+        "robol2l_deploy/cap/player_pre.py": "93f136dada74ae1a7f95cb56dd529133868ee9873b604d81ce6a26394df136a8",
+        "robol2l_deploy/cap/review_input.py": "0078da9ecab55e78ac280d328830c815e52ff349144048fb3784abe592cf3235",
+        "robol2l_deploy/web/emergency-stop.css": "20b8a1c6b04a7c2f12800f4c533a9459672988730934614845c654b7ea9cf8a8",
+        "robol2l_deploy/web/emergency-stop.js": "8aabc019d5635d73f4d6a91434b92f0b97d36e9f9dc22a6c995607916d303ee5",
+        "tests/test_codex_plan_agent.py": "e959fdc4cef276caece6362198a00ebfa537cdacd1b10fd133d4f68625d0b3ea",
+        "tests/test_codex_plan_cli.py": "ea5703de74bc5a2f8c2fd49da1c19bece14d5f93d1db703257d155b5118159d2",
+        "tests/test_emergency_stop_ui.js": "8373f05fb24251f58bb8d71cea30d1a0b77d09abade418e436c6fbff55c284db",
+        "tests/test_initialization_retry.py": "d915d5426fbacfd23bb91e1c25dea6bee23f322f151a25d84d364a30f05ed399",
+        "tests/test_initialization_retry_ui.js": "9b693034f1bca0e950bab20a0efb3e53737ad37778e66ad432fbe2efcd76fb21",
+        "tests/test_model_api_probe.py": "00c870ee1bd6cdb9cf469a57679dd70385f39be74c8347a7d41ee363469b241d",
+        "tests/test_model_api_probe_ui.js": "e69a0fb2e11df3c0e8384fcbc65ff797035f00e94b25ec8e629f0d38fb044e7d",
+        "tests/test_model_failure_ui.js": "a6fc713a73ddd7fd33d8082ea5fed27cbd0e7b1604132c3a975c0a2c34415752",
+        "tests/test_motion_attempts_ui.js": "a7101f289989682f7bc9be59aab7446ccc24d171950bbdeee9741fa10c01b13f",
+        "tests/test_official_agent_cli.py": "691710d32431c6620aa89f012232dbb65c110827e076d1aca0f2a621ed14e2b4",
+        "tests/test_official_coding_agent.py": "e0e738d3fe1271af4319d1f263aaae81a7b7840383f55dc1035edd3cebd8078b",
+        "tests/test_player_pre.py": "a0e2ac434fe972949aa3bd2d8885b617b6e5b9bbc4bc7a8b276abb6de711f27f",
+        "tests/test_review_cli.py": "cd609c6eb2e212893902a3a5703a0e7e29f1a7b35dd90123e1696c80fb453433",
+        "tests/test_review_input.py": "cc85a9db97bee084077ac050dac441f15d0504c6746741b3e1d319337895444b",
+        "docs/single-task-experiment.md": "7e03d507adfc9b002abf363c9b38708c14730ab006c42e62e6fb2975fb57f0c7",
+        "robol2l_deploy/cap/cli.py": "7b2fa255df1aeb906bdfddf636e5e9419e73aac89f564b0860db22abfe459291",
+        "robol2l_deploy/cap/codex_model.py": "c3a26f1bfadaa3fbee61585eca03d86f496fd0c70f75dc26661085d0315a12cc",
+        "robol2l_deploy/cap/experiment.py": "3710c346fe9fed4fb4d8f16da237208c64a0a09cd638a3d0604c0bb217e1f836",
+        "robol2l_deploy/cap/experiment_models.py": "f1b3710cc7cc8a2e35ca238cd597f634d5da5c7a6cf553d01b56874fc7a057d9",
+        "robol2l_deploy/cap/live.py": "53136fbed98bce1a62d4e47b16af7404a7c30f524126c9175f7d271e6770a9ff",
+        "robol2l_deploy/cap/request_evidence.py": "328334bfa56009a893d74aa36504cc2c9c7b0c4f5758b6dd45a7c0b29fc4876a",
+        "robol2l_deploy/localization.py": "34792fe3143582280a003aa370b58b03835d65185b5d48009be71731c319e717",
+        "robol2l_deploy/web.py": "46b65164961bc560d46b4b9f986fe4d9dd5fceb3ce2af63028dfaa514a263fea",
+        "robol2l_deploy/web/experiment.js": "e4209a725059055b356802213abd61ff692e7c2e0b15374b0cd885f657d771f8",
+        "robol2l_deploy/web/index.html": "0844b488838954281f5432726f42b20f9ea4879ec32f88322e8cbb8ca0f0e8dd",
+        "tests/test_codex_model.py": "ceaf96535017b0bc02818ce968cc8e636e64ca7fed873dfdce4dccd629ef01e4",
+        "tests/test_experiment_model_recovery.py": "fee4cf160280591bdc87712d2de90b8a264121bbb9ed0479f396e6a86bb9446b",
+        "tests/test_experiment_pipeline.py": "9afb5080c31940fe11409c5de6c3af6727961077f73c47fad7cdb1d12fb1cd9f",
+        "tests/test_model_request_evidence.py": "3480aebce535a7cc559974b53e4c86645ed73e1d6c608a3723972551b9d2627f"
+      },
+      "publication_overrides_preserved": [
+        "AGENTS.md",
+        "README.md",
+        ".gitignore",
+        "pyproject.toml"
+      ],
+      "runtime_deployed_by_publication": false
     }
   ]
 }

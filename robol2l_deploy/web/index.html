@@ -118,6 +118,7 @@
 <p>勾选的相机会在每一版执行期间录制 RGB，存进该版记录。录像只采样现有画面，不影响采集或动作。<br>Checked cameras record RGB while each version executes, stored with that version. Recording only samples the existing stream; it never affects capture or motion.</p>
 <div id="exp-record-cameras" class="exp-record-cameras"></div>
 </div><label><span id="exp-speed-label">4 · 推荐运行速度 / Recommended speed factor</span><input id="exp-speed" type="number" min="0.01" max="1" step="0.01" value="0.05"></label><p>请整理道具与夹爪，确认回位路径畅通。点击一次即授权：双臂回到固定目标 → 恢复夹爪开度 → 指令成功后记录关节、夹爪状态与图像 → 生成并执行第一版，无第二次确认。复位或采集失败则停止，不进入第一版。真实设备须先保存固定姿态。<br>Prepare props and grippers and clear the return path. One click authorizes arm return, saved gripper opening commands, initial-state capture, then generation and execution. Return or capture failure stops before the first program. Save a fixed pose before starting physical experiments.</p></details><div class="actions exp-task-actions"><button id="exp-start" class="primary">开始实验（复位并记录初态） / Start, reset &amp; capture</button><button id="exp-pause">暂停下一次派发 / Pause dispatch</button><button id="exp-end">结束实验 / End experiment</button></div><p class="exp-brief">一次点击：臂爪复位 → 记录初态 → 生成并执行首版。<small>Reset, capture the initial scene, then generate and execute.</small></p></article><article class="card" id="exp-summary-card" hidden><h3><span id="exp-summary-title">本次实验总结</span> <small id="exp-summary-title-en">Experiment summary</small></h3><p>实验已结束。用一句话记录本次结果和复现要点，保存后会直接显示在历史列表中。<br>This run has ended. Save a short result and reproduction note for the history list.</p><div id="exp-summary-editor"></div><a href="#exp-records-card">查找历史实验 / Find past experiments</a></article><article class="card" id="exp-reset-card"><h3>复位与下一版 <small>Reset & next version</small></h3>
+<div id="exp-initialization-retry" role="status" hidden><strong>首次初始化未完成 / Initialization incomplete</strong><p id="exp-initialization-retry-detail"></p><button id="exp-retry-initialization" type="button" class="primary" disabled>重新复位并记录初态 / Retry reset &amp; initial capture</button><p><a href="#exp-recovery-card">检查设备恢复 / Check device recovery</a> · <a href="#exp-end">结束本次实验 / End this run</a></p></div>
 <div id="exp-model-failure" class="exp-model-failure" role="alert" hidden><strong id="exp-model-failure-title"></strong><p id="exp-model-failure-detail"></p><button id="exp-retry-model" class="primary" type="button">重试原请求 / Retry original request</button></div>
 <div id="exp-review-retry-controls" hidden><p>模型复盘失败可单独重试；不复位、不执行程序、不增加实验次数。<br>Retry model review only, without returning the arms, executing code or consuming an attempt.</p><button id="exp-retry-review" class="primary">仅重试复盘 / Retry review only</button></div>
 
@@ -177,7 +178,7 @@
 <h4>已保存的配置 <small>Saved profiles</small></h4>
 <div id="exp-profile-list" class="exp-profiles"></div>
 <button id="exp-test-api" type="button">测试当前 API Agent / Test active API agent</button>
-<p>测试当前已保存的默认 API 配置；修改后请先保存。验证官方 agent 读写、校验和提交流程，不操作机器人；可能调用模型多轮并产生 API 费用。<br>Tests the saved default API profile. Save edits first. Verifies the official agent read/write, validation and submission loop without robot actions; may use multiple model calls and incur API charges.</p>
+<p id="exp-api-test-help">测试已保存的默认 API 配置；修改后请先保存。 / Tests the saved default API profile; save edits first.</p>
 <p id="exp-api-test-result" role="status" aria-live="polite"></p>
 <button id="exp-new-profile" type="button">新增配置 / Add profile</button>
 <div class="exp-form" id="exp-form">
@@ -186,6 +187,8 @@
 <label>API 提供商 / Provider<select id="exp-provider"><option value="openai">Codex / OpenAI Responses API</option><option value="claude">Claude Code / Messages API</option></select></label>
 <p>Codex 地址需支持 Responses API（仅支持 Chat Completions 的代理不适用）；Claude Code 地址需支持 Messages 与工具调用。<br>Codex requires Responses API; Claude Code requires Messages with tool use. No fallback to plain chat.</p>
 <label>Base URL（可沿用 /v1）<input id="exp-base-url" type="url" placeholder="https://api.openai.com/v1"></label>
+<label>连接方式 / Connection<select id="exp-api-connection"><option value="proxy">代理（使用服务端代理设置） / Use server proxy settings</option><option value="direct">直连 / Direct</option></select></label>
+<p id="exp-route-reload" hidden>后台重载后可切换连接方式。 / Reload the backend to enable connection selection.</p>
 <label>API 模型 / Model<input id="exp-api-model" placeholder="模型名 / Model name"></label>
 <label>思考深度 / Reasoning<select id="exp-api-reasoning"><option>none</option><option>low</option><option selected>medium</option><option>high</option><option>xhigh</option></select></label>
 <label>密钥环境变量名（可选） / API key environment variable (optional)<input id="exp-api-key-env" placeholder="ROBOT_MODEL_API_KEY" autocomplete="off" spellcheck="false"></label>
@@ -207,7 +210,7 @@
   </article><article class="card exp-version-panel" id="exp-versions-card"><div class="exp-monitor-heading exp-version-heading"><h3>版本记录 <small>Version records</small></h3><span id="exp-version-count" class="badge">0</span></div><div class="exp-version-list" tabindex="0" role="region" aria-label="版本列表 / Version list">
 <p id="exp-versions-empty">每一版保留全部代码修订及执行轨迹，包括未扣额度的修改。<br>Each version retains every program revision and execution trace, including uncounted repairs.</p>
 <div id="exp-versions" class="exp-versions"></div></div></article><article class="card exp-machine-status exp-monitor-device" id="exp-machine-status" aria-live="polite">
-<h3>机器状态 <small>Machine status</small></h3>
+<div id="exp-machine-heading"><h3>机器状态 <small>Machine status</small></h3></div>
 <dl class="exp-status-grid">
 <div><dt>设备连接 / Connection</dt><dd id="exp-machine-connection">读取中 / Loading</dd></div>
 <div><dt>故障闭锁 / Fault lock</dt><dd id="exp-machine-fault">读取中 / Loading</dd></div>

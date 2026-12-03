@@ -17,7 +17,7 @@ from .program import ProgramExecutor, compact
 from .model import messages
 from .session import decision
 from .storage import write_json
-from .request_evidence import record_model_call
+from .request_evidence import record_model_call, MODEL_RETRY_TIMEOUT_S
 from .replay import ExperimentReplay
 
 TERMINAL = {'completed', 'exhausted', 'stopped'}
@@ -230,10 +230,14 @@ class ExperimentController(ExperimentReplay):
             result['motion_attempts_supported'] = self.is_arx
             result['new_experiment_attempt_policy'] = 'measured_motion_v1' if self.is_arx else 'legacy_executed_program'
             result['reset_authorization_supported'] = True
+            result['initialization_retry_supported'] = True
+            result['initialization_retry_blocked'] = self._initialization_retry_blocked()
+            result['initialization_retry_available'] = result['initialization_retry_blocked'] is None
             result['gripper_reset_supported'] = self.is_arx
             result['independent_reset_speed_supported'] = self.is_arx
             result['review_retry_supported'] = self._can_retry_review()
             result['model_retry_supported'] = self._can_retry_model()
+            result['model_retry_timeout_s'] = MODEL_RETRY_TIMEOUT_S
             result['model_failure_blocks_reset'] = self._model_failure_blocks_reset()
             result['version_replay_supported'] = True
             result['operator_summary_supported'] = True
@@ -308,7 +312,7 @@ class ExperimentController(ExperimentReplay):
                 observation, after = self.observe('review-retry-' + str(time.time_ns()))
                 self.state['versions'][-1]['review_observation'] = after
                 self.step('POST')
-                value = self._decide(self.model_factory(), observation, 'review')
+                value = self._decide(self.model_factory(), observation, 'review', is_retry=True)
                 self._handle(value, 'review')
             return self._launch(review)
 
@@ -446,34 +450,78 @@ class ExperimentController(ExperimentReplay):
                 start_policy='return_then_capture' if fixed_pose else 'mock_capture_only',
                 model=getattr(model, 'settings', {'model': model.label}), task_metadata=task_metadata or {})
             from .official_agent import OfficialCodingAgent
-            from .player_pre import POLICY as PRE_POLICY
+            from .player_pre import PROMPT_POLICY
             if isinstance(model, OfficialCodingAgent):
-                self.state['player_protocol'] = PRE_POLICY
+                self.state['player_protocol'] = PROMPT_POLICY
             if self.is_arx:
                 from .motion_attempts import POLICY_NAME
                 self.state['attempt_policy'] = POLICY_NAME
                 self.state['record_schema'] = 2
             self.save('returning' if fixed_pose else 'capturing')
             for node in ('START', 'SETUP', 'CLICK'): self.step(node)
-            def capture():
-                if fixed_pose:
-                    self.state['interventions'].append(dict(time=time.time(),
-                        kind='human_authorized_start_return', profile_id=fixed_pose['id']))
-                    if not self._restore_initial(initializing=True): return
-                if self.stop.is_set() or self.runtime.paused:
-                    self.save('paused'); return
-                self.save('capturing')
-                self.step('SNAP')
-                _, initial = self.observe('initial')
-                self.save(initial=initial)
-                if self.stop.is_set() or self.runtime.paused:
-                    self.save('paused', reason='paused_after_initial_capture'); return
-                if self.runtime.faulted or self.runtime.closed:
-                    self.save('waiting_operator', reason='runtime_fault_or_unknown_outcome'); return
-                self.save('observing', reason='initial_scene_captured_after_return' if fixed_pose
-                          else 'mock_initial_scene_captured')
-                self._cycle()
-            return self._launch(capture)
+            return self._launch(self._capture_initial)
+
+    def _capture_initial(self):
+        fixed_pose = self.state.get('reset_target')
+        if fixed_pose:
+            self.state['interventions'].append(dict(time=time.time(),
+                kind='human_authorized_start_return', profile_id=fixed_pose['id']))
+            if not self._restore_initial(initializing=True): return
+        if self.stop.is_set() or self.runtime.paused:
+            self.save('paused'); return
+        self.save('capturing')
+        self.step('SNAP')
+        _, initial = self.observe('initial')
+        self.save(initial=initial)
+        if self.stop.is_set() or self.runtime.paused:
+            self.save('paused', reason='paused_after_initial_capture'); return
+        if self.runtime.faulted or self.runtime.closed:
+            self.save('waiting_operator', reason='runtime_fault_or_unknown_outcome'); return
+        self.save('observing', reason='initial_scene_captured_after_return' if fixed_pose
+                  else 'mock_initial_scene_captured')
+        self._cycle()
+
+    def _initialization_retry_blocked(self):
+        state = self.state or {}
+        if (self.busy() or self.replay is not None or state.get('status') not in WAITING
+                or state.get('initial') or state.get('attempts') != 0 or state.get('versions')
+                or state.get('end_requested')):
+            return 'initialization_retry_unavailable'
+        if not self.runtime.adapter.synthetic and not state.get('reset_target'):
+            return 'initialization_retry_target_missing'
+        if (self.runtime.closed or self.runtime.faulted or self.runtime.paused
+                or self.runtime.emergency_stopped or self.runtime.recovery_requires_inspection
+                or self.runtime.data_fault):
+            return 'initialization_retry_recover_devices_first'
+        if self.runtime.describe()['busy']:
+            return 'station_busy'
+        for camera in getattr(self.runtime.adapter, 'cameras', {}).values():
+            if hasattr(camera, 'status') and not camera.status().get('available'):
+                return 'initialization_retry_recover_devices_first'
+        return None
+
+    def retry_initialization(self, session_id, confirmed, expected_retries):
+        """Fresh human authorization for the frozen start sequence; never automatic."""
+        with self.lock:
+            self.check_session(session_id, require_initial=False)
+            if confirmed is not True:
+                raise ValueError('explicit_return_confirmation_required')
+            count = self.state.get('initialization_retry_count', 0)
+            if type(expected_retries) is not int or expected_retries != count:
+                raise ValueError('stale_initialization_retry_refresh_panel')
+            blocked = self._initialization_retry_blocked()
+            if blocked: raise ValueError(blocked)
+            if self.state.get('reset_target'):
+                self.fixed_initial_pose.validate(self.state['reset_target'])
+            self.model_factory()  # Validate configuration before any new physical action.
+            self.state['interventions'].append(dict(time=time.time(),
+                kind='human_retried_initialization', retry=count + 1,
+                previous={key: copy.deepcopy(self.state.get(key)) for key in
+                          ('status', 'reason', 'error_category', 'error_details', 'model_error')}))
+            self.save('returning' if self.state.get('reset_target') else 'capturing',
+                      initialization_retry_count=count + 1, reason=None,
+                      error_category=None, error_details=None, model_error=None)
+            return self._launch(self._capture_initial)
 
     def check_session(self, session_id, *, require_initial=True):
         if not self.state or session_id != self.state['session_id']: raise ValueError('experiment_session_changed')
@@ -636,10 +684,16 @@ class ExperimentController(ExperimentReplay):
             from . import player_pre
             context['experiment']['player'] = player_pre.context(self.state, self.folder, phase)
             request[0]['content'] += '\n' + player_pre.GUIDANCE
+        elif self.state.get('player_protocol') == 'player_prompt_v2':
+            from .player_pre import COMBINED_GUIDANCE
+            request[0]['content'] += '\n' + COMBINED_GUIDANCE
         request[1]['content'][0]['text'] = json.dumps(context, ensure_ascii=False)
+        if phase == 'review' and self.state.get('player_protocol') == 'player_prompt_v2':
+            from .review_input import review_request
+            return review_request(request, context)
         return request, context
 
-    def _decide(self, model, observation, phase, *, request=None):
+    def _decide(self, model, observation, phase, *, request=None, is_retry=False):
         from .request_evidence import ModelCallFailure
         original_retry = request is not None
         if request is None:
@@ -659,6 +713,8 @@ class ExperimentController(ExperimentReplay):
             folder.mkdir(exist_ok=True)
             previous = self._failed_model_call if original_retry else None
             model.player_archive = (previous or {}).get('player_archive') or folder / (uuid4().hex + '.json')
+        elif self.state.get('player_protocol') == 'player_prompt_v2':
+            model.decision_phase = phase
         # The machine owns program correctness: a static check rejects invalid
         # programs and returns them to the model without consuming an attempt.
         self.save('reviewing' if phase == 'review' else 'generating',
@@ -674,6 +730,7 @@ class ExperimentController(ExperimentReplay):
                 with self.runtime.operation('model_' + phase):
                     value = decision(record_model_call(self.folder, model, request,
                         phase=phase, attempts=self.state['attempts'], retry=retry,
+                        timeout_s=MODEL_RETRY_TIMEOUT_S if original_retry or is_retry else None,
                         cancel=lambda: self.stop.is_set() or self.runtime.closed or self.runtime.paused), extra=DECISION_FIELDS)
                 if value['kind'] == 'assist' and not self.is_arx:
                     if value.get('assist_type') not in EXTERNAL_ASSISTANCE or not value.get('assist_evidence', '').strip():

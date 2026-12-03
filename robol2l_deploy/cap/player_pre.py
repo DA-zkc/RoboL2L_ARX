@@ -7,12 +7,26 @@ from pathlib import Path
 from .storage import write_json
 
 POLICY = 'player_pre_v1'
+PROMPT_POLICY = 'player_prompt_v2'
+COMBINED_GUIDANCE = """For generation, write the complete program to source.py.
+submit_decision validates that file and submits it in the same call.
+Include PRE-A and PRE-B in the single final submit_decision call for that program.
+Put the observed facts, uncertainty, suspected cause and
+chosen change in pre_a; put expected outcomes, risks and observable checkpoints
+in pre_b. These are text fields, not separate tool calls. On a same-scene repair
+also include what the previous result showed in post. At review, report the actual
+outcome and evidence in post; kind=program requests another attempt without source.
+After successful submission finish the turn."""
+
 GUIDANCE = """Player record protocol supersedes optional pre_a/pre_b/post text.
 Read experiment.player in input.md (also available via list_files). If post_target
 is present, submit_post first: one verdict and archived evidence per risk.
-For generation submit_pre_a BEFORE editing source.py. Write and validate the
-complete program, then submit_pre_b against that exact draft. Recheck and renew
-PRE-B after every edit. Use submit_decision to finish the turn. On review only
+For generation submit_pre_a BEFORE editing source.py. Write the complete program.
+Then call submit_decision(kind="program", reason=..., risks=[...]) ONCE. This
+validates the current file, binds PRE-B to its hash and submits it. Supply 1–6
+risks with risk, prediction, checkpoint, cost, fallback and if_confirmed.
+Use checkpoint "none" or a CHECKPOINT label in the source; cost is "free" or
+"motion: <action>" with a fallback. Fix any tool error and call again. On review only
 submit_post and submit_decision; kind=program means request another attempt.
 On retry inspect the restored stage and source before continuing.
 """
@@ -121,6 +135,16 @@ class Stage:
 
     def save(self):
         write_json(self.path, self.data)
+
+    def finalize_validated_source(self, source, risks):
+        self.post_ready()
+        require(self.config['phase'] == 'generate', 'player_review_only')
+        require(self.data.get('source') == source, 'player_draft_changed')
+        checksum = sha(source)
+        candidate = dict(self.data, validated=checksum, pre_b=dict(source_sha256=checksum, risks=risks))
+        check_pre(candidate, self.config['binding'], source)
+        write_json(self.path, candidate)
+        self.data = candidate
 
     def post_ready(self):
         if self.config['post_target']:
