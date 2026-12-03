@@ -23,46 +23,34 @@ class ModelAPIProbeTests(unittest.TestCase):
     def configure(self, provider='openai'):
         self.profiles.save(dict(provider=provider, profile=dict(model='test-model', api_key='test-secret')))
 
-    def test_saved_profiles_use_same_protocol_without_writes(self):
+    def test_saved_profiles_use_official_agent_without_writes(self):
         for provider in ['openai', 'claude']:
             self.configure(provider)
             before = self.path.read_bytes()
-            response = Mock(ok=True, is_redirect=False, status_code=200)
-            response.json.return_value = ({'choices': [{'message': {'content': '{"ok":true}'}}]}
-                                          if provider == 'openai' else {'content': [{'type': 'text', 'text': '{"ok":true}'}]})
-            with patch('requests.post', return_value=response) as post:
+            with patch('robol2l_deploy.cap.official_agent.OfficialCodingAgent') as agent:
+                agent.return_value.probe.return_value = True
                 result = self.profiles.test_api({'profile_id': provider})
             self.assertTrue(result['ok'])
             self.assertEqual(self.path.read_bytes(), before)
             self.assertNotIn('test-secret', json.dumps(result))
-            sent = post.call_args.kwargs
-            self.assertEqual(sent['timeout'], (5, 20))
-            self.assertFalse(sent['allow_redirects'])
-            self.assertEqual(sent['json']['messages'], [{'role': 'user', 'content': [
-                {'type': 'text', 'text': 'API connectivity test. Reply only with JSON: {"ok":true}'}]}])
-            self.assertIn('/chat/completions' if provider == 'openai' else '/messages', post.call_args.args[0])
+            self.assertEqual(agent.call_args.args[0]['provider'], provider)
+            agent.return_value.probe.assert_called_once_with()
 
     def test_safe_errors_and_unexpected_output(self):
         self.configure()
-        for error, code in [(requests.Timeout('test-secret'), 'model_request_timeout'),
-                            (requests.exceptions.ProxyError('test-secret'), 'model_proxy_failed'),
-                            (requests.exceptions.SSLError('test-secret'), 'model_tls_failed'),
-                            (requests.ConnectionError('test-secret'), 'model_connection_failed')]:
-            with patch('requests.post', side_effect=error):
+        for code in ('agent_request_timeout', 'agent_auth_failed', 'agent_rate_limited',
+                     'agent_endpoint_incompatible', 'agent_submission_missing', 'agent_claude_not_installed'):
+            with patch('robol2l_deploy.cap.official_agent.OfficialCodingAgent') as agent:
+                agent.return_value.probe.side_effect = RuntimeError(code)
                 result = self.profiles.test_api({'profile_id': 'openai'})
-            self.assertFalse(result['ok']);self.assertEqual(result['code'], code)
+            self.assertFalse(result['ok']); self.assertEqual(result['code'], code)
             self.assertNotIn('test-secret', json.dumps(result))
-        for status in [401, 403, 429, 503]:
-            response = Mock(ok=False, is_redirect=False, status_code=status)
-            response.json.return_value = {'error': 'test-secret'}
-            with patch('requests.post', return_value=response):
-                result = self.profiles.test_api({'profile_id': 'openai'})
-            self.assertIn(str(status), result['code']);self.assertNotIn('test-secret', json.dumps(result))
-        for content, code in [('bad', 'invalid_model_json'), ('{"ok":false}', 'unexpected_model_response')]:
-            response = Mock(ok=True, is_redirect=False, status_code=200)
-            response.json.return_value = {'choices': [{'message': {'content': content}}]}
-            with patch('requests.post', return_value=response):
-                self.assertEqual(self.profiles.test_api({'profile_id': 'openai'})['code'], code)
+        with patch('robol2l_deploy.cap.official_agent.OfficialCodingAgent') as agent:
+            agent.return_value.probe.side_effect = RuntimeError('test-secret provider response')
+            self.assertEqual(self.profiles.test_api({'profile_id': 'openai'})['code'], 'model_test_failed')
+            agent.return_value.probe.side_effect = None
+            agent.return_value.probe.return_value = False
+            self.assertEqual(self.profiles.test_api({'profile_id': 'openai'})['code'], 'unexpected_model_response')
 
     def test_missing_key_and_invalid_profiles_never_send(self):
         with patch('requests.post') as post:

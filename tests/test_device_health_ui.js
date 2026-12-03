@@ -42,7 +42,7 @@ async function fixture(initial=healthy(),storage=new Map()) {
  assert(!normal.gets.includes('state'));assert(!normal.gets.includes('recovery'),'healthy UI does not depend on launcher');
  const bad=healthy();bad.faulted=true;bad.recovery_requires_inspection=true;
  const f=await fixture(bad);
- assert.equal(f.node('panel').parent,f.node('exp-device-health'),'recovery stays compact in the sidebar');
+ assert.equal(f.node('panel').parent,f.node('exp-device-health'),'recovery uses its workspace host');
  assert.equal(f.node('panel').hidden,false);assert.equal(f.node('alert').hidden,false);
  assert.match(f.el('devices').innerHTML,/右臂.*Ruckig/);assert.match(f.el('impact').textContent,/左右松爪/);
  assert.equal(f.el('inspection-row').hidden,false);assert.equal(f.el('support-row').hidden,true);

@@ -87,6 +87,124 @@ class MotionAttemptsTests(unittest.TestCase):
         self.assertEqual(state['status'], 'completed')
         self.assertEqual(state['versions'][0]['outcome'], 'task_complete')
 
+    @staticmethod
+    def fail_model(_):
+        raise RuntimeError('model_connection_failed')
+
+    def start_model_failure(self, answers):
+        self.answers = list(answers)
+        self.controller.start('Mock task', 'Mock criterion', True)
+        self.controller.thread.join(20)
+        state = self.controller.snapshot()
+        self.assertEqual(state['status'], 'error')
+        self.assertEqual(state['error_category'], 'model_service')
+        self.assertTrue(state['model_retry_supported'])
+        self.assertTrue(state['model_failure_blocks_reset'])
+        return state
+
+    def retry_model(self, state):
+        self.controller.retry_model(state['session_id'], state['attempts'],
+                                    state['model_failure']['request_id'])
+
+    def test_model_failure_retry_keeps_original_scene_version_and_motion_audit(self):
+        small = program('result = move_to_joints([0,0,0,.012,0,0])')
+        with patch.object(self.controller, 'observe', wraps=self.controller.observe) as observe:
+            state = self.start_model_failure([small, self.fail_model])
+            calls = observe.call_count
+            request = self.requests[-1]
+            source = (self.controller.folder / 'v00/c001/source.py').read_bytes()
+            self.assertEqual(state['attempts'], 0)
+            for method in (self.controller.confirm_reset, self.controller.authorize_reset):
+                with self.assertRaisesRegex(ValueError, 'retry_failed_model_without_reset'):
+                    method(state['session_id'], True, expected_attempt=0)
+            self.answers = [program('result = move_to_joints([0,0,0,0,0,0])'), FINISH]
+            self.retry_model(state)
+            result = self.wait()
+            self.assertEqual(self.requests[-2], request)
+            self.assertEqual(observe.call_count, calls + 1)  # only POST after counted motion
+        self.assertEqual(result['attempts'], 1)
+        self.assertEqual(len(result['versions']), 1)
+        version = result['versions'][0]
+        self.assertEqual([p['program_id'] for p in version['programs']], ['c001','c002'])
+        self.assertEqual(version['programs'][0]['before'], version['programs'][1]['before'])
+        self.assertAlmostEqual(version['motion']['max_joint_travel_rad'], .024)
+        self.assertEqual((self.controller.folder / 'v00/c001/source.py').read_bytes(), source)
+        self.assertFalse(any(i['kind'] == 'arm_return_result' for i in result['interventions']))
+        self.assertEqual(result['model_failure']['status'], 'resolved')
+        self.assertEqual(len(result['model_failures']), 1)
+
+    def test_model_repeated_failure_waits_and_stale_retry_cannot_resubmit(self):
+        state = self.start_model_failure([NOOP, self.fail_model])
+        self.assertEqual(len(self.requests), 2)
+        self.answers = [self.fail_model]
+        self.retry_model(state)
+        self.controller.thread.join(20)
+        newer = self.controller.snapshot()
+        self.assertEqual(newer['status'], 'error')
+        self.assertEqual(len(self.requests), 3)
+        self.assertEqual(newer['attempts'], 0)
+        self.assertEqual(len(newer['model_failures']), 2)
+        with self.assertRaisesRegex(ValueError, 'stale_model_retry'):
+            self.retry_model(state)
+
+    def test_first_generation_failure_retries_without_new_images(self):
+        with patch.object(self.controller, 'observe', wraps=self.controller.observe) as observe:
+            state = self.start_model_failure([self.fail_model])
+            count = observe.call_count
+            self.answers = [NOOP, FINISH]
+            self.retry_model(state)
+            state = self.wait()
+            self.assertEqual(observe.call_count, count)
+        self.assertEqual(state['attempts'], 0)
+        self.assertEqual(state['versions'][0]['programs'][0]['program_id'], 'c001')
+
+    def test_review_failure_retry_does_not_execute_or_capture(self):
+        with patch.object(self.controller, 'observe', wraps=self.controller.observe) as observe:
+            state = self.start_model_failure([MOVE, self.fail_model])
+            count, executions = observe.call_count, self.runtime.adapter.executions
+            self.answers = [MOVE]  # review code is a proposal, never executed
+            self.retry_model(state)
+            state = self.wait()
+            self.assertEqual(observe.call_count, count)
+            self.assertEqual(self.runtime.adapter.executions, executions)
+        self.assertEqual(state['status'], 'waiting_reset')
+        self.assertEqual(state['attempts'], 1)
+
+    def test_retry_rechecks_scene_and_does_not_call_model_after_boundary_change(self):
+        state = self.start_model_failure([NOOP, self.fail_model])
+        self.runtime.adapter.q[3] = .03
+        self.retry_model(state)
+        state = self.wait()
+        self.assertEqual(state['status'], 'waiting_operator')
+        self.assertEqual(state['reason'], 'scene_changed_during_code_repair')
+        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(self.runtime.adapter.executions, 0)
+
+    def test_paused_faulted_or_intervened_retry_is_blocked(self):
+        state = self.start_model_failure([NOOP, self.fail_model])
+        for field in ('paused', 'faulted'):
+            setattr(self.runtime, field, True)
+            self.assertFalse(self.controller.snapshot()['model_retry_supported'])
+            with self.assertRaises(ValueError): self.retry_model(state)
+            setattr(self.runtime, field, False)
+        self.controller.record_manual_positioning('hold', {})
+        self.assertFalse(self.controller.snapshot()['model_retry_supported'])
+        with self.assertRaises(ValueError): self.retry_model(state)
+
+    def test_invalid_api_response_is_not_silently_corrected(self):
+        def invalid(_): raise ValueError('invalid_model_json')
+        state = self.start_model_failure([NOOP, invalid, MOVE])
+        self.assertEqual(state['reason'], 'model_request_invalid_response')
+        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(state['attempts'], 0)
+        self.assertEqual(self.runtime.adapter.executions, 0)
+
+    def test_process_restart_never_restores_in_memory_retry(self):
+        self.start_model_failure([NOOP, self.fail_model])
+        restored = ExperimentController(self.runtime, lambda:self)
+        self.assertEqual(restored.state['status'], 'interrupted')
+        self.assertFalse(restored.snapshot()['model_retry_supported'])
+
     def test_new_run_preview_uses_motion_protocol_without_creating_experiment(self):
         preview = self.controller.preview(goal='Preview only', criteria='No dispatch')
         self.assertEqual(preview['context']['experiment']['attempt_policy'], 'measured_motion_v1')

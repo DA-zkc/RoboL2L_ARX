@@ -731,11 +731,9 @@ class ModelSettingsTests(unittest.TestCase):
             self.assertEqual(model.key, 'environment-test-secret')
             self.assertNotIn('environment-test-secret', self.path.read_text())
             self.assertNotIn('environment-test-secret', json.dumps(model.settings))
-            response = Mock(ok=True, is_redirect=False)
-            response.json.return_value = {'choices': [{'message': {'content': '{"kind":"assist","reason":"test"}'}}]}
-            with patch('requests.post', return_value=response) as post:
-                model.decide([])
-            self.assertEqual(post.call_args.kwargs['headers']['Authorization'], 'Bearer environment-test-secret')
+            with tempfile.TemporaryDirectory() as tmp:
+                env = model.environment(Path(tmp))
+            self.assertEqual(env['ROBOL2L_AGENT_API_KEY'], 'environment-test-secret')
             for invalid in ('1KEY', 'KEY-NAME', 'KEY\nX', '中文'):
                 with self.assertRaisesRegex(ValueError, 'invalid_api_key_env'):
                     restored.save({'profile': {'api_key_env': invalid}})
@@ -763,7 +761,7 @@ class ModelSettingsTests(unittest.TestCase):
             self.assertNotIn('private-test-key',json.dumps(model.settings))
             answer=json.dumps({'kind':'assist','reason':'mock'})
             raw={'choices':[{'message':{'content':answer}}]} if provider=='openai' else {'content':[{'type':'text','text':answer}]}
-            response=Mock(ok=True,is_redirect=False);response.json.return_value=raw
+            response=Mock(headers={'Content-Type': 'application/json'},ok=True,is_redirect=False);response.json.return_value=raw
             with patch('requests.post',return_value=response) as post:
                 self.assertEqual(model.decide(messages)['kind'],'assist')
             sent=post.call_args.kwargs
@@ -775,7 +773,7 @@ class ModelSettingsTests(unittest.TestCase):
 
     def test_provider_errors_never_echo_key(self):
         self.configure();model=ExperimentAPIModel(self.profiles.read())
-        response=Mock(ok=False,is_redirect=False,status_code=401,text='private-test-key')
+        response=Mock(headers={'Content-Type': 'application/json'},ok=False,is_redirect=False,status_code=401,text='private-test-key')
         with patch('requests.post',return_value=response), self.assertRaisesRegex(RuntimeError,'http_401') as error:
             model.decide([])
         self.assertNotIn('private-test-key',str(error.exception))
@@ -815,7 +813,7 @@ class ModelSettingsTests(unittest.TestCase):
                                (RuntimeError('model_request_timeout'),'model_request_timeout'),
                                (RuntimeError('codex_request_timeout'),'codex_request_timeout'),
                                (RuntimeError('model_request_failed_http_429'),'model_request_failed_http_429'),
-                               (RuntimeError('provider said: secret-token-123'),'RuntimeError')):
+                               (RuntimeError('provider said: secret-token-123'),'model_request_internal_error')):
             with tempfile.TemporaryDirectory() as tmp:
                 runtime=StationRuntime(MockAdapter(),Path(tmp)/'runtime')
                 class Failing:
@@ -1221,15 +1219,54 @@ class ExperimentHTTPTests(unittest.TestCase):
             state = self.wait()
             self.assertEqual(state['error_category'], 'model_service')
             self.assertEqual(state['model_error']['category'], 'context_limit')
-            self.assertTrue(state['review_retry_supported'])
-            self.post('retry-review', dict(session_id=state['session_id'], expected_attempt=0), 409)
-            self.post('retry-review', dict(session_id=state['session_id'], expected_attempt=1), 202)
+            self.assertTrue(state['model_retry_supported'])
+            body = dict(session_id=state['session_id'], expected_attempt=1,
+                        request_id=state['model_failure']['request_id'])
+            self.post('retry-model', dict(body, expected_attempt=0), 409)
+            self.post('retry-model', dict(body, request_id='stale-request'), 409)
+            self.post('retry-model', body, 202)
             state = self.wait()
         self.assertEqual(state['status'], 'waiting_reset')
         self.assertEqual(state['attempts'], 1)
         self.assertEqual(state['versions'][0]['post'], 'reviewed')
         self.assertEqual(self.runtime.adapter.executions, 0)
         self.assertFalse(self.runtime.allow_motion)
+
+    def test_review_blocks_manual_gripper_dispatch(self):
+        reviewing = threading.Event()
+        finish = threading.Event()
+        model = Mock(label='review_fixture', settings={'model': 'test'})
+
+        def decide(*args, **kwargs):
+            if model.decide.call_count == 1:
+                return dict(kind='program', source='result = get_robot_state()', reason='read')
+            reviewing.set()
+            if not finish.wait(10):
+                raise RuntimeError('review_fixture_timed_out')
+            return dict(kind='finish', reason='done')
+
+        model.decide.side_effect = decide
+        with patch('robol2l_deploy.cap.experiment_models.ModelProfiles.model', return_value=model):
+            self.post('start', dict(goal='test', criteria='test', confirmed=True), 202)
+            try:
+                self.assertTrue(reviewing.wait(10))
+                state = self.client.get(self.url+'/api/hardware/experiment/state', timeout=5).json()
+                self.assertEqual(state['status'], 'reviewing')
+                self.assertTrue(state['busy'])
+                for route, command in [
+                    ('operator/call', dict(operation='open_gripper', arguments={'arm':'left'})),
+                    ('jobs', dict(operation='open_gripper', arguments={'arm':'right'})),
+                    ('manual/action', dict(action='gripper', arguments={'position':1})),
+                ]:
+                    request_id = 'review-' + route.replace('/', '-')
+                    response = self.client.post(self.url+'/api/hardware/'+route,
+                        json=dict(request_id=request_id, **command), headers={'X-Console-Request':'1'}, timeout=5)
+                    self.assertEqual(response.status_code, 409)
+                    self.assertEqual(response.json()['error'], 'experiment_busy')
+                    self.assertNotIn(request_id, self.runtime.snapshot()['jobs'])
+            finally:
+                finish.set()
+                self.wait()
 
     def test_browser_routes_fixture_flow_and_access_checks(self):
         page=self.client.get(self.url+'/hardware').text

@@ -147,6 +147,8 @@ class ExperimentController(ExperimentReplay):
         self.stop = threading.Event()
         self.state = None
         self.folder = None
+        self._failed_model_call = None
+        self._generation_resume = None
         paths = list(self.directory.glob('*/experiment.json'))
         if paths:
             path = max(paths, key=lambda p: p.stat().st_mtime_ns)
@@ -231,6 +233,8 @@ class ExperimentController(ExperimentReplay):
             result['gripper_reset_supported'] = self.is_arx
             result['independent_reset_speed_supported'] = self.is_arx
             result['review_retry_supported'] = self._can_retry_review()
+            result['model_retry_supported'] = self._can_retry_model()
+            result['model_failure_blocks_reset'] = self._model_failure_blocks_reset()
             result['version_replay_supported'] = True
             result['operator_summary_supported'] = True
             result['start_returns_before_capture'] = True
@@ -243,10 +247,52 @@ class ExperimentController(ExperimentReplay):
 
     def _can_retry_review(self):
         return bool(self.state and self.state['status'] in ('error', 'interrupted')
+                    and not self.state.get('model_failure')
                     and self.state.get('gate', {}).get('phase') == 'review'
                     and self.state.get('versions') and self.state['versions'][-1]['status'] == 'finished'
                     and not self.busy() and not self.runtime.closed and not self.runtime.faulted
                     and not self.runtime.paused)
+
+    def _model_failure_blocks_reset(self):
+        return bool(self.state and self.state['status'] == 'error'
+                    and self.state.get('model_failure', {}).get('status') == 'failed'
+                    and (self.state['model_failure']['phase'] == 'review'
+                         or self.state.get('attempt_policy') == 'measured_motion_v1'))
+
+    def _can_retry_model(self):
+        failed = self._failed_model_call
+        return bool(self._model_failure_blocks_reset() and failed
+                    and failed['session_id'] == self.state['session_id']
+                    and failed['attempts'] == self.state['attempts']
+                    and failed['interventions'] == len(self.state['interventions'])
+                    and failed['last_execution'] is self.runtime.last_execution
+                    and (failed['phase'] == 'review' or self._generation_resume is not None)
+                    and not self.busy() and self.replay is None and not self.stop.is_set()
+                    and not self.runtime.closed and not self.runtime.faulted and not self.runtime.paused)
+
+    def retry_model(self, session_id, expected_attempt, request_id):
+        """Explicitly retry a failed call using its original in-memory scene."""
+        with self.lock:
+            self.check_session(session_id)
+            failed = self._failed_model_call
+            if (type(expected_attempt) is not int or expected_attempt != self.state['attempts']
+                    or not failed or request_id != failed['request_id']):
+                raise ValueError('stale_model_retry_refresh_panel')
+            if not self._can_retry_model():
+                raise ValueError('model_retry_unavailable_scene_or_state_changed')
+            self.state['interventions'].append(dict(time=time.time(), kind='human_retried_model',
+                phase=failed['phase'], request_id=request_id, before_attempt=expected_attempt))
+            self.state['model_failure'].update(status='retrying', retried_s=time.time())
+            def retry():
+                self._revoke()
+                if failed['phase'] == 'generate':
+                    from .motion_attempts import run_cycle
+                    run_cycle(self, resume=self._generation_resume, request=failed['request'])
+                else:
+                    value = self._decide(self.model_factory(), failed['observation'], 'review',
+                                         request=failed['request'])
+                    self._handle(value, 'review')
+            return self._launch(retry)
 
     def retry_review(self, session_id, expected_attempt):
         """Retry model review only. Never acknowledge faults, reset or run code."""
@@ -282,14 +328,18 @@ class ExperimentController(ExperimentReplay):
                     ('model_configuration_error_', 'model_request_failed_http_', 'model_request_timeout', 'model_transport_failed',
                      'api_key_missing', 'model_name_missing', 'codex_', 'model_assistance_protocol_error')
                 ) else type(error).__name__
-                from .experiment_models import ModelRequestError
-                diagnostics = error.diagnostics if isinstance(error, ModelRequestError) else None
+                from .experiment_models import ModelConfigurationError, ModelRequestError
+                from .official_agent import AGENT_ERRORS
+                if str(error) in AGENT_ERRORS: reason = str(error)
+                from .request_evidence import ModelCallFailure
+                diagnostics = error.details if isinstance(error, ModelCallFailure) else error.diagnostics if isinstance(error, ModelRequestError) else None
+                if isinstance(error, ModelCallFailure): reason = error.code
                 if isinstance(error, ApiError): reason = error.message
                 self.save('waiting_operator' if self.runtime.faulted else
                           'paused' if self.stop.is_set() or self.runtime.paused else 'error', reason=reason,
                           model_error=diagnostics,
                           error_details=public(error) if isinstance(error, ApiError) else None,
-                          error_category='model_configuration' if reason.startswith('model_configuration_error_') else 'model_protocol' if reason == 'model_assistance_protocol_error' else 'model_service' if reason.startswith(('model_request_', 'model_transport_')) else 'execution_or_service')
+                          error_category='model_configuration' if isinstance(error, ModelConfigurationError) or reason.startswith('model_configuration_error_') else 'model_protocol' if reason == 'model_assistance_protocol_error' else 'model_service' if isinstance(error, ModelCallFailure) or reason.startswith(('model_request_', 'model_transport_', 'agent_')) else 'execution_or_service')
             finally:
                 self._revoke()
                 if self.state.get('end_requested'):
@@ -395,6 +445,10 @@ class ExperimentController(ExperimentReplay):
                 device_binding=self.runtime.adapter.device_binding(),
                 start_policy='return_then_capture' if fixed_pose else 'mock_capture_only',
                 model=getattr(model, 'settings', {'model': model.label}), task_metadata=task_metadata or {})
+            from .official_agent import OfficialCodingAgent
+            from .player_pre import POLICY as PRE_POLICY
+            if isinstance(model, OfficialCodingAgent):
+                self.state['player_protocol'] = PRE_POLICY
             if self.is_arx:
                 from .motion_attempts import POLICY_NAME
                 self.state['attempt_policy'] = POLICY_NAME
@@ -464,6 +518,8 @@ class ExperimentController(ExperimentReplay):
         return compact(state) if latched else None
 
     def confirm_reset(self, session_id, confirmed, note='', expected_attempt=None):
+        if self._model_failure_blocks_reset():
+            raise ValueError('retry_failed_model_without_reset')
         if self.state and (self.state.get('attempt_policy') or self.state.get('reset_policy', {}).get('automatic_small_motion')):
             return self.authorize_reset(session_id, confirmed, note, expected_attempt)
         with self.lock:
@@ -576,11 +632,33 @@ class ExperimentController(ExperimentReplay):
         # Operator-supplied reference library, carried as data next to the API.
         block = self.skills.prompt_block() if self.skills else None
         if block: context['skills'] = block
+        if self.state.get('player_protocol') == 'player_pre_v1':
+            from . import player_pre
+            context['experiment']['player'] = player_pre.context(self.state, self.folder, phase)
+            request[0]['content'] += '\n' + player_pre.GUIDANCE
         request[1]['content'][0]['text'] = json.dumps(context, ensure_ascii=False)
         return request, context
 
-    def _decide(self, model, observation, phase):
-        request, _ = self.build_request(observation, phase)
+    def _decide(self, model, observation, phase, *, request=None):
+        from .request_evidence import ModelCallFailure
+        original_retry = request is not None
+        if request is None:
+            request, _ = self.build_request(observation, phase)
+        else:
+            request = copy.deepcopy(request)
+        if self.state.get('player_protocol') == 'player_pre_v1':
+            from .official_agent import OfficialCodingAgent
+            from . import player_pre
+            if not isinstance(model, OfficialCodingAgent):
+                raise RuntimeError('player_official_agent_required')
+            contract = json.loads(request[1]['content'][0]['text'])['experiment']['player']
+            if contract != player_pre.context(self.state, self.folder, phase):
+                raise ValueError('player_original_request_context_changed')
+            model.player_context = contract
+            folder = self.folder / 'player-stages'
+            folder.mkdir(exist_ok=True)
+            previous = self._failed_model_call if original_retry else None
+            model.player_archive = (previous or {}).get('player_archive') or folder / (uuid4().hex + '.json')
         # The machine owns program correctness: a static check rejects invalid
         # programs and returns them to the model without consuming an attempt.
         self.save('reviewing' if phase == 'review' else 'generating',
@@ -609,9 +687,28 @@ class ExperimentController(ExperimentReplay):
                     _ProgramValidator().visit(tree)
                     compile(tree, '<experiment-program>', 'exec')
                 if phase == 'generate' and value['kind'] == 'program': self.step('GATE')
+                if self.state.get('player_protocol') == 'player_pre_v1':
+                    value = self._accept_player_records(model, value)
                 self.state['history'].append({'phase': phase, 'decision': value})
+                failure = self.state.get('model_failure')
+                if failure and failure.get('status') == 'retrying':
+                    failure.update(status='resolved', resolved_s=time.time())
+                self._failed_model_call = None
                 self.save()
                 return value
+            except ModelCallFailure as error:
+                self._failed_model_call = dict(phase=phase, observation=observation,
+                    request=copy.deepcopy(request), request_id=error.details['request_id'],
+                    session_id=self.state['session_id'], attempts=self.state['attempts'],
+                    interventions=len(self.state['interventions']), last_execution=self.runtime.last_execution)
+                if self.state.get('player_protocol') == 'player_pre_v1':
+                    self._failed_model_call['player_archive'] = model.player_archive
+                failure = dict(error.details, status='failed', time=time.time(),
+                               version='v%02d' % (self.state['attempts'] if phase == 'generate'
+                                                else max(0, self.state['attempts']-1)))
+                self.state['model_failure'] = failure
+                self.state.setdefault('model_failures', []).append(failure)
+                raise
             except AssistanceProtocolError as error:
                 feedback = {'assistance_validation_error': str(error), 'phase': phase, 'rejected_decision': value}
                 self.state['history'].append(feedback)
@@ -629,6 +726,43 @@ class ExperimentController(ExperimentReplay):
                 if phase == 'generate': self.step('CODE')  # bounced by the gate, back to writing
                 if self.stop.is_set(): return {'kind': 'assist', 'reason': 'paused'}
         return {'kind': 'assist', 'reason': 'three_invalid_model_responses'}
+
+    def _accept_player_records(self, model, value):
+        from . import player_pre
+        contract = model.player_context
+        archive = model.player_archive
+        stage = json.loads(archive.read_text()) if archive.exists() else {}
+        if contract['phase'] == 'generate' and value['kind'] == 'program':
+            player_pre.check_pre(stage, contract['binding'], value['source'])
+            value['player_pre'] = {k:stage[k] for k in ('binding', 'pre_a', 'pre_b')}
+            value['player_pre']['archive'] = str(archive.relative_to(self.folder))
+        target = contract['post_target']
+        if target:
+            post = stage.get('post')
+            current = player_pre.context(self.state, self.folder, contract['phase'])['post_target']
+            if not current or current['binding'] != target['binding']:
+                raise ValueError('player_post_target_changed')
+            player_pre.check_post(post, current)
+            program = player_pre.latest(self.state)
+            program['player_post'] = post
+            program['post'] = value['post']
+            self.state['versions'][-1].update(player_post=post, post=value['post'])
+        return value
+
+    def _dispatch_pre(self, value):
+        if self.state.get('player_protocol') != 'player_pre_v1':
+            return {}
+        from . import player_pre
+        current = player_pre.context(self.state, self.folder, 'generate')
+        if current['post_target']:
+            raise ValueError('player_previous_post_required')
+        receipt = value.get('player_pre') or {}
+        player_pre.check_pre(receipt, current['binding'], value['source'])
+        archive = json.loads((self.folder / receipt['archive']).read_text())
+        player_pre.check_pre(archive, current['binding'], value['source'])
+        if any(receipt[k] != archive[k] for k in ('pre_a', 'pre_b')):
+            raise ValueError('player_pre_record_changed')
+        return {'player_pre': receipt}
 
     def _records(self, value, names=RECORDS):
         # Experiment records are prompted for but optional; absent stays absent.
@@ -693,11 +827,12 @@ class ExperimentController(ExperimentReplay):
         if self.stop.is_set() or self.runtime.paused:
             self.save('paused'); return
         if value['kind'] != 'program': self._handle(value, 'generate'); return
+        pre = self._dispatch_pre(value)
         self._authorize()
         version = 'v%02d' % self.state['attempts']
         entry = dict(version=version, reason=value['reason'], source=value['source'], before=before,
                      status='dispatched', rejected=self.state.get('gate', {}).get('rejected', 0),
-                     **self._records(value, ('pre_a', 'pre_b')))
+                     **pre, **self._records(value, ('pre_a', 'pre_b')))
         self.state['versions'].append(entry)
         self.save('executing', attempts=self.state['attempts']+1, pending=None)
         self.step('RUN')
@@ -930,6 +1065,8 @@ class ExperimentController(ExperimentReplay):
         """Explicit operator permission: return to the first snapshot, then continue."""
         with self.lock:
             self.check_session(session_id)
+            if self._model_failure_blocks_reset():
+                raise ValueError('retry_failed_model_without_reset')
             if self.busy() or self.state['status'] not in WAITING:
                 raise ValueError('experiment_not_waiting_for_reset')
             if confirmed is not True or not isinstance(note, str):

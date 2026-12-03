@@ -211,6 +211,9 @@ a.connect-large:hover{text-decoration:none}[hidden]{display:none!important}@medi
 .exp-attach-chosen small{font-size:10.5px;color:#1c6a5f;flex:1}
 .exp-attach-chosen button{font-size:11px;padding:4px 9px}
 .exp-skills-preview{margin-top:11px}
+.exp-model-failure{border:1px solid #e5c6c6;border-left:3px solid #a43737;border-radius:8px;background:#fff7f6;padding:12px;margin:10px 0}
+.exp-model-failure p{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+.exp-model-failure button{max-width:100%;white-space:normal}
 .exp-skills-preview .exp-skills-list{max-height:190px}
 
 /* Skill library. */
@@ -678,3 +681,8 @@ body.experiment-view{height:100dvh;overflow:hidden;display:flex;flex-direction:c
 /* Experiment archive facts remain visible without expanding a record. */
 .exp-record-facts{display:flex;flex-wrap:wrap;gap:6px 14px;flex-basis:100%;min-width:0;font-size:13px;line-height:1.6;color:var(--ink)}
 .exp-record-fact{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}
+
+/* Keep recovery in the central scroller and the sidebar status card compact. */
+#exp-recovery-card{scroll-margin-top:70px}
+#exp-recovery-card #software-stop-details{margin-bottom:0}
+.exp-monitor #exp-machine-status{flex:0 0 auto;max-height:none;overflow:visible}

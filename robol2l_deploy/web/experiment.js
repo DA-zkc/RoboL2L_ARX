@@ -53,7 +53,7 @@
     {id:'return', nodes:['RETURN'], zh:'返回臂爪初始状态', en:'Return arms & grippers', kind:'machine'},
     {id:'capture', nodes:['SNAP'], zh:'回位后记录初态（首轮）', en:'First run: capture after return', kind:'machine'},
     {id:'observe', nodes:['OBSERVE'], zh:'读取新观测', en:'Read fresh observation', kind:'machine'},
-    {id:'generate', nodes:['PLAN','CODE','REPAIR'], zh:'Agent 写程序 · 未动则同版修改', en:'Write / repair without motion', kind:'machine'},
+    {id:'generate', nodes:['PLAN','CODE','REPAIR'], zh:'Agent 写程序', en:'Agent writes code', kind:'machine'},
     {id:'check', nodes:['GATE'], zh:'机器检查', en:'Validate · revise if rejected', kind:'machine'},
     {id:'execute', nodes:['RUN'], zh:'Runtime 执行', en:'Execute the checked program', kind:'machine'},
     {id:'review', nodes:['RESULT','POST','SUCCESS'], zh:'保存反馈 · 评估结果', en:'Save feedback & assess outcome', kind:'machine'},
@@ -410,7 +410,8 @@
       }
       if (entry.rejected) body.append(el('p', 'exp-rejected',
         `机器检查退回 ${entry.rejected} 次后通过，未占用尝试次数 / Bounced by the machine check ${entry.rejected} time(s) before passing; no attempt spent`));
-      for (const [key, label] of RECORDS) {
+      if (entry.player_pre) appendPlayerRecords(body, entry);
+      for (const [key, label] of entry.player_pre ? [] : RECORDS) {
         const record = el('div', 'exp-record');
         record.dataset.kind = key;
         if (!entry[key]) record.dataset.missing = 'yes';
@@ -437,6 +438,29 @@
     }
   }
 
+  function appendPlayerRecords(host, program) {
+    const {pre_a: a, pre_b: b} = program.player_pre;
+    host.append(el('strong', '', 'PRE-A · 方案与依据 / Approach'),
+      el('p', '', '已知 / Known · ' + a.known), el('p', '', '待确认 / Unknown · ' + a.unknowns), el('p', '', a.approach),
+      el('p', '', a.change + ' · ' + a.failure_mode + ' · ' + a.relation),
+      el('strong', '', 'PRE-B · 风险与预测 / Risks and predictions'));
+    b.risks.forEach((risk, i) => {
+      host.append(el('p', '', 'R' + (i + 1) + ' · ' + risk.risk + ' · ' + risk.prediction),
+        el('small', '', [risk.checkpoint, risk.cost, risk.fallback, risk.if_confirmed].join(' · ')));
+    });
+    host.append(el('small', '', 'SHA-256 · ' + b.source_sha256), el('strong', '', 'POST · 逐项复核 / Verdicts'));
+    const post = program.player_post;
+    if (!post) {
+      host.append(el('p', '', '尚无复核记录 / No review recorded'));
+      return;
+    }
+    for (const row of post.verdicts) {
+      host.append(el('p', '', row.risk_id + ' · ' + row.verdict + ' · ' + row.finding),
+        el('small', '', row.evidence));
+    }
+    host.append(el('p', '', post.unexpected + ' · ' + post.root_cause));
+  }
+
   function programHistory(entry) {
     const history = el('div', 'exp-program-history');
     history.append(el('p', '', `${entry.programs.length} 份代码 · ${entry.counted ? '已计 1 次 / One try spent' : '未扣额度 / No try spent'}`));
@@ -444,7 +468,8 @@
       const row = el('details', 'exp-source');
       const count = program.counted === null ? '判定待完成 / Pending' : program.counted ? '计入额度 / Counted' : '不计额度 / Uncounted';
       row.append(el('summary', '', `${entry.version} / ${program.program_id} · ${count}`));
-      for (const [key, label] of RECORDS) {
+      if (program.player_pre) appendPlayerRecords(row, program);
+      for (const [key, label] of program.player_pre ? [] : RECORDS) {
         if (program[key]) row.append(el('strong', '', label), el('p', '', program[key]));
       }
       row.append(el('p', '', program.reason || ''), el('pre', '', program.source || ''));
@@ -452,7 +477,7 @@
       if (program.motion) row.append(el('pre', '', JSON.stringify(program.motion, null, 2)));
       history.append(row);
     }
-    if (entry.post) history.append(el('strong', '', 'POST'), el('p', '', entry.post));
+    if (entry.post && !entry.player_pre) history.append(el('strong', '', 'POST'), el('p', '', entry.post));
     return history;
   }
 
@@ -627,9 +652,10 @@
     renderRecordCameras();
     renderSkillChoice();
     renderPresets();
+    renderModelFailure();
     $('exp-review-retry-controls').hidden = !experiment.review_retry_supported;
     $('exp-retry-review').disabled = !experiment.review_retry_supported || !!experiment.busy;
-    $('exp-confirm').disabled = resetOnlySubmitting || !!resetOnlyRequest || handBusy || !waiting || !experiment.initial || !experiment.reset_authorization_supported || !!experiment.review_retry_supported;
+    $('exp-confirm').disabled = resetOnlySubmitting || !!resetOnlyRequest || handBusy || !waiting || !experiment.initial || !experiment.reset_authorization_supported || !!experiment.review_retry_supported || !!experiment.model_failure_blocks_reset;
     $('exp-confirm').textContent = !experiment.reset_authorization_supported ? '复位流程更新待重载 / Reload required for reset update' : exhausted ? '继续最终评估（不再执行） / Final assessment only'
       : '授权自动复位并继续 / Authorize reset & continue';
     $('exp-unlock').disabled = !!experiment.busy;
@@ -645,6 +671,52 @@
     renderResetOnlyControls();
     renderModelControls();
     renderReplayControls();
+  }
+
+  function renderModelFailure() {
+    const failure = experiment.model_failure;
+    const host = $('exp-model-failure'), button = $('exp-retry-model');
+    host.hidden = !failure;
+    if (!failure) return;
+    const labels = {
+      agent_request_timeout: 'Coding agent 超时，进程已停止 / Coding agent timed out and was stopped',
+      agent_request_failed: 'Coding agent API 请求失败 / Coding agent API request failed',
+      agent_auth_failed: 'Coding agent API 鉴权失败 / Coding agent authentication failed',
+      agent_rate_limited: 'Coding agent API 额度或速率受限 / Coding agent rate or quota limit',
+      agent_endpoint_incompatible: 'Coding agent 接口或 CLI 不兼容 / Incompatible agent endpoint or CLI',
+      agent_incomplete: 'Coding agent 未完整结束 / Coding agent did not complete',
+      agent_submission_missing: 'Coding agent 未通过工具提交结果 / Coding agent did not submit a result',
+      agent_invalid_submission: 'Coding agent 提交结果无效 / Invalid coding agent submission',
+      agent_unexpected_tool: 'Coding agent 返回未授权工具 / Unauthorized coding agent tool',
+      agent_cli_unavailable: 'Coding agent 无法启动 / Coding agent could not start',
+      model_request_timeout: '等待模型响应超时 / Model response timed out',
+      model_proxy_failed: '代理连接失败 / Proxy connection failed',
+      model_tls_failed: 'TLS 安全连接失败 / TLS connection failed',
+      model_connection_failed: '模型服务连接失败 / Model connection failed',
+      model_stream_incomplete: '模型响应中断或未完整结束，请重试模型请求 / Model response incomplete; retry the model request',
+      model_transport_failed: '请求传输或响应读取失败 / Request transport or response read failed',
+      model_request_invalid_response: '模型响应格式无效 / Invalid model response',
+      model_requests_still_finishing: '此前请求仍在结束中 / Earlier requests still finishing',
+      model_request_internal_error: '模型调用内部异常，具体原因见留档 / Internal model-call error; see archived evidence'
+    };
+    const categories = {context_limit:'请求超过模型容量 / Context limit exceeded', rate_limit:'模型服务限流 / Rate limited',
+      provider_unavailable:'模型服务暂不可用 / Model service unavailable', invalid_request:'模型服务拒绝参数 / Request rejected'};
+    const phase = failure.phase === 'generate' ? '生成代码 / Code generation' : '复盘 / Review';
+    const status = failure.status === 'resolved' ? '上次模型错误已重试成功 / Previous model error resolved'
+      : failure.status === 'retrying' ? '正在重试模型请求 / Retrying model request' : '模型请求失败，已停止等待 / Model request failed; waiting';
+    $('exp-model-failure-title').textContent = `${status} · ${phase}`;
+    const detail = labels[failure.code] || categories[failure.category] || failure.code;
+    const http = Number.isInteger(failure.http_status) ? ` · HTTP ${failure.http_status}` : '';
+    const timing = Number.isFinite(failure.elapsed_s) ? ` · ${failure.elapsed_s.toFixed(1)} s` : '';
+    const action = failure.phase === 'generate'
+      ? '点击重试后，沿用原观察和反馈继续当前版本的生成与执行，不复位、不因重试扣次数。 / Retry resumes this version using the original scene; no reset or retry charge.'
+      : '点击重试只重新评估原结果，不复位、不执行程序、不增加次数。 / Retry only reviews the original result; no reset, execution or attempt charge.';
+    $('exp-model-failure-detail').textContent = `${detail}${http}${timing}\n请求 / Request: ${failure.request_id}\n` +
+      (failure.status === 'resolved' ? '失败记录已保留。 / Failure record retained.' : action +
+        (!experiment.model_retry_supported && failure.status !== 'retrying' ? '\n原场景或运行状态已变化，当前不可直接重试；请检查状态。 / Original scene or runtime state changed; direct retry unavailable.' : ''));
+    button.hidden = failure.status === 'resolved';
+    button.disabled = !experiment.model_retry_supported || !!experiment.busy || !!calling;
+    button.textContent = failure.phase === 'generate' ? '重试生成并继续当前版本 / Retry generation & continue this version' : '重试原复盘请求 / Retry original review';
   }
 
   function renderResetOnlyControls() {
@@ -791,7 +863,7 @@
     if (modelServiceError) {
       const categories = {context_limit: '请求超过模型容量 / Context limit exceeded', rate_limit: '模型服务限流 / Provider rate limit', provider_unavailable: '模型服务暂不可用 / Provider unavailable', invalid_request: '模型服务拒绝请求参数 / Provider rejected request', http_error: '模型接口错误 / Model HTTP error'};
       const diagnostic = experiment.model_error;
-      $('exp-now-detail').textContent = (diagnostic ? (categories[diagnostic.category] || categories.http_error) + ` · HTTP ${diagnostic.http_status} · ${diagnostic.request_bytes} bytes` : experiment.reason) +
+      $('exp-now-detail').textContent = (diagnostic && Number.isInteger(diagnostic.http_status) ? (categories[diagnostic.category] || categories.http_error) + ` · HTTP ${diagnostic.http_status} · ${diagnostic.request_bytes} bytes` : experiment.reason) +
         (experiment.review_retry_supported ? '\n可仅重试复盘，无需复位或开启运动授权。 / Retry review without resetting or enabling motion.' : '\n已停止派发；请检查模型服务。 / Dispatch stopped; check the model service.');
     }
     if (experiment.active_replay) $('exp-now-title').textContent = '独立重跑 ' + experiment.active_replay.version + ' · ' + (REPLAY_LABELS[experiment.active_replay.status] || experiment.active_replay.status);
@@ -883,6 +955,8 @@
   });
   bind('exp-unlock', () => request('unlock', {}));
   bind('exp-retry-review', () => request('experiment/retry-review', {session_id: experiment.session_id, expected_attempt: experiment.attempts}));
+  bind('exp-retry-model', () => request('experiment/retry-model', {session_id: experiment.session_id,
+    expected_attempt: experiment.attempts, request_id: experiment.model_failure?.request_id}));
   bind('exp-pause', () => request('experiment/pause', {session_id: experiment.session_id}));
   bind('exp-end', () => request('experiment/end', {session_id: experiment.session_id}));
 
@@ -898,11 +972,24 @@
     button.disabled = true;
     output.textContent = `正在测试 / Testing: ${profile.name} · ${profile.model}…`;
     const details = {
-      ok: '网络、鉴权与模型响应通过 / Network, authentication and model response passed',
+      ok: settings.api_coding_agent_supported ? '官方 agent 读写、校验与提交流程通过 / Official agent read, write, validation and submission passed' : '网络、鉴权与模型响应通过 / Network, authentication and model response passed',
+      agent_codex_not_installed: '未安装官方 Codex CLI / Official Codex CLI is not installed',
+      agent_claude_not_installed: '未安装官方 Claude Code CLI / Official Claude Code CLI is not installed',
+      agent_cli_unavailable: '无法启动官方 agent / Cannot start official agent',
+      agent_auth_failed: 'Agent API 鉴权失败 / Agent API authentication failed',
+      agent_rate_limited: 'Agent API 额度或速率受限 / Agent API quota or rate limit reached',
+      agent_endpoint_incompatible: '接口或 CLI 不兼容：Codex 需要 Responses，Claude Code 需要 Messages 工具调用 / Incompatible endpoint or CLI',
+      agent_request_failed: '官方 agent 请求失败；未退回聊天接口 / Official agent request failed; no chat fallback',
+      agent_request_timeout: '官方 agent 超时，进程已停止 / Official agent timed out and was stopped',
+      agent_submission_missing: 'Agent 未通过工具提交结果 / Agent did not submit through the coding tool',
+      agent_invalid_submission: 'Agent 提交结果无效 / Invalid agent submission',
+      agent_unexpected_tool: 'Agent 返回未授权工具 / Agent returned an unauthorized tool',
+      agent_incomplete: 'Agent 未完整结束 / Agent did not complete',
       model_request_timeout: '连接或响应超时 / Connection or response timed out',
       model_connection_failed: '网络连接失败，请检查 DNS、网络或代理 / Connection failed; check DNS, network or proxy',
       model_proxy_failed: '代理连接失败 / Proxy connection failed',
       model_tls_failed: 'TLS/证书验证失败 / TLS or certificate verification failed',
+      model_stream_incomplete: '模型响应中断或未完整结束，请重试模型请求 / Model response incomplete; retry the model request',
       model_transport_failed: '请求传输失败 / Request transport failed',
       model_configuration_error_key_missing: '未配置 API key / API key missing',
       model_configuration_error_key_format: 'API key 格式错误 / Invalid API key format',
@@ -938,9 +1025,13 @@
     $('exp-api-key-env').disabled = !settings.api_key_env_editable;
     $('exp-env-reload').hidden = !!settings.api_key_env_editable;
     const active = settings.profiles[settings.profile_id];
+    const harness = settings.api_agent_harnesses?.[active?.provider];
+    $('exp-agent-status').textContent = settings.api_coding_agent_supported
+      ? `API 执行框架：${harness?.harness || '—'} · ${harness?.installed ? 'CLI 已安装 / installed' : 'CLI 未安装 / missing'}。通过测试后再开始实验 / Test the agent before starting an experiment.`
+      : '官方 API coding agent 等待后台重载；当前后台仍使用原 API 路径 / Official API coding agents require a backend reload; the current backend still uses the previous API path.';
     $('exp-active-model').textContent = settings.mode === 'codex' ? '生效：Codex 额度 / Active: Codex plan'
       : settings.mode === 'fixture' ? '生效：Mock 软件模型 / Active: software fixture'
-      : '生效 API / Active API: ' + (active ? `${active.name} · ${active.model || '未设模型 / No model'}` : settings.profile_id);
+      : (settings.api_coding_agent_supported ? `API · ${harness?.harness || 'Coding agent'}: ` : '生效 API / Active API: ') + (active ? `${active.name} · ${active.model || '未设模型 / No model'}` : settings.profile_id);
     const host = $('exp-profile-list');
     host.replaceChildren();
     for (const [id, profile] of Object.entries(settings.profiles)) {
@@ -1257,6 +1348,9 @@
     $('exp-skills-drop').setAttribute('aria-disabled', String(locked()));
     $('exp-skills-choose').textContent = pendingReference?.files
       ? '继续添加 .md / Add more .md' : '选择 .md / .zip';
+    // Pending files take precedence over the saved library selection below.
+    // Keep that selection for Clear all, but do not display its stale label.
+    picker.hidden = Boolean(pendingReference);
     picker.disabled = locked() || Boolean(pendingReference);
     $('exp-skills-choose').disabled = locked();
     preview.replaceChildren();
@@ -1604,6 +1698,7 @@
               replayControls(version, full), replayReceipts(full, version.version));
             body.append(versionBox);
             if (version.programs) versionBox.append(programHistory(version));
+            else if (version.player_pre) appendPlayerRecords(versionBox, version);
             for (const program of version.programs || [version]) {
             for (const [camera, video] of Object.entries(program.videos || {})) {
               const clip = el('div', 'exp-video');
@@ -1685,6 +1780,7 @@
     refreshing = true;
     try {
       const next = await request('experiment/state');
+      setExperimentGripperLock(next);
       replayStateReady = true;
       const changed = next.session_id !== experiment.session_id;
       if (changed) {
@@ -1700,6 +1796,7 @@
       // A finished run is a new archive entry; refresh the list once, not per poll.
       if (changed || settled || ended) loadRecords();
     } catch (error) {
+      setExperimentGripperLock(null);
       replayStateReady = false; renderReplayControls(); renderResetOnlyControls(); throw error;
     } finally { refreshing = false; }
   }

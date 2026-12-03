@@ -1,0 +1,31 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync('robol2l_deploy/web/experiment.js','utf8');
+const nodes=new Map(),calls=[],handlers={};
+const $=id=>{if(!nodes.has(id))nodes.set(id,{});return nodes.get(id);};
+const context=vm.createContext({$,calling:false,experiment:{session_id:'test',attempts:0,
+ model_retry_supported:true,model_failure:{status:'failed',phase:'generate',code:'model_connection_failed',request_id:'request-a',elapsed_s:15.6}},
+ bind:(id,fn)=>handlers[id]=fn,request:(route,body)=>calls.push({route,body})});
+vm.runInContext(source.slice(source.indexOf('  function renderModelFailure()'),source.indexOf('  function renderResetOnlyControls()')),context);
+vm.runInContext(source.slice(source.indexOf("  bind('exp-retry-model'"),source.indexOf("  bind('exp-pause'")),context);
+context.renderModelFailure();
+assert.equal($('exp-model-failure').hidden,false);
+assert.match($('exp-model-failure-title').textContent,/已停止等待/);
+assert.match($('exp-model-failure-detail').textContent,/连接失败/);
+assert.match($('exp-model-failure-detail').textContent,/request-a/);
+assert.match($('exp-retry-model').textContent,/继续当前版本/);
+assert.equal($('exp-retry-model').disabled,false);
+handlers['exp-retry-model']();
+assert.deepEqual(JSON.parse(JSON.stringify(calls)),[{route:'experiment/retry-model',body:{session_id:'test',expected_attempt:0,request_id:'request-a'}}]);
+context.experiment.busy=true;context.renderModelFailure();assert.equal($('exp-retry-model').disabled,true);
+context.experiment.busy=false;context.experiment.model_retry_supported=false;context.renderModelFailure();
+assert.equal($('exp-retry-model').disabled,true);assert.match($('exp-model-failure-detail').textContent,/不可直接重试/);
+context.experiment.model_failure.phase='review';context.renderModelFailure();
+assert.match($('exp-model-failure-detail').textContent,/不执行程序/);
+context.experiment.model_failure.status='resolved';context.renderModelFailure();
+assert.equal($('exp-model-failure').hidden,false);assert.equal($('exp-retry-model').hidden,true);
+assert.match($('exp-model-failure-title').textContent,/重试成功/);
+context.experiment.model_failure={status:'failed',phase:'review',code:'model_request_failed_http_429',category:'rate_limit',http_status:429,request_id:'b'};
+context.renderModelFailure();assert.match($('exp-model-failure-detail').textContent,/限流.*HTTP 429/);
+context.experiment.model_failure=null;context.renderModelFailure();assert.equal($('exp-model-failure').hidden,true);
+assert.match(source,/exp-confirm'\)\.disabled[^;]+model_failure_blocks_reset/);
+console.log('Model failure UI: explicit cause, phase, ID, exact retry, blocked/busy states and retained resolved error passed');

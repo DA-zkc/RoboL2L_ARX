@@ -33,6 +33,19 @@ def collision_prediction_message(message, details=None):
 
 
 RULES = (
+    ('agent_codex_not_installed', '未找到官方 Codex CLI；请安装后重试 API coding agent。不会退回普通聊天接口。'),
+    ('agent_claude_not_installed', '未找到官方 Claude Code CLI；请安装后重试 API coding agent。不会退回普通聊天接口。'),
+    ('agent_cli_unavailable', '无法启动 coding agent，请检查 CLI 安装和权限。'),
+    ('agent_auth_failed', 'Coding agent API 鉴权失败，请检查当前配置的 key 与权限。'),
+    ('agent_rate_limited', 'Coding agent API 额度或速率受限；本次请求已停止。'),
+    ('agent_endpoint_incompatible', 'Coding agent 接口或 CLI 不兼容；Codex 需要 Responses API，Claude Code 需要兼容 Messages 与工具调用的接口。'),
+    ('agent_request_timeout', 'Coding agent 超时，工具进程已停止；可显式重试原请求。'),
+    ('agent_cancelled', 'Coding agent 已取消，未提交新的执行程序。'),
+    ('agent_submission_missing', 'Coding agent 未通过工具提交结果；聊天文本不会交给机器人执行。'),
+    ('agent_invalid_submission', 'Coding agent 提交的程序或决策无效，未执行。'),
+    ('agent_unexpected_tool', 'Coding agent 返回了未授权的工具调用，结果已拒绝。'),
+    ('agent_incomplete', 'Coding agent 未完整结束，结果未执行。'),
+    ('agent_request_failed', 'Coding agent 请求失败，请检查 API/模型配置；没有自动重试或退回聊天接口。'),
     ('camera_frame_timeout', '相机读取超时，未取得新画面；本次读取已结束，请检查相机连接并使用“检查并恢复”。'),
     ('camera_capture_failed', '相机采集失败；本次读取已结束，后台会按原序列号重连。恢复不会续跑实验。'),
     ('camera_reconnected_during_observation', '采集中相机发生重连；为避免混用前后画面，本次观察已取消。'),
@@ -103,6 +116,7 @@ RULES = (
     ('grasp_target', '缺少当前观测的抓取目标，请先识别目标并生成抓取候选'),
     ('reference_from_previous_observation', '该结果来自上一帧，请用当前观测重新计算'),
     ('api_key_missing', 'API 密钥未加载到服务器环境；可在模型入口选择已登录的“使用 Codex 额度”，或为服务器提供 API 密钥。任务尚未启动或本次模型请求未发送'),
+    ('model_stream_incomplete', '模型响应中断或未完整结束，未执行返回内容，请重试模型请求'),
     ('model_request_failed', '模型服务请求失败，请查看 HTTP 状态码并检查接口配置'),
     ('station_busy', '上一项操作仍在进行，请等待完成'),
     ('session_changed', '设备会话已切换，请从连接页重新进入'),

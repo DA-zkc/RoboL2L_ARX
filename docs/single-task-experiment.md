@@ -1,3 +1,13 @@
+## 2026-12-03：模型失败显式重试（当前进程内保留原场景）
+
+新实测计次 ARX 流程中，生成请求失败不会转成“复位并继续”。页面显示失败阶段、脱敏错误类别、HTTP 状态（如有）、耗时和请求 ID，等待人工点击“重试生成并继续当前版本”。重试复用失败请求的完整模型输入、原观察和累计运动审计；不回位、不重新采集图像、不单独扣次数。生成成功后的有效程序仍按既有授权执行；不是仅测试 API。无运动程序继续归档为同一 v00 的 c001/c002…，只有实测计次规则判定达到边界才推进版本。
+
+复盘失败使用“重试原复盘请求”，只分析原结果，不执行返回源码。API 连接、代理、TLS、超时、HTTP 错误、无法解析的 API 响应以及模型调用内部异常均退出请求并显式等待，不混入静态代码纠错循环。程序语法/静态校验失败仍按既有同版纠错处理。
+
+失败持久记录在 `model_failures` 与各 `model-requests/*.json`，保留安全错误码、异常链类型及已安装模块的调用位置，不保存任意异常正文、密钥、URL、请求头或栈局部变量。原请求失败不能由后续成功掩盖，最新提示标为已重试成功。历史档案不回算。
+
+失败待处理时，后端拒绝“复位并继续”。独立“仅复位”仍是明确物理操作，完成后不能再把旧场景当作同版重试依据。重试核对会话、次数、请求 ID、干预记录和动作回执；暂停、故障、停止、已发生的人工操作或服务重启均不会绕过检查。生成重试前及派发前再次核对实测运动边界，变化超界转人工处理，不发送新程序。内存上下文在服务重启后不恢复，不自动重放。
+
 # 单任务实机实验 / Single-task experiment
 
 ## 按运动计次与同版改码（2026-12-01）
@@ -107,8 +117,8 @@ ARX 新实验增加独立 `reset_speed_multiplier`，默认 `0.3`；实际复位
 
 程序中的多个公开 API 调用合并审计；同版多份代码累计运动。新 ARX 实验的静态拒绝、规划失败和可确认的无运动执行不扣额度，代码与过程仍留档。模型可持续改码直至运动、完成、求助或人工停止。暂停、继续和重启不清零已用次数，重启不自动执行。独立人工回位不扣额度。旧格式实验保留原执行器计次语义。
 
-PRE-A / PRE-B / POST 是提示词要求、但**可选**的字符串字段：模型没写时面板显示
-“模型未提供此项记录”，不会因此卡住实验，也不会伪造记录。这不是 main 那种强制记录门禁。
+旧实验、Codex 额度模式和软件 fixture 的 PRE-A / PRE-B / POST 是提示词要求、但**可选**的字符串字段：模型没写时面板显示
+“模型未提供此项记录”，不会因此卡住实验，也不会伪造记录。新建的官方 API agent 实验采用 [Player 分阶段记录](api-coding-agents.md)，缺少有效 PRE 不派发程序。
 
 初始状态记录只建立参照，不证明后续场景相同。复位确认是明确的人工确认，记录说明和
 确认时的新观测，不以未经验证的自动场景匹配冒充复位完成。
@@ -313,3 +323,22 @@ ARX `solve_ik` 现在在 SDK 成功和未收敛两种返回中均保留 `diagnos
 保存总结后，左侧 pipeline 也回到初始步骤并清除旧流程显示，右侧总体进度显示未开始、版本区恢复为空的待开始状态。归档数据保留，可从历史实验查看。此为显示状态，独立重跑时保留实时进度，新实验开始后正常更新；无需重载服务。
 
 总结保存后，卡片标题显示「上次实验总结」，直到开始新实验后隐藏。新实验结束时重新显示「本次实验总结」，保存后再次转为上次总结。
+
+
+### 2026-12-03 OpenAI 请求流式接收
+
+当前代理链路的非流式请求曾在约 15 秒后无 HTTP 响应断开；Python 与 curl 均复现，换节点未解除。对同一份归档输入，流式对照及修复后的正式客户端分别在 31.9 秒、42.3 秒完整返回。证据只定位到连接链路/响应方式，未证明具体是哪一级上游关闭连接。
+
+OpenAI `/chat/completions` 现请求 SSE 并在内存拼接结果，只在 choice 0 正常 `finish_reason=stop` 且收到 `[DONE]` 后解析完整 JSON。中断、截断、拒绝、工具调用或不完整结束不提交执行；不自动重试、不改变实测计次或授权规则。兼容端点若直接返回普通 JSON，仍沿用完整 JSON 解析；Claude 协议保持原样。响应无论成功失败都关闭，沿用现有超时预算；流中同时检查整体截止时间。
+
+验证与上线状态见 `.franka-player/diagnostics/20261203-model-transport-followup/streaming-fix-verification.json`。隔离验证没有连接执行器或执行返回程序。
+# API coding agent update (2026-12-03)
+
+API mode now routes OpenAI profiles through official Codex and Claude profiles
+through official Claude Code, with an isolated MCP coding workspace. The agents
+can read context, edit policy code, run the existing static validator and repair
+errors before submitting a whole program. This preserves the CaP execution and
+review sequence; the coding loop cannot dispatch robot actions. See
+[API coding agents](api-coding-agents.md) for installation, endpoint compatibility,
+testing, cancellation and audit details. A running old backend requires an
+ordinary reload after its experiment ends; editing source alone does not load it.

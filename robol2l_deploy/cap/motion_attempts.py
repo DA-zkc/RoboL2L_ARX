@@ -55,20 +55,23 @@ reset. At eight counted attempts only assessment is allowed; no ninth is dispatc
 '''
 
 
-def run_cycle(controller):
+def run_cycle(controller, *, resume=None, request=None):
     c = controller
     c._revoke()
-    c.state.pop('same_scene_retry', None)
-    c.step('OBSERVE')
-    observation, before = c.observe('before-' + str(c.state['attempts']) + '-' + str(time.time_ns()))
+    if resume is None:
+        c.state.pop('same_scene_retry', None)
+        c.step('OBSERVE')
+        observation, before = c.observe('before-' + str(c.state['attempts']) + '-' + str(time.time_ns()))
+        audit = AttemptMotionAudit(c._reset_robot_state(), observation.robot_state)
+    else:
+        observation, before, audit = resume
     model = c.model_factory()
     if c._budget_exhausted():
         c._handle(c._decide(model, observation, 'review'), 'review')
         return
     version = 'v%02d' % c.state['attempts']
     entry = next((v for v in c.state['versions'] if v['version'] == version), None)
-    audit = AttemptMotionAudit(c._reset_robot_state(), observation.robot_state)
-    if entry and entry.get('motion'):
+    if resume is None and entry and entry.get('motion'):
         # A manual recovery/reset may resume a still-unspent version. Preserve
         # measured travel; never erase earlier small movements by rewriting code.
         import numpy as np
@@ -77,8 +80,31 @@ def run_cycle(controller):
             audit.joint_travel[arm] += np.asarray(travel)
         audit.max_initial_delta = max(audit.max_initial_delta, prior['max_initial_joint_delta_rad'])
         audit.max_tcp_delta = max(audit.max_tcp_delta, prior['max_initial_tcp_delta_m'])
+    def scene_changed():
+        audit.sample(c.runtime.get_robot_state())
+        if audit.result()['eligible']:
+            return False
+        motion = audit.result()
+        event = dict(reason='scene_changed_during_code_repair', motion=motion, time=time.time())
+        if entry:
+            entry.update(motion=motion, accounting_event=event)
+            if motion['counted']:
+                entry.update(counted=True, status='finished', outcome='task_incomplete')
+                c.state['attempts'] += 1
+        c.state['history'].append(dict(version=version, accounting_event=event))
+        c.state.pop('same_scene_retry', None)
+        c._generation_resume = None
+        c._failed_model_call = None
+        c.save('waiting_operator', reason='scene_changed_during_code_repair')
+        return True
+
+    if resume is not None and scene_changed():
+        return
     while True:
-        value = c._decide(model, observation, 'generate')
+        c._generation_resume = (observation, before, audit)
+        value = c._decide(model, observation, 'generate', request=request)
+        request = None
+        c._generation_resume = None
         if c.state.get('same_scene_retry') and entry:
             entry['programs'][-1].update(c._records(value, ('post',)))
         if c.stop.is_set() or c.runtime.paused:
@@ -91,17 +117,12 @@ def run_cycle(controller):
             c._handle(value, 'generate'); return
         # State-only recheck: no new camera observation. Never run a repair on
         # a scene that crossed the boundary while the model was thinking.
-        audit.sample(c.runtime.get_robot_state())
-        if c.state.get('same_scene_retry') and not audit.result()['eligible']:
-            entry['motion'] = audit.result()
-            entry['accounting_event'] = dict(reason='scene_changed_during_code_repair',
-                                             motion=entry['motion'], time=time.time())
-            c.state['history'].append(dict(version=version, accounting_event=entry['accounting_event']))
-            if entry['motion']['counted']:
-                entry.update(counted=True, status='finished', outcome='task_incomplete')
-                c.state['attempts'] += 1
-            c.state.pop('same_scene_retry', None)
-            c.save('waiting_operator', reason='scene_changed_during_code_repair'); return
+        if c.state.get('same_scene_retry') or resume is not None:
+            if scene_changed(): return
+        else:
+            audit.sample(c.runtime.get_robot_state())
+        resume = None
+        pre = c._dispatch_pre(value)
         c._authorize()
         if entry is None:
             entry = dict(version=version, counted=False, programs=[], status='awaiting_program', before=before)
@@ -112,11 +133,11 @@ def run_cycle(controller):
                        source_file=relative + '/source.py', result_file=relative + '/result.json',
                        before=before, status='dispatched', counted=None,
                        rejected=c.state.get('gate', {}).get('rejected', 0),
-                       **c._records(value))
+                       **pre, **(c._records(value, ('pre_a', 'pre_b')) if pre else c._records(value)))
         entry['programs'].append(program)
         # Top-level fields consistently identify the most recent code only;
         # all earlier code/receipts remain immutable in programs and on disk.
-        for key in ('feedback', 'after', 'outcome', 'post', 'videos', 'pre_a', 'pre_b'):
+        for key in ('feedback', 'after', 'outcome', 'post', 'videos', 'pre_a', 'pre_b', 'player_post', 'player_pre'):
             entry.pop(key, None)
         entry.update({k: v for k, v in program.items() if k not in ('before', 'counted')})
         c.save('executing', pending=None)

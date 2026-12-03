@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import requests
 
 from robol2l_deploy.cap.experiment_models import ExperimentAPIModel
 from robol2l_deploy.cap.request_evidence import record_model_call, request_digest
@@ -20,7 +21,7 @@ class RequestEvidenceTests(unittest.TestCase):
         before=deepcopy(messages)
         model=ExperimentAPIModel(dict(provider='openai',reasoning='none',profiles={'openai':dict(
             base_url='https://example.test/v1',model='fixture',api_key='private-test-key')}))
-        response=Mock(ok=True,is_redirect=False,status_code=200)
+        response=Mock(headers={'Content-Type': 'application/json'},ok=True,is_redirect=False,status_code=200)
         response.json.return_value={'choices':[{'message':{'content':'{"kind":"finish","reason":"test"}'}}]}
         with tempfile.TemporaryDirectory() as tmp, patch('requests.post',return_value=response) as post:
             result=record_model_call(tmp,model,messages,phase='review',attempts=2,retry=1)
@@ -47,6 +48,39 @@ class RequestEvidenceTests(unittest.TestCase):
             self.assertEqual(record['status'],'error')
             self.assertEqual(record['error_type'],'RuntimeError')
             self.assertNotIn('private-key',json.dumps(record))
+            self.assertEqual(record['failure']['exception_chain'][0]['error_type'],'RuntimeError')
+            self.assertNotIn('code',record['failure']['exception_chain'][0])
+
+    def test_suppressed_transport_cause_survives_in_failure_archive(self):
+        model=ExperimentAPIModel(dict(provider='openai',reasoning='none',profiles={'openai':dict(
+            base_url='https://example.test/v1',model='fixture',api_key='private-test-key')}))
+        for error,code in ((requests.Timeout('private-test-key url?token=secret'),'model_request_timeout'),
+                           (requests.exceptions.ProxyError('private-test-key'),'model_proxy_failed')):
+            with self.subTest(error=type(error).__name__), tempfile.TemporaryDirectory() as tmp:
+                with patch('requests.post',side_effect=error), self.assertRaises(RuntimeError):
+                    record_model_call(tmp,model,[],phase='review',attempts=1,retry=1,
+                                      cancel=lambda:False)
+                record=json.loads(next(Path(tmp).glob('model-requests/*.json')).read_text())
+                chain=record['failure']['exception_chain']
+                self.assertEqual(chain[0]['code'],code)
+                self.assertEqual(chain[1]['error_type'],type(error).__name__)
+                self.assertTrue(any(frame['module']=='robol2l_deploy.cap.experiment_models'
+                                    for item in chain for frame in item.get('frames',[])))
+                text=json.dumps(record)
+                for secret in ('private-test-key','token=secret','example.test'):
+                    self.assertNotIn(secret,text)
+
+    def test_http_failure_records_status_code_without_provider_body(self):
+        model=ExperimentAPIModel(dict(provider='openai',reasoning='none',profiles={'openai':dict(
+            base_url='https://example.test/v1',model='fixture',api_key='private-test-key')}))
+        response=Mock(headers={'Content-Type': 'application/json'},ok=False,is_redirect=False,status_code=503)
+        response.json.return_value={'error':'private-test-key'}
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch('requests.post',return_value=response), self.assertRaises(RuntimeError):
+                record_model_call(tmp,model,[],phase='review',attempts=1,retry=1)
+            record=json.loads(next(Path(tmp).glob('model-requests/*.json')).read_text())
+            self.assertEqual(record['failure']['exception_chain'][0]['code'],'model_request_failed_http_503')
+            self.assertNotIn('private-test-key',json.dumps(record))
 
 
 class RequestRetryEvidenceTests(unittest.TestCase):

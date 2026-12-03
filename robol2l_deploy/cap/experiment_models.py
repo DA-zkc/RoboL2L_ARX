@@ -76,6 +76,10 @@ class ModelProfiles:
         value = self.read()
         value['api_key_env_editable'] = True
         value['api_test_supported'] = True
+        value['openai_streaming_supported'] = True
+        from .official_agent import availability
+        value['api_coding_agent_supported'] = True
+        value['api_agent_harnesses'] = availability()
         for profile in value['profiles'].values():
             profile['key_saved'] = bool(profile.pop('api_key', ''))
             profile['environment_key_loaded'] = bool(os.environ.get(profile.get('api_key_env', '')))
@@ -185,10 +189,11 @@ class ModelProfiles:
             settings['reasoning'] = cfg['reasoning']
             # Declare the experiment record fields, or the output schema drops them.
             return CodexModel(**settings, extra_fields=DECISION_FIELDS)
-        return ExperimentAPIModel(cfg)
+        from .official_agent import OfficialCodingAgent
+        return OfficialCodingAgent(cfg)
 
     def test_api(self, body):
-        """Probe a saved profile without changing settings or using robot data."""
+        """Probe the actual official agent/tool loop without robot data or execution."""
         if not isinstance(body, dict) or set(body) != {'profile_id'}:
             raise ValueError('invalid_model_test')
         cfg = self.read()
@@ -198,13 +203,10 @@ class ModelProfiles:
         cfg.update(profile_id=key, provider=cfg['profiles'][key]['provider'])
         start = time.monotonic()
         code = 'ok'
+        from .official_agent import AGENT_ERRORS, OfficialCodingAgent
         try:
-            model = ExperimentAPIModel(cfg)
-            model.timeout_s = (5, 20)
-            value = model.decide([{'role': 'user', 'content': [
-                {'type': 'text', 'text': 'API connectivity test. Reply only with JSON: {"ok":true}'}
-            ]}], diagnostic=True)
-            if value.get('ok') is not True:
+            model = OfficialCodingAgent(cfg)
+            if not model.probe():
                 code = 'unexpected_model_response'
         except (RuntimeError, ValueError) as error:
             # Only expose our known codes. Never return provider bodies, URLs,
@@ -214,8 +216,8 @@ class ModelProfiles:
                      'model_configuration_error_model_missing', 'model_configuration_error_request_header',
                      'model_configuration_error_http_401', 'model_configuration_error_http_403',
                      'model_request_timeout', 'model_transport_failed', 'model_proxy_failed',
-                     'model_tls_failed', 'model_connection_failed', 'invalid_model_json'}
-            code = candidate if candidate in known else 'model_test_failed'
+                     'model_tls_failed', 'model_connection_failed', 'model_stream_incomplete', 'invalid_model_json'}
+            code = candidate if candidate in known | AGENT_ERRORS else 'model_test_failed'
             prefix = 'model_request_failed_http_'
             if candidate.startswith(prefix) and candidate[len(prefix):].isdigit():
                 code = candidate
@@ -246,7 +248,7 @@ class ExperimentAPIModel:
         headers = {'Content-Type': 'application/json'}
         if self.provider == 'openai':
             headers['Authorization'] = 'Bearer ' + self.key
-            body = dict(model=self.profile['model'], messages=messages, response_format={'type': 'json_object'})
+            body = dict(model=self.profile['model'], messages=messages, response_format={'type': 'json_object'}, stream=True)
             if self.reasoning != 'none': body['reasoning_effort'] = self.reasoning
             endpoint = base + '/chat/completions'
         else:
@@ -265,32 +267,95 @@ class ExperimentAPIModel:
             body = dict(model=self.profile['model'], max_tokens=8192,
                         system='\n'.join(m['content'] for m in messages if m['role'] == 'system'), messages=converted)
             endpoint = base + '/messages'
+        response = None
+        started = time.monotonic()
         try:
-            response = requests.post(endpoint, headers=headers, json=body, timeout=self.timeout_s, allow_redirects=False)
+            response = requests.post(endpoint, headers=headers, json=body, timeout=self.timeout_s,
+                                     allow_redirects=False, stream=self.provider == 'openai')
+            if response.status_code in (401, 403):
+                raise ModelConfigurationError('model_configuration_error_http_' + str(response.status_code))
+            if not response.ok or response.is_redirect:
+                raise ModelRequestError(response.status_code, response_category(response),
+                                        len(json.dumps(body, ensure_ascii=False).encode('utf-8')))
+            try:
+                if self.provider == 'openai' and response.headers.get('Content-Type', '').split(';')[0].strip().lower() == 'text/event-stream':
+                    budget = max(self.timeout_s) if isinstance(self.timeout_s, tuple) else self.timeout_s
+                    text = openai_stream_text(response, started + budget)
+                else:
+                    # Some compatible endpoints return a complete JSON response even
+                    # when streaming was requested. Preserve that response contract.
+                    raw = response.json()
+                    text = (raw['choices'][0]['message']['content'] if self.provider == 'openai' else
+                            '\n'.join(b['text'] for b in raw['content'] if b['type'] == 'text'))
+                return decision_json(text)
+            except (ValueError, KeyError, IndexError, TypeError):
+                raise ValueError('invalid_model_json') from None
         except (UnicodeEncodeError, requests.exceptions.InvalidHeader):
             raise ModelConfigurationError('model_configuration_error_request_header') from None
         except requests.Timeout:
             raise RuntimeError('model_request_timeout') from None
         except requests.exceptions.ProxyError:
-            raise RuntimeError('model_proxy_failed' if diagnostic else 'model_transport_failed') from None
+            raise RuntimeError('model_proxy_failed') from None
         except requests.exceptions.SSLError:
-            raise RuntimeError('model_tls_failed' if diagnostic else 'model_transport_failed') from None
+            raise RuntimeError('model_tls_failed') from None
         except requests.ConnectionError:
-            raise RuntimeError('model_connection_failed' if diagnostic else 'model_transport_failed') from None
+            raise RuntimeError('model_connection_failed') from None
         except requests.RequestException:
             raise RuntimeError('model_transport_failed') from None
-        if response.status_code in (401, 403):
-            raise ModelConfigurationError('model_configuration_error_http_' + str(response.status_code))
-        if not response.ok or response.is_redirect:
-            raise ModelRequestError(response.status_code, response_category(response),
-                                    len(json.dumps(body, ensure_ascii=False).encode('utf-8')))
-        try:
-            raw = response.json()
-            text = (raw['choices'][0]['message']['content'] if self.provider == 'openai' else
-                    '\n'.join(b['text'] for b in raw['content'] if b['type'] == 'text'))
-            return decision_json(text)
-        except (ValueError, KeyError, IndexError, TypeError):
-            raise ValueError('invalid_model_json') from None
+        finally:
+            if response is not None:
+                response.close()
+
+
+def openai_stream_text(response, deadline):
+    """Only release a complete, normally finished choice after the SSE terminator.
+
+    Partial JSON can already be syntactically valid before the connection drops;
+    it must never become an executable decision. No transport retries occur here.
+    """
+    import requests
+    parts, event = [], []
+    finished = False
+    for line in response.iter_lines():
+        if time.monotonic() > deadline:
+            raise requests.Timeout()
+        if line:
+            if line.startswith(b'data:'):
+                event.append(line[5:].lstrip(b' '))
+            continue
+        if not event:
+            continue
+        payload = b'\n'.join(event)
+        event = []
+        if payload == b'[DONE]':
+            if not finished:
+                raise RuntimeError('model_stream_incomplete')
+            return ''.join(parts)
+        value = json.loads(payload)
+        if not isinstance(value, dict) or value.get('error'):
+            raise RuntimeError('model_stream_incomplete')
+        choices = value.get('choices', [])
+        if not isinstance(choices, list):
+            raise ValueError('invalid_stream_choices')
+        for choice in choices:
+            if not isinstance(choice, dict) or choice.get('index') != 0:
+                raise ValueError('unexpected_stream_choice')
+            delta = choice.get('delta', {})
+            if not isinstance(delta, dict):
+                raise ValueError('invalid_stream_delta')
+            if delta.get('tool_calls') or delta.get('function_call') or delta.get('refusal'):
+                raise ValueError('unexpected_stream_decision')
+            text = delta.get('content')
+            if text is not None:
+                if not isinstance(text, str) or finished:
+                    raise ValueError('invalid_stream_content')
+                parts.append(text)
+            reason = choice.get('finish_reason')
+            if reason is not None:
+                if reason != 'stop' or finished:
+                    raise RuntimeError('model_stream_incomplete')
+                finished = True
+    raise RuntimeError('model_stream_incomplete')
 
 
 def request_timeout():

@@ -6,6 +6,13 @@ const handles = {}, seen = new Set();
 let calling = false, polling = false, ending = false, sessionId = null;
 let modelServices = null, modelChoiceRestored = false;
 let capState = null;
+let experimentGrippersLocked = true;
+function setExperimentGripperLock(snapshot) {
+  const locked = snapshot?.busy !== false || ['feedback','reviewing','finalizing'].includes(snapshot?.status);
+  if (locked === experimentGrippersLocked) return;
+  experimentGrippersLocked = locked;
+  updateControls();
+}
 async function request(path, body) {
   const response = await fetch('/api/hardware/'+path, body === undefined ? {} : {
     method:'POST', headers:{'Content-Type':'application/json','X-Console-Request':'1','X-Session-Id':sessionId||''}, body:JSON.stringify(body)});
@@ -425,14 +432,17 @@ function updateControls() {
   const canMove=!c.paused&&!c.faulted&&!busy;
   const blocked=busy||c.paused||c.faulted;
   $('execute').disabled=!planHandle||blocked;
-  for(const id of ['move-offset','manual-gripper'])$(id).disabled=blocked;
-  document.querySelectorAll('[data-manual-width]').forEach(button=>button.disabled=blocked);
+  $('move-offset').disabled=blocked;
+  $('manual-gripper').disabled=blocked||experimentGrippersLocked;
+  document.querySelectorAll('[data-manual-width]').forEach(button=>button.disabled=blocked||experimentGrippersLocked);
   $('preview-offset').disabled=busy;$('disconnect-top').disabled=busy;
   $('pause').hidden=c.paused;$('resume').hidden=!c.paused;
   document.querySelectorAll('[data-motion]').forEach(button=>button.disabled=!canMove);
+  if (experimentGrippersLocked) for (const id of ['gripper','open-gripper','close-gripper']) $(id).disabled=true;
   for (const id of ['connect','state','observe','use-current','offset','ik','plan','segment','localize','project','geometry','grasps','select-grasp','perception-freeze','perceive-all','arm']) $(id).disabled=busy;
   const tool=catalogue?.tools.find(item=>item.name===$('api-tool').value);
-  $('api-call').disabled=!tool?.supported||busy||(tool.motion&&!canMove);
+  const gripperTool = ['set_gripper','set_grippers','open_gripper','close_gripper'].includes(tool?.name);
+  $('api-call').disabled=!tool?.supported||busy||(tool.motion&&!canMove)||(gripperTool&&experimentGrippersLocked);
   if (c.robot_backend === 'arx_x5_2023_dual') {
     for (const id of ['move-offset','preview-offset','use-current','offset','ik','plan','execute','manual-gripper','gripper','open-gripper','close-gripper','grasps','select-grasp','perceive-all']) $(id).disabled=true;
     if (!c.camera_extrinsics_calibrated) for (const id of ['segment','localize','project','geometry','perception-freeze']) $(id).disabled=true;
@@ -725,11 +735,11 @@ function updateHandControls() {
       button.title = '人工松爪：保留停止锁定，手动摆位中也可使用 / Manual open; automatic motion stays locked';
       continue;
     }
-    button.disabled = blocked || caps?.faulted || !calibrated;
-    button.title = caps?.faulted ? '设备故障锁定：请在故障卡片查看原因并恢复 / Device fault: review and recover above' : !calibrated ? '该侧夹爪尚未标定 / This gripper is not calibrated' : blocked ? '当前忙碌、暂停或连接不可用 / Busy, paused or disconnected' : '';
+    button.disabled = blocked || experimentGrippersLocked || caps?.faulted || !calibrated;
+    button.title = caps?.faulted ? '设备故障锁定：请在故障卡片查看原因并恢复 / Device fault: review and recover above' : !calibrated ? '该侧夹爪尚未标定 / This gripper is not calibrated' : experimentGrippersLocked ? '请等待实验空闲后操作夹爪 / Wait until the experiment is idle' : blocked ? '当前忙碌、暂停或连接不可用 / Busy, paused or disconnected' : '';
   }
   handSide.disabled = busy;
-  handSlider.disabled = blocked || caps.faulted;
+  handSlider.disabled = blocked || experimentGrippersLocked || caps.faulted;
   handDelta.disabled = handSlider.disabled;
   handExecute.disabled = handSlider.disabled;
   handInputMode.disabled = handSlider.disabled;

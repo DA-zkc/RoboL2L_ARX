@@ -1,4 +1,4 @@
-/* A fault inbox, not a live monitoring dashboard. Kept outside all page tabs. */
+/* Recovery lives in the experiment workspace; the alert remains global. */
 #device-health{margin:16px auto;padding:20px 24px;max-width:1200px;width:calc(100% - 40px);box-sizing:border-box;border:2px solid #198565;border-radius:12px;background:#f0faf5;color:#203644;font:15px/1.6 system-ui,sans-serif;scroll-margin-top:20px}
 #device-health[hidden],#device-health [hidden],#device-health-alert[hidden]{display:none!important}
 #device-health[data-alert=true]{border-color:#c57b22;background:#fff8eb}
@@ -13,9 +13,9 @@
 #device-health-alert{position:fixed;right:16px;top:16px;z-index:1200;max-width:min(390px,calc(100vw - 32px));box-sizing:border-box;padding:12px 16px;border-radius:8px;background:#a83125;color:#fff;box-shadow:0 4px 16px #0003;font:600 14px/1.5 system-ui,sans-serif;text-decoration:none}
 [data-device-fault-hint]{color:#a83125;font-weight:600}[data-device-fault-hint] a{color:inherit;text-decoration:underline}
 #exp-device-health{display:block}
-#exp-machine-status #device-health{width:100%;margin:10px 0 0;padding:10px;font-size:13px}
-#exp-machine-status #device-health h2{font-size:15px}
-#exp-machine-status #device-health button{font-size:13px;padding:7px 10px}
+#exp-recovery-card #device-health{width:100%;margin:10px 0 0;padding:10px;font-size:13px}
+#exp-recovery-card #device-health h2{font-size:15px}
+#exp-recovery-card #device-health button{font-size:13px;padding:7px 10px}
 #device-health-drawer>summary{font-weight:650}
 #device-health-alert{max-width:min(310px,calc(100vw - 32px));font-size:13px;padding:9px 12px}
 #device-health .health-heading{margin-top:10px}

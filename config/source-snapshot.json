@@ -551,6 +551,49 @@
         "tests/test_motion_attempts.py": "264394dcc6ce7dbf398bc780fa6022efa68105793d91833c629f7cd611f1be40",
         "tests/test_motion_attempts_ui.js": "545e6b4769707d9c27e134221cf11ddd9ecf0b3381d633c8e941433fb10d34f8"
       }
+    },
+    {
+      "date": "2026-12-03",
+      "source_base_commit": "88363c85757530aeaff1983216a715d1351366a7",
+      "includes_uncommitted_changes": true,
+      "scope": "Official API coding harnesses, per-program Player PRE-A/PRE-B/POST, same-request recovery and experiment controls",
+      "source_files_sha256": {
+        "docs/api-coding-agents.md": "057c4b67935eacd9c233f28f233560e3f6f5720694dfd243d091d72424ca075e",
+        "docs/single-task-experiment.md": "6aa5f7b4218ff79b6d61e5d29c673cf56a6c29f255f5c198f05e09b06c8a1f5b",
+        "robol2l_deploy/cap/agent_tools.py": "391c6258b1c6e9720538666e51f49d649ad4abed40c70bd317c523393968055d",
+        "robol2l_deploy/cap/experiment.py": "5eb7a8e85155b664af5ec359a620351e039634b3a0182fd732bc95c0fd8686a3",
+        "robol2l_deploy/cap/experiment_models.py": "7dc3e1f49e911771a6f0d5559af217cf50cacccc1cd2e87b3eab1690c348fc4c",
+        "robol2l_deploy/cap/motion_attempts.py": "82c5d738c066cb54ef37944c7343c2ff673ef54aa0f1920774a0e26368217adb",
+        "robol2l_deploy/cap/official_agent.py": "31725643b9f8f399c978392d7c0aaa873c3c4136130d0bd698a6fb3e02ea4e2e",
+        "robol2l_deploy/cap/player_pre.py": "3dbd18d43965d66a0d8fb328082ef9f6634e69d9ef3b647c82d2dce71a43d88d",
+        "robol2l_deploy/cap/request_evidence.py": "6f2a5c92affc0475ea398f0644a4fd86f727248cf6af119d27fcf9decd5bdcdd",
+        "robol2l_deploy/localization.py": "637352483e3209dfa62e77c612c13b5c5adbb1e8fc9bbb76bab9f1cee7233859",
+        "robol2l_deploy/web.py": "48aacfcbcf063ef747f37705e7d3fad99cb534e31ece102468a615e93b805f53",
+        "robol2l_deploy/web/app.js": "37b59145f719b4db08101b51291638a73448c1b1d119c0053b863473cb5f8a84",
+        "robol2l_deploy/web/device-health.css": "48bf0456c5f4ff6e85759912c393be8d6413ea892f2eed35f22c18c5fa250690",
+        "robol2l_deploy/web/experiment.js": "ddff5118e9551cf430c6f28de08f05d60e43825d0a255aafe9f6ccfbcfc51c33",
+        "robol2l_deploy/web/index.html": "100472a3d3f6c6f1567c96da53a9cdc8a79b35199a031e87f7d1fbada5f90cc1",
+        "robol2l_deploy/web/style.css": "85202574eb63b52f3743474cb1c97cdffd8769f6297590840491a90db07b0171",
+        "tests/test_device_health_ui.js": "bc64824012766992d689179ea366f03ce12459c88656b75a89f6d232856af40d",
+        "tests/test_experiment_model_recovery.py": "8befa46c8f4f1265c0f9a45650edc7d1dba07d37d5a8230d916a48e2fa1c6693",
+        "tests/test_experiment_pipeline.py": "92cdca9df98e0a1c31054443469215c0af2fa0efaeed88a35553731b6e4f4a34",
+        "tests/test_gripper_release_feedback_ui.js": "81b2a2479882eb9d9efe21dee9479450eb820805d71cb6892ce67d9796088ae2",
+        "tests/test_model_api_probe.py": "f2546be4b8c6a170977240cbd2ab9c1d8ea7418ad0679b56bb5306de8fc6097a",
+        "tests/test_model_failure_ui.js": "79aa92b3177c053da2d3d883df0837482c7acb49ce16779e20b953056fa5318b",
+        "tests/test_model_request_evidence.py": "78bd60852322ca2284f99f0d3b3c6e70a062a709674747dfff17ce9420835893",
+        "tests/test_model_streaming.py": "e385c3f58b8004c4bf311624f9c9d35e71d049758523b9bba9dd0e1581a435cb",
+        "tests/test_motion_attempts.py": "7d66bfb014ef6771834aa53d4d98e744e918b4bb07a7bdf0cdba2f122db3f3ef",
+        "tests/test_official_agent_cli.py": "040c44608aa3615f0577414887b43ff9c23dd825db827958905e717fd8903f4d",
+        "tests/test_official_coding_agent.py": "691cb9e4987cb07525545fb77c304af6cd90238a6486029a18098070e6379382",
+        "tests/test_player_pre.py": "fb34aa527ff68a72d8dddbb9fe4e546f90026fbe8a5c0b2ecb5021e0cdbfcd9f"
+      },
+      "publication_overrides_preserved": [
+        "AGENTS.md",
+        "README.md",
+        ".gitignore",
+        "pyproject.toml"
+      ],
+      "runtime_deployed_by_publication": false
     }
   ]
 }

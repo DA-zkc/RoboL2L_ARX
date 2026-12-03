@@ -51,7 +51,7 @@ class ModelErrorTests(unittest.TestCase):
             'openai': dict(base_url='https://example.test/v1', model='test', api_key='private-test-key')}))
 
     def test_context_rejection_is_classified_without_storing_provider_secrets(self):
-        response = Mock(ok=False, is_redirect=False, status_code=400)
+        response = Mock(headers={'Content-Type': 'application/json'}, ok=False, is_redirect=False, status_code=400)
         response.json.return_value = {'error': {'code': 'context_length_exceeded',
             'message': 'maximum context length; private-test-key https://secret.invalid?token=private-test-key'}}
         with patch('requests.post', return_value=response) as post:
@@ -65,7 +65,7 @@ class ModelErrorTests(unittest.TestCase):
         self.assertEqual(post.call_count, 1)  # Never repeat a rejected request blindly.
 
     def test_non_json_error_is_safe(self):
-        response = Mock(ok=False, is_redirect=False, status_code=502)
+        response = Mock(headers={'Content-Type': 'application/json'}, ok=False, is_redirect=False, status_code=502)
         response.json.side_effect = ValueError('secret html')
         with patch('requests.post', return_value=response), self.assertRaises(ModelRequestError) as caught:
             self.model().decide([])
@@ -103,11 +103,12 @@ class ReviewRetryTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_retry_review_keeps_attempt_and_never_authorizes_or_returns(self):
-        self.assertTrue(self.controller.snapshot()['review_retry_supported'])
+        self.assertTrue(self.controller.snapshot()['model_retry_supported'])
         self.assertEqual(self.controller.state['model_error']['category'], 'context_limit')
         self.fail_review = False
         with patch.object(self.controller, '_authorize', side_effect=AssertionError('motion authorization')):
-            self.controller.retry_review(self.controller.state['session_id'], 1)
+            self.controller.retry_model(self.controller.state['session_id'], 1,
+                                        self.controller.state['model_failure']['request_id'])
             self.wait()
         state = self.controller.snapshot()
         self.assertEqual(state['status'], 'waiting_reset')
@@ -119,8 +120,12 @@ class ReviewRetryTests(unittest.TestCase):
 
     def test_last_review_exhausts_budget_without_ninth_program(self):
         self.controller.state['attempts'] = 8
+        self.controller._launch(lambda: self.controller._decide(
+            self.controller.model_factory(), self.runtime.get_observation(), 'review'))
+        self.wait()
         self.fail_review = False
-        self.controller.retry_review(self.controller.state['session_id'], 8)
+        self.controller.retry_model(self.controller.state['session_id'], 8,
+                                    self.controller.state['model_failure']['request_id'])
         self.wait()
         self.assertEqual(self.controller.state['status'], 'exhausted')
         self.assertEqual(self.controller.state['attempts'], 8)

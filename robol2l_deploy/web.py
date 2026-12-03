@@ -561,6 +561,9 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                         if action=='retry-review' and set(body)=={'session_id','expected_attempt'}:
                             if runtime.describe()['busy']:raise ValueError('station_busy')
                             return self.send(202,experiment.retry_review(**body))
+                        if action=='retry-model' and set(body)=={'session_id','expected_attempt','request_id'}:
+                            if runtime.describe()['busy']:raise ValueError('station_busy')
+                            return self.send(202,experiment.retry_model(**body))
                         if action=='confirm-reset' and set(body)=={'session_id','confirmed','note','expected_attempt'}:
                             if runtime.describe()['busy']:raise ValueError('station_busy')
                             return self.send(202,experiment.confirm_reset(**body))

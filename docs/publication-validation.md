@@ -89,3 +89,11 @@ The source recovery fix passed 97 Python regression cases and two Node UI suites
 The recovery owner was loaded on the workstation with capability version 3 and read-only startup verification. This does not assert physical hold recovery or motion acceptance. Publication does not reload services or operate hardware. Runtime archives and workstation diagnostics remain excluded.
 
 The exact publication export for this sync passed 169 Python cases (recovery, owner, stop, manual override, measured-motion accounting, reset, gripper reset, continuation and native policy) and five Node suites (device health, stop, motion accounting, replay and archive summary). Copied runtime/test/config/reference files matched the working source byte for byte. No service or hardware action was invoked by this publication validation.
+
+## 2026-12-03 official API coding agents and Player protocol
+
+The publication checkout passed 157 Python regression cases covering the coding workspace, per-program PRE and POST records, model transport and recovery, request evidence, replay, measured-motion accounting and experiment HTTP routes. One HTTP case held the mock experiment in review and confirmed that manual gripper requests through all three ordinary dispatch routes returned HTTP 409 without creating a Runtime job. All 18 Node UI suites passed.
+
+Six additional integration cases ran the installed official Codex and Claude Code CLIs against local API fixtures. Each harness demonstrated invalid-source repair, the Player PRE/POST workflow, and a failed request returning without an automatic retry. The fixtures used synthetic inputs and did not call a remote model.
+
+The 28 synchronized source, documentation and test files match the SHA-256 entries in the December 3 update in `config/source-snapshot.json`. Changed Python and JavaScript files passed syntax checks. The release contains source and documentation only. No workstation restart or physical experiment was performed.

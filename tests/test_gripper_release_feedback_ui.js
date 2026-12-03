@@ -2,6 +2,26 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const source=fs.readFileSync('robol2l_deploy/web/app.js','utf8');
 const start=source.indexOf("for (const button of document.querySelectorAll('[data-release-arm]')) {",source.indexOf("$('hand-calibration-actions').addEventListener"));
 const snippet=source.slice(start,source.indexOf('\nasync function handleHandAction',start));
+function checkExperimentLock() {
+ const buttons=['left','right'].map(side=>({dataset:{releaseArm:side}}));
+ const caps={calibrated_grippers:['left','right'],busy:false,faulted:false};
+ const ctx=vm.createContext({state:{capabilities:caps},sessionId:'fixture',calling:false,handBusy:false,catalogue:{},
+   document:{querySelectorAll:()=>buttons},$:()=>({querySelectorAll:()=>[]}),
+   handSide:{},handSlider:{},handDelta:{},handExecute:{},handInputMode:{},resetHandSlider(){}});
+ vm.runInContext(source.slice(source.indexOf('let experimentGrippersLocked'),source.indexOf('async function request('))+
+   source.slice(source.indexOf('function updateHandControls()'),source.indexOf("handSlider.addEventListener('input'"))+
+   'function updateControls(){updateHandControls();}',ctx);
+ const check=(snapshot,disabled)=>{
+   ctx.snapshot=snapshot;
+   vm.runInContext('setExperimentGripperLock(snapshot);updateHandControls()',ctx);
+   assert(buttons.every(button=>button.disabled===disabled));
+   assert.equal(ctx.handSlider.disabled,disabled);
+ };
+ check({status:'idle',busy:false},false);
+ for(const status of ['feedback','reviewing','finalizing']) check({status,busy:true},true);
+ check({status:'waiting_reset',busy:false},false);
+ check(null,true);
+}
 async function check(value, takeover=false) {
  const feedback={};let handler;
  const button={disabled:false,dataset:{releaseArm:'right'},addEventListener:(_,fn)=>handler=fn};
@@ -12,6 +32,7 @@ async function check(value, takeover=false) {
  vm.runInContext(snippet,ctx);await handler();return feedback;
 }
 (async()=>{
+ checkExperimentLock();
  const ok=await check({ok:true,diagnostics:{grippers:{right:{target_reached:null,measured_rad:4.7}}}});
  assert(!ok.error,'unknown physical arrival must not be presented as a failed command');
  assert.match(ok.textContent,/请检查实际开度/);assert(!ok.textContent.includes('已到开位'));
