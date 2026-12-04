@@ -2,6 +2,12 @@
 # Install the ARX control environment without opening cameras or CAN devices.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+case "${1:-}" in
+    --station) shift; exec python3.12 scripts/setup-arx-station.py "$@" ;;
+    -h|--help) echo '基础安装: bash scripts/setup-arx.sh  |  双臂实机向导: bash scripts/setup-arx.sh --station [--help]'; exit 0 ;;
+    "") ;;
+    *) echo "未知参数: $1" >&2; exit 2 ;;
+esac
 python3.12 -c 'import platform, sys; sys.exit(0 if (platform.system(), platform.machine()) == ("Linux", "x86_64") else "ARX SDK requires Linux x86_64")'
 if [[ ! -x .venv/bin/python ]]; then
     python3.12 -m venv --without-pip .venv

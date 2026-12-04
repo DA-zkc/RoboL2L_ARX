@@ -5,6 +5,7 @@
   "sam3": {
     "repository": "https://github.com/Max-Fu/sam3.git",
     "vendor": "sam3",
+    "weights_url": "https://modelscope.cn/api/v1/models/facebook/sam3/repo?Revision=f8ee5d16d5c30d0e87b1d22cbd358ce97761df56&FilePath=sam3.pt",
     "commit": "6fe87d64a5beb9084923d7a9e002741178635b09",
     "weights_sha256": "9999e2341ceef5e136daa386eecb55cb414446a00ac2b55eb2dfd2f7c3cf8c9e",
     "module": "cap_harness.providers.sam3.service",

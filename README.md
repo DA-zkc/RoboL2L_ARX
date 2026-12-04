@@ -61,16 +61,29 @@ Codex plan 订阅模式也使用同一官方 coding agent，通过本机 ChatGPT
 
 主控制环境使用 **Ubuntu 24.04 / Linux x86_64 / Python 3.12**，以匹配锁定 ARX SDK 的二进制 ABI。
 
+### 同一套双臂只换电脑
+
+在目标电脑上以日后运行控制台的普通用户打开终端。准备好 GitHub SSH、可用的 NVIDIA 驱动、网络和 sudo 权限。安装顺序如下。
+
 ```bash
 git clone git@github.com:DA-zkc/RoboL2L_ARX.git
 cd RoboL2L_ARX
-bash scripts/setup-arx.sh
+bash scripts/setup-arx.sh --station
 bash scripts/start-studio.sh
 ```
 
-Ubuntu 新机可先运行 `sudo apt install git python3.12-venv python3.12-dev build-essential linux-libc-dev libgl1 libglib2.0-0`，为相机依赖提供编译头文件和 OpenCV 系统库。安装脚本需要 Git、Python 3.12 和 `python3.12-venv`（或支持 `--python` 的 pip）。它会创建仓库内的虚拟环境，安装 ARX 控制台依赖，按 [SDK 锁定版本](config/arx-sdk-lock.json) 下载同级 `../ARX5_beta`，检查 SDK、相机模块及控制台入口。已有 SDK 可通过 `export ARX5_SDK_DIR=/absolute/path/to/ARX5_beta` 指定，启动时保留该变量。
+| 步骤 | 向导操作和通过条件 |
+| --- | --- |
+| `system`、`base` | 安装 Ubuntu 系统包、仓库内 Python 环境和锁定的 ARX SDK，并检查控制台入口。 |
+| `codex` | 安装项目内官方 Codex CLI。已登录 ChatGPT 时直接复用；首次登录按终端提示打开浏览器，SSH 终端可选设备码。控制台使用相同用户的登录状态。 |
+| `sam3` | 安装锁定的模型源码与 CUDA PyTorch，下载约 3.2 GiB 的 ModelScope 权重，核对 SHA-256 后写入本机清单。向导启动本地 SAM3，等到服务报告权重加载完成。 |
+| `devices` | 现场确认后启用固定的 USB-CAN 绑定，安装 Orbbec 权限规则，逐一读取全局、左腕、右腕相机的对齐 RGB-D 帧。请先退出占用设备的控制台与相机程序。 |
 
-打开 `http://127.0.0.1:8770/panel`，可先选择 Mock 检查界面。连接实机前完成下方设备配置。运行模型实验另需按 [coding agent 指南](docs/api-coding-agents.md) 安装并配置所选 CLI；使用 SAM3 时还需下方的感知环境和权重。
+出错时向导给出续跑命令，例如 `bash scripts/setup-arx.sh --station --from sam3`。已下载的权重可复用；若已从旧电脑复制 `sam3.pt`，可在运行前设置 `export ROBOL2L_SAM3_CHECKPOINT=/absolute/path/to/sam3.pt`。下载地址和校验值见 [感知锁文件](config/perception-lock.json)，服务日志在 `.franka-player/perception/sam3.log`。
+
+打开 `http://127.0.0.1:8770/panel`，选择 **ARX X5 (2023) 双臂 → 连接真机**，核对关节状态、故障提示及三路图像。保持原底座、腕相机和全局相机安装位置时，可沿用仓库内的标定、Home 和夹爪端点。若安装位置动过，请先按[标定说明](docs/arx-calibration.md)复验。新电脑首次实验需要在控制台保存固定初态，选择 **Codex 额度**、填写任务并摆好物体，再点击 **开始实验**。开始会先返回保存的臂爪姿态。
+
+只需安装基础控制台或运行 Mock，可使用原入口 `bash scripts/setup-arx.sh`，再运行启动脚本。系统需有 Git、Python 3.12、`python3.12-venv`、`python3.12-dev`、`build-essential`、`linux-libc-dev`、`libgl1` 和 `libglib2.0-0`。已有锁定版本 SDK 可通过 `export ARX5_SDK_DIR=/absolute/path/to/ARX5_beta` 指定，启动时保留该变量。
 
 依赖厂商库的系统安装请按该版本 SDK 文档执行。不要为了运行本项目盲目执行厂商全局免密 sudo 脚本。
 
