@@ -233,7 +233,14 @@ class DualARXTests(unittest.TestCase):
             return dict(kind='program', reason='Plan both wrists', source=f'result=move_synchronized({targets!r})')
 
         controller = ExperimentController(self.runtime, lambda: SimpleNamespace(label='software_fixture', decide=decide))
-        session = controller.start('Move wrists in opposite directions', 'Verify encoder deltas', True)['session_id']
+        # This legacy experiment charges its rejected first program as an attempt.
+        launch = controller._launch
+        def launch_legacy_capture(worker):
+            controller.state.pop('attempt_policy')
+            controller.state.pop('record_schema')
+            return launch(worker)
+        with patch.object(controller, '_launch', side_effect=launch_legacy_capture):
+            session = controller.start('Move wrists in opposite directions', 'Verify encoder deltas', True)['session_id']
         controller.thread.join(10)
         self.assertEqual(controller.state['status'], 'waiting_reset')
         for attempt, expected in enumerate(('waiting_reset', 'completed')):

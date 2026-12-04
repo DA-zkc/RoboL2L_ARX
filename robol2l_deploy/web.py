@@ -153,6 +153,7 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                                      session_id=current.get('session_id'), status=current.get('status'),
                                      busy=experiment.busy(), speed_multiplier=current.get('reset_speed_multiplier', current.get('speed_factor', 0.3)), available=False)
                         if experiment.active():
+                            reset['review_preparation_token'] = experiment.review_preparation_token()
                             reset['available'] = bool(current.get('initial')) and current.get('status') in (
                                 'waiting_reset', 'waiting_operator', 'paused', 'interrupted', 'error')
                             reset['receipt'] = next((v for v in reversed(current.get('interventions', []))
@@ -345,6 +346,21 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                     return self.send(400, {'error': 'invalid_model_test'})
                 finally:
                     model_test_lock.release()
+            if route == '/api/hardware/experiment/review-preparation':
+                try:
+                    size = int(self.headers.get('Content-Length', '0'))
+                    if not 0 < size <= 4096:
+                        raise ValueError('invalid_body_size')
+                    body = json.loads(self.rfile.read(size))
+                    with control_lock:
+                        operator.idle()
+                        if teach.token or set(body) != {'session_id', 'token', 'action', 'confirmed'}:
+                            raise ValueError('review_preparation_unavailable')
+                    # The experiment worker stays busy until this action finishes.
+                    # Keep the HTTP control lock free for Pause and End.
+                    return self.send(200, experiment.prepare_during_review(**body))
+                except Exception as error:
+                    return self.send(409, {'error': str(error)})
             control_lock.acquire()
             try:
                 length=int(self.headers.get('Content-Length','0'))

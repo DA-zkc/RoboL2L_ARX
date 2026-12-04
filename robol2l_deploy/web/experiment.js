@@ -1,4 +1,96 @@
 'use strict';
+// Dedicated manual replay view. It never submits a replay while loading/polling.
+function directReplayBlocked(snapshot, sid, version) {
+  if (!snapshot) return '正在读取设备与实验状态';
+  const {hardware, experiment, positioning, record} = snapshot;
+  const c = hardware.capabilities || {}, health = hardware.health || {};
+  if (!hardware.session_id) return '控制台会话未就绪，请刷新';
+  if (!experiment.version_replay_supported) return '当前后台不支持重跑';
+  if (experiment.busy || experiment.active_replay || c.busy) return '已有任务正在执行，请等待结束';
+  if (c.software_stop?.latched) return '软件即停已锁定，请通过停止面板解除';
+  if (c.faulted || health.recovery_requires_inspection || health.data_fault) return '请先完成设备检查与恢复';
+  if (c.paused) return '控制台已暂停，请先恢复操作';
+  if (positioning.teach?.active || positioning.teach?.phase !== 'idle') return '请先结束手动摆位';
+  if (experiment.session_id !== sid && !['idle','completed','exhausted','stopped'].includes(experiment.status)) return '请先结束当前实验，再重跑历史版本';
+  if (record.session_id !== sid) return '实验记录不匹配';
+  const entry = (record.versions || []).find(v => v.version === version);
+  if (!entry || entry.status !== 'finished') return '所选版本尚无完整可重跑代码';
+  return '';
+}
+(() => {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('manual_replay') !== '1') return;
+  const sid = params.get('record'), version = params.get('version');
+  if (!/^[a-f0-9]{32}$/.test(sid || '') || !/^v\d+$/.test(version || '')) return;
+  document.body.classList.add('direct-replay-view');
+  const style = document.createElement('style');
+  style.textContent = '.direct-replay-view #navigation,.direct-replay-view main>.page-panel,.direct-replay-view .result-dock{display:none!important}#direct-replay-panel{max-width:960px;margin:20px auto;padding:28px}#direct-replay-run{font-size:22px;padding:18px 30px}#direct-replay-state{white-space:pre-wrap}';
+  document.head.append(style);
+  const panel = document.createElement('article');
+  panel.id = 'direct-replay-panel'; panel.className = 'card';
+  panel.innerHTML = '<h1>手动重跑 / Manual replay</h1><h2 id="direct-replay-goal"></h2><p id="direct-replay-version"></p><p>点击后先复位双臂和夹爪，再执行所选版本原代码一次。请先摆好篮子或道具。</p><p id="direct-replay-state" role="status">正在读取状态</p><div class="actions"><button id="direct-replay-run" class="primary" disabled>复位并重跑</button><button id="direct-replay-refresh">刷新状态</button></div><label><input id="direct-replay-video" type="checkbox"> 同时录制 global 相机</label><p id="direct-replay-result" role="status"></p><a id="direct-replay-full">查看完整实验记录</a>';
+  document.querySelector('main').prepend(panel);
+  const node = id => document.getElementById('direct-replay-' + id);
+  node('version').textContent = '所选版本：' + version;
+  node('run').textContent = '复位并重跑 ' + version;
+  node('full').href = '/hardware?record=' + sid + '&version=' + version + '#experiment-panel';
+  let snapshot = null, refreshing = false, sending = false, uncertain = false;
+  async function get(path) {
+    const response = await fetch('/api/hardware/' + path, {cache:'no-store'});
+    const data = await response.json();
+    if (!response.ok) throw Error(data.error?.message || data.error || String(response.status));
+    return data;
+  }
+  function render() {
+    const reason = directReplayBlocked(snapshot, sid, version);
+    node('run').disabled = sending || refreshing || uncertain || !!reason;
+    node('state').textContent = uncertain ? '请求响应未确认。请查看完整记录，勿重复提交。' : sending ? '请求处理中，请勿重复点击' : reason || '已就绪，可以点击重跑。';
+    if (snapshot) {
+      node('goal').textContent = snapshot.record.goal || '';
+      const last = (snapshot.record.replays || []).filter(r => r.version === version).at(-1);
+      if (last && !sending) node('result').textContent = '最近一次重跑：' + last.status + (typeof last.feedback?.result === 'string' ? ' · ' + last.feedback.result : '');
+    }
+  }
+  async function read() {
+    const [hardware, experiment, positioning, archived] = await Promise.all([
+      get('state'), get('experiment/state'), get('manual-positioning/status'), get('experiment/record?id=' + sid)
+    ]);
+    return {hardware, experiment, positioning, record: experiment.session_id === sid ? experiment : archived};
+  }
+  async function refresh() {
+    if (refreshing || sending) return;
+    refreshing = true;
+    try { snapshot = await read(); }
+    catch (error) { snapshot = null; node('result').textContent = '读取失败：' + error.message; }
+    finally { refreshing = false; render(); }
+  }
+  node('run').onclick = async () => {
+    if (node('run').disabled || sending) return;
+    sending = true; render();
+    let submitted = false;
+    try {
+      snapshot = await read();
+      const reason = directReplayBlocked(snapshot, sid, version);
+      if (reason) { node('result').textContent = reason; return; }
+      const body = {session_id:sid, version, confirmed:true, expected_attempt:snapshot.record.attempts,
+        expected_replays:(snapshot.record.replays || []).length, record_global:node('video').checked};
+      submitted = true;
+      const response = await fetch('/api/hardware/experiment/replay', {method:'POST',
+        headers:{'Content-Type':'application/json','X-Console-Request':'1','X-Session-Id':snapshot.hardware.session_id}, body:JSON.stringify(body)});
+      const result = await response.json();
+      submitted = false;
+      if (!response.ok) throw Error(result.error?.message || result.error || String(response.status));
+      node('result').textContent = '重跑已接受：' + result.replay_id;
+    } catch (error) {
+      uncertain = submitted;
+      node('result').textContent = error.message;
+    } finally { sending = false; await refresh(); }
+  };
+  node('refresh').onclick = refresh;
+  refresh();
+  setInterval(refresh, 2500);
+})();
+
 /* Single-task physical experiment console.
  *
  * The flow diagram is the panel's instrument: it draws the approved experiment
@@ -8,6 +100,7 @@
  * the fresh observation. There is no human code gate. */
 (() => {
   const R = window.capRender;
+  if (new URLSearchParams(window.location.search).get('manual_replay') === '1') return;
   const el = R.el, fold = R.fold, errorText_ = R.errorText, feedbackBody = R.feedbackBody;
   const NS = 'http://www.w3.org/2000/svg';
   let experiment = {status: 'idle', attempts: 0}, settings = null;
@@ -799,8 +892,8 @@
         : '仅复位未完成或已暂停，请查看阶段详情。未启动下一版。 / Reset incomplete or paused; check stage details. No next version started.';
       resetOnlyRequest = null;
     }
-    button.disabled = !replayStateReady || resetOnlySubmitting || !!resetOnlyRequest || !waiting ||
-      !experiment.initial || !!experiment.busy || !!handBusy || !!calling || !!state?.capabilities?.busy ||
+    button.disabled = !replayStateReady || resetOnlySubmitting || !!resetOnlyRequest ||
+      (!(waiting && !experiment.busy) && !experiment.review_preparation_token) || !experiment.initial || !!handBusy || !!calling || !!state?.capabilities?.busy ||
       !!document.querySelector('[data-manual-positioning][data-positioning-active="true"]');
     if (resetOnlySubmitting || resetOnlyRequest) $('exp-confirm').disabled = true;
     button.textContent = resetOnlySubmitting || resetOnlyRequest ? '正在仅复位… / Resetting…' : '仅复位 / Reset only';
@@ -816,7 +909,15 @@
     resetOnlyFeedback = '正在回到本实验的初始臂爪状态，不启动下一版。 / Returning to this experiment target without continuing.';
     renderResetOnlyControls();
     try {
-      await request('experiment/return', {session_id: resetOnlyRequest.sessionId, confirmed: true});
+      if (experiment.review_preparation_token) {
+        const receipt = await request('experiment/review-preparation', {session_id: resetOnlyRequest.sessionId,
+          token: experiment.review_preparation_token, action: 'return', confirmed: true});
+        resetOnlyRequest = null;
+        resetOnlyFeedback = receipt.command_completed ? '仅复位命令完成，请核对实物位置。 / Reset command completed.'
+          : '仅复位未完成，请查看回执。 / Reset incomplete; check the receipt.';
+      } else {
+        await request('experiment/return', {session_id: resetOnlyRequest.sessionId, confirmed: true});
+      }
       resetOnlySubmitting = false;
       await refresh();
     } catch (error) {
@@ -912,6 +1013,44 @@
     }
   }
 
+  function modelProgressText() {
+    if (!['generating', 'reviewing'].includes(experiment.status)) return '';
+    const p = experiment.model_progress;
+    if (!p || p.session_id !== experiment.session_id) return experiment.model_progress_supported
+      ? '等待模型进程启动 / Waiting for model process'
+      : '当前后台未提供实时模型进度 / Live model progress unavailable';
+    const seconds = n => Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+    const names = {list_files:'查看文件', read_file:'读取文本', read_image:'读取图片',
+      write_file:'写入源码', validate_program:'静态检查', submit_decision:'提交判定',
+      submit_pre_a:'提交 PRE-A', submit_pre_b:'提交 PRE-B', submit_post:'提交复盘'};
+    const events = {starting:'启动中', 'thread.started':'会话已启动', 'turn.started':'请求已开始',
+      'turn.completed':'模型回合已结束', 'reasoning.started':'收到分析事件',
+      'reasoning.completed':'收到分析事件', 'agent_message.completed':'收到模型回复',
+      'tool.completed':'工具已返回', 'tool.error':'工具返回错误',
+      'item.started':'工具已开始', 'item.completed':'工具已返回',
+      diagnostic:'收到连接或错误诊断', 'claude.assistant':'收到模型事件',
+      'transport.activity':'收到模型流式输出',
+      'claude.result':'收到模型结果', 'claude.system':'会话已启动'};
+    let text = `已用 ${seconds(p.elapsed_s)} 秒 · 本次上限 ${seconds(p.timeout_s)} 秒 · 距最近活动 ${seconds(p.quiet_s)} 秒`;
+    text += '\n' + (events[p.last_event] || '等待后续事件');
+    if (names[p.last_tool]) text += ' · 最近工具：' + names[p.last_tool];
+    const streaming = {tool_arguments_streaming:'工具参数／代码', reasoning_streaming:'模型分析增量', text_streaming:'回复文本', response_events:'模型响应事件'};
+    if (p.transport?.received_batches > 0 && streaming[p.transport_phase]) {
+      text += '\n最近流式事件：' + streaming[p.transport_phase] + '（约1秒采样）';
+      if (Number.isFinite(p.transport.quiet_s)) text += ` · 距最近流式活动 ${seconds(p.transport.quiet_s)} 秒`;
+    }
+    if (Number.isFinite(p.turn_completed_s) && p.status === 'running') text += '\n模型回合已完成，正在关闭本次 CLI';
+    if (p.submission_seen && p.status === 'running') text += '\n已收到提交，等待模型正常结束及最终校验';
+    if (p.reconnect_events > 0) text += `\n连接重试事件：${seconds(p.reconnect_events)} 次（不等于重新运行实验）`;
+    if (p.tool_errors > 0) text += `\n工具错误：${seconds(p.tool_errors)} 次；详见本次请求记录`;
+    if (p.waiting_unknown) text += p.wait_stage === 'model_response'
+      ? '\n模型服务已开始响应，目前在等待后续数据；尚不能区分服务端计算、排队或传输等待。'
+      : '\n暂无新事件：无法区分模型计算与连接等待，尚不能判定卡死。可使用现有暂停或结束入口。';
+    if (p.telemetry_stale) text += `\n本机进度采集已 ${seconds(p.snapshot_age_s)} 秒未更新，模型状态待确认。`;
+    if (p.archive_write_failed) text += '\n进度记录写入失败；当前显示来自内存';
+    return text;
+  }
+
   function render() {
     const stage = renderFlow();
     const reset = workflowReset();
@@ -930,6 +1069,11 @@
         (experiment.review_retry_supported ? '\n可仅重试复盘，无需复位或开启运动授权。 / Retry review without resetting or enabling motion.' : '\n已停止派发；请检查模型服务。 / Dispatch stopped; check the model service.');
     }
     if (experiment.active_replay) $('exp-now-title').textContent = '独立重跑 ' + experiment.active_replay.version + ' · ' + (REPLAY_LABELS[experiment.active_replay.status] || experiment.active_replay.status);
+    const modelProgress = modelProgressText();
+    if (modelProgress && !reset && !experiment.active_replay) {
+      $('exp-now-title').textContent = experiment.status === 'generating' ? 'Agent 正在生成程序' : 'Agent 正在复盘';
+      $('exp-now-detail').textContent = modelProgress;
+    }
     $('exp-device').textContent = !experiment.session_id || reset ? '未启动 / Idle'
       : (experiment.synthetic ? 'Mock 软件验证 / Synthetic' : '实机 / Physical') + ' · ' + (experiment.attempts || 0) + (experiment.maximum_attempts == null ? '' : ' / ' + experiment.maximum_attempts);
     renderBudget();
@@ -1707,6 +1851,14 @@
     waiting_reset: '等待复位 / Waiting for reset', interrupted: '重启中断 / Interrupted'};
 
   let recordRows = [], recordPicked = new Set();
+  const recordLink = new URLSearchParams(window.location.search);
+  const linkedRecord = /^[a-f0-9]{32}$/.test(recordLink.get('record') || '') ? recordLink.get('record') : null;
+  const linkedVersion = /^v\d+$/.test(recordLink.get('version') || '') ? recordLink.get('version') : null;
+  let linkedRecordScrolled = false;
+  if (linkedRecord) {
+    $('exp-records-search').value = linkedRecord;
+    $('exp-records-card').open = true;
+  }
 
   function filteredRecords() {
     const terms = $('exp-records-search').value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
@@ -1778,6 +1930,8 @@
           const full = await request('experiment/record?id=' + encodeURIComponent(row.session_id));
           for (const version of full.versions || []) {
             const versionBox = el('details', 'exp-source');
+            versionBox.dataset.recordVersion = version.version;
+            if (row.session_id === linkedRecord) versionBox.open = true;
             versionBox.append(el('summary', '', version.version + ' · ' + (version.reason || '')),
               replayControls(version, full), replayReceipts(full, version.version));
             body.append(versionBox);
@@ -1821,6 +1975,17 @@
       body.append(actions);
       box.append(summary, body);
       host.append(box);
+      if (row.session_id === linkedRecord && $('exp-records-search').value === linkedRecord) {
+        box.open = true;
+        // This invokes only the archive GET above, never a replay/return action.
+        open.onclick().then(() => {
+          if (linkedRecordScrolled) return;
+          document.querySelector('[data-panel="experiment-panel"]')?.click();
+          const target = linkedVersion && body.querySelector(`[data-record-version="${linkedVersion}"]`);
+          (target || box).scrollIntoView({block:'start'});
+          linkedRecordScrolled = true;
+        });
+      }
     }
     renderRecordBulk();
   }

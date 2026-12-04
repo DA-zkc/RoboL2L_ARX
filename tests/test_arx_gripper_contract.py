@@ -29,13 +29,10 @@ class GripperContractTests(unittest.TestCase):
                 timing = api['capabilities']['trajectory_gripper_timing']
                 for text in (timing, api['grasp_semantics']):
                     self.assertIn('duration=None', text)
-                    self.assertIn('no active gripper interpolation trajectory', text)
-                    self.assertIn('may return immediately', text)
-                    self.assertIn('fingers are still moving', text)
-                self.assertIn('target_reached=None', api['grasp_semantics'])
-                self.assertIn('single opening', api['grasp_semantics'])
-                self.assertNotIn('blocking dwell', json.dumps(api))
-                self.assertNotIn('adds dwell', json.dumps(api))
+                    self.assertIn('fresh encoder feedback', text)
+                    self.assertIn('closing_settled_short', text)
+                self.assertIn('target_reached=False', api['grasp_semantics'])
+                self.assertIn('grasp_verified=False', api['grasp_semantics'])
 
     def test_single_arx_calibrated_and_unavailable_gripper(self):
         fixture = test_arx_adapter.ARXAdapterTests()

@@ -70,6 +70,7 @@ class FixedInitialPose:
             return value
 
     def submit_return(self, request_id, profile_id, speed_multiplier):
+        abort_generation = self.runtime._abort_generation
         profile = self.load()
         if profile is None or profile['id'] != profile_id:
             raise ValueError('fixed_initial_pose_changed_refresh_panel')
@@ -88,8 +89,7 @@ class FixedInitialPose:
             from ..physical import authorize, revoke
             try:
                 self.validate(profile)
-                if self.runtime.faulted or self.runtime.paused or self.runtime.emergency_stopped:
-                    raise ValueError('station_faulted_or_paused')
+                self.runtime.begin_fixed_return(abort_generation)
                 if self.runtime.adapter.synthetic:
                     self.runtime.allow_motion = True
                 else:

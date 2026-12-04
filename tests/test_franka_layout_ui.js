@@ -37,7 +37,8 @@ const highlight = vm.createContext({
   experiment: {}, summaryTerminal: record => ['completed', 'exhausted', 'stopped'].includes(record.status),
   $: id => id === 'exp-editor' ? {querySelectorAll: () => [...cards.values()]} : cards.get(id)
 });
-vm.runInContext(source.slice(source.indexOf('  function renderCurrentCard()'), source.indexOf('  function render() {')), highlight);
+const cardStart = source.indexOf('  function renderCurrentCard()');
+vm.runInContext(source.slice(cardStart, source.indexOf('  function render() {', cardStart)), highlight);
 function checkHighlight(experiment, expected) {
   highlight.experiment = experiment;
   highlight.renderCurrentCard();

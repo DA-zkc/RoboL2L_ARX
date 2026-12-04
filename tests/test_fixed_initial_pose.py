@@ -3,6 +3,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -155,6 +156,59 @@ class FixedPoseTests(unittest.TestCase):
             move.assert_not_called()
             self.assertTrue(self.runtime.faulted)
             self.assertFalse(self.runtime.allow_motion)
+
+    def test_new_fixed_return_consumes_only_the_preceding_experiment_end(self):
+        saved = self.capture()
+        runtime = self.runtime
+        run = self.start()
+        runtime.adapter.supports_execution_abort = True
+        entered = threading.Event()
+        def wait_for_end():
+            entered.set()
+            runtime._execution_abort.wait(2)
+        self.controller._launch(wait_for_end)
+        self.assertTrue(entered.wait(2))
+        self.controller.end(run['session_id'])
+        self.assertEqual(self.wait()['status'], 'stopped')
+        self.assertTrue(runtime.cancelled())
+        def returned(*args, **kwargs):
+            return runtime._dispatch('fixture_return', lambda: ExecutionResult(True, 1))
+        def submit(key):
+            self.profile.submit_return(key, saved['id'], .3)
+            deadline = time.monotonic() + 3
+            while runtime.jobs[key]['status'] in ('accepted', 'running') and time.monotonic() < deadline:
+                time.sleep(.005)
+            return runtime.jobs[key]
+        with patch.object(runtime.adapter, 'plan_recorded_return', create=True), \
+                patch.object(runtime, 'return_recorded_joints', side_effect=returned) as move:
+            job = submit('new-reset')
+            self.assertTrue(job['result']['arm_result']['ok'])
+            self.assertEqual(job['dispatch'], 'sent')
+            submit('new-reset')
+            self.assertEqual(move.call_count, 1)
+            runtime.request_execution_abort()
+            runtime.request_execution_abort(experiment_end=True)
+            self.assertEqual(submit('independent-stop')['dispatch'], 'not_sent')
+            self.assertEqual(move.call_count, 1)
+
+    def test_cancel_during_reset_request_validation_survives_worker_start(self):
+        saved = self.capture()
+        runtime = self.runtime
+        runtime.request_execution_abort(experiment_end=True)
+        def load_with_cancel():
+            runtime.request_execution_abort()
+            return saved
+        with patch.object(self.profile, 'load', side_effect=load_with_cancel), \
+                patch.object(runtime.adapter, 'plan_recorded_return', create=True), \
+                patch.object(runtime, 'return_recorded_joints') as move:
+            self.profile.submit_return('new-cancel', saved['id'], .3)
+            deadline = time.monotonic() + 3
+            while runtime.jobs['new-cancel']['status'] in ('accepted', 'running') and time.monotonic() < deadline:
+                time.sleep(.005)
+            self.assertEqual(runtime.jobs['new-cancel']['status'], 'failed')
+            self.assertEqual(runtime.jobs['new-cancel']['dispatch'], 'not_sent')
+            self.assertTrue(runtime.cancelled())
+            move.assert_not_called()
 
 
 if __name__ == '__main__':

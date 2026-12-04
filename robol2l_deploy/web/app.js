@@ -7,9 +7,12 @@ let calling = false, polling = false, ending = false, sessionId = null;
 let modelServices = null, modelChoiceRestored = false;
 let capState = null;
 let experimentGrippersLocked = true;
+let reviewPreparation = null;
 function setExperimentGripperLock(snapshot) {
   const locked = snapshot?.busy !== false || ['feedback','reviewing','finalizing'].includes(snapshot?.status);
-  if (locked === experimentGrippersLocked) return;
+  const preparation = snapshot?.review_preparation_token ? {token:snapshot.review_preparation_token, session_id:snapshot.session_id} : null;
+  if (locked === experimentGrippersLocked && preparation?.token === reviewPreparation?.token) return;
+  reviewPreparation = preparation;
   experimentGrippersLocked = locked;
   updateControls();
 }
@@ -735,8 +738,9 @@ function updateHandControls() {
       button.title = '人工松爪：保留停止锁定，手动摆位中也可使用 / Manual open; automatic motion stays locked';
       continue;
     }
-    button.disabled = blocked || experimentGrippersLocked || caps?.faulted || !calibrated;
-    button.title = caps?.faulted ? '设备故障锁定：请在故障卡片查看原因并恢复 / Device fault: review and recover above' : !calibrated ? '该侧夹爪尚未标定 / This gripper is not calibrated' : experimentGrippersLocked ? '请等待实验空闲后操作夹爪 / Wait until the experiment is idle' : blocked ? '当前忙碌、暂停或连接不可用 / Busy, paused or disconnected' : '';
+    const releaseLocked = experimentGrippersLocked && !reviewPreparation;
+    button.disabled = blocked || releaseLocked || caps?.faulted || !calibrated;
+    button.title = caps?.faulted ? '设备故障锁定：请在故障卡片查看原因并恢复 / Device fault: review and recover above' : !calibrated ? '该侧夹爪尚未标定 / This gripper is not calibrated' : releaseLocked ? '请等待实验空闲后操作夹爪 / Wait until the experiment is idle' : blocked ? '当前忙碌、暂停或连接不可用 / Busy, paused or disconnected' : '';
   }
   handSide.disabled = busy;
   handSlider.disabled = blocked || experimentGrippersLocked || caps.faulted;
@@ -815,7 +819,9 @@ for (const button of document.querySelectorAll('[data-release-arm]')) {
     clearArmPlans();
     feedback.textContent = label + ' · 正在张开，等候反馈 / Opening, awaiting feedback…';
     try {
-      const reply = await call('open_gripper', {arm});
+      const reply = reviewPreparation
+        ? {value:(await request('experiment/review-preparation', {...reviewPreparation, action:'open_' + arm, confirmed:true})).result}
+        : await call('open_gripper', {arm});
       const receipt = reply.value.diagnostics?.grippers?.[arm];
       if (!reply.value.ok || !receipt || !Number.isFinite(receipt.measured_rad)) {
         throw Error('松爪请求未成功或缺少反馈，请查看记录 / Open request failed or feedback is missing; inspect the record');

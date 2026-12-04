@@ -1,4 +1,6 @@
 """No hardware: saved grippers follow successful arm return, never failed return."""
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import json
 import copy
@@ -98,6 +100,109 @@ class GripperResetTests(unittest.TestCase):
         self.assertEqual(self.controller.state['status'], 'waiting_operator')
         self.assertEqual(self.controller.state['attempts'], 1)
         self.assertFalse(self.runtime.allow_motion)
+
+    def test_operator_return_overlaps_frozen_review_without_continuation(self):
+        reviewing, verdict_ready = threading.Event(), threading.Event()
+        returning, release_return = threading.Event(), threading.Event()
+        c = self.controller
+        original_return = c._return_arms
+
+        def decide(messages):
+            if json.loads(messages[1]['content'][0]['text'])['experiment']['phase'] == 'review':
+                reviewing.set()
+                self.assertTrue(verdict_ready.wait(8))
+            return dict(kind='program', reason='fixture', source='result = set_gripper(.7)')
+
+        def delayed_return():
+            returning.set()
+            self.assertTrue(release_return.wait(8))
+            return original_return()
+
+        with patch.object(self, 'decide', side_effect=decide) as model:
+            c.start('task', 'criteria', True)
+            self.assertTrue(reviewing.wait(8))
+            snap = c.snapshot()
+            token, sid = snap['review_preparation_token'], snap['session_id']
+            self.assertTrue(token)
+            after = snap['versions'][-1]['after']
+            files = {row['file']: (c.folder / row['file']).read_bytes() for row in after['images']}
+            with patch.object(self.runtime, 'get_observation', side_effect=AssertionError('new image')), \
+                    patch.object(c, '_return_arms', side_effect=delayed_return), ThreadPoolExecutor(1) as executor:
+                with self.assertRaises(ValueError):
+                    c.prepare_during_review(sid, token, 'continue', True)
+                action = executor.submit(c.prepare_during_review, sid, token, 'return', True)
+                try:
+                    self.assertTrue(returning.wait(5))
+                    with self.assertRaises(ValueError):
+                        c.prepare_during_review(sid, token, 'return', True)
+                    with self.assertRaises(ValueError):
+                        c.authorize_reset(sid, True, expected_attempt=1)
+                    verdict_ready.set()
+                    c.thread.join(.15)
+                    self.assertTrue(c.busy())
+                    self.assertEqual(c.state['status'], 'reviewing')
+                finally:
+                    verdict_ready.set()
+                    release_return.set()
+                self.assertTrue(action.result(timeout=5)['command_completed'])
+                c.thread.join(5)
+            self.assertEqual(model.call_count, 2)
+            self.assertEqual((c.state['status'], c.state['attempts']), ('waiting_reset', 1))
+            self.assertEqual(c.state['versions'][-1]['after'], after)
+            for filename, data in files.items():
+                self.assertEqual((c.folder / filename).read_bytes(), data)
+            with self.assertRaises(ValueError):
+                c.prepare_during_review(sid, token, 'return', True)
+            self.assertFalse(self.runtime.allow_motion)
+
+    def test_frozen_review_http_actions_use_receipts_and_reject_stale_clicks(self):
+        import requests
+        from franka_player.core import Console
+        from franka_player.server import Server, handler
+        from robol2l_deploy.web import hardware_handler
+
+        reviewing, finish = threading.Event(), threading.Event()
+        def decide(messages):
+            if json.loads(messages[1]['content'][0]['text'])['experiment']['phase'] == 'review':
+                reviewing.set()
+                self.assertTrue(finish.wait(10))
+                return dict(kind='finish', reason='fixture')
+            return dict(kind='program', reason='fixture', source='result = set_gripper(.7)')
+
+        console = Console(Path(self.tmp.name) / 'console')
+        with patch('robol2l_deploy.cap.experiment.ExperimentController', return_value=self.controller):
+            server = Server(('127.0.0.1', 0), hardware_handler(handler(console), self.runtime))
+        base = f'http://127.0.0.1:{server.server_port}/api/hardware/experiment/'
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            with requests.Session() as client, patch.object(self, 'decide', side_effect=decide):
+                client.trust_env = False
+                client.headers['X-Console-Request'] = '1'
+                self.controller.start('task', 'criteria', True)
+                self.assertTrue(reviewing.wait(5))
+                with patch.object(self.runtime, 'set_gripper', return_value=ExecutionResult(True, 0)) as hand:
+                    for side in ('left', 'right'):
+                        state = client.get(base + 'state', timeout=5).json()
+                        body = dict(token=state['review_preparation_token'], session_id=state['session_id'],
+                                    action='open_' + side, confirmed=True)
+                        self.assertEqual(client.post(base + 'authorize-reset', json=dict(session_id=state['session_id'],
+                            confirmed=True, expected_attempt=1, note=''), timeout=5).status_code, 409)
+                        response = client.post(base + 'review-preparation', json=body, timeout=5)
+                        self.assertEqual(response.status_code, 200, response.text)
+                        self.assertTrue(response.json()['result']['ok'])
+                        hand.assert_called_with(1., arm=side)
+                        self.assertEqual(client.post(base + 'review-preparation', json=body, timeout=5).status_code, 409)
+                    self.assertEqual(hand.call_count, 2)
+                finish.set()
+                self.controller.thread.join(5)
+                self.assertEqual(self.controller.state['status'], 'completed')
+        finally:
+            finish.set()
+            server.shutdown()
+            server.server_close()
+            worker.join()
+            console.shutdown()
 
     def test_start_restores_grippers_before_initial_capture(self):
         calls = []

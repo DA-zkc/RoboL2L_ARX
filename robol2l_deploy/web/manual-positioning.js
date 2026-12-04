@@ -43,7 +43,7 @@
       panel.querySelector('[data-start]').disabled = pending || !state || !!statusError || active || !!state.blocked_reason;
       const reset = state?.reset;
       panel.querySelector('[data-auto-reset]').disabled = pending || !!returnRequest || !!statusError || active ||
-        !!state?.blocked_reason || !reset?.available;
+        (!reset?.review_preparation_token && (!!state?.blocked_reason || !reset?.available));
       const speed = panel.querySelector('[data-reset-speed]');
       speed.disabled = pending || !!returnRequest || reset?.kind === 'experiment';
       if (reset?.kind === 'experiment') speed.value = reset.speed_multiplier;
@@ -51,7 +51,7 @@
       speed.dataset.resetKind = reset?.kind || '';
       panel.querySelector('[data-reset-state]').textContent = returnMessage || (active
         ? '请先锁定当前位置，再自动复位 / Hold before resetting'
-        : reasons[state?.blocked_reason] || (reset?.available
+        : reset?.review_preparation_token ? '可在复盘期间仅复位 / Reset available during review' : reasons[state?.blocked_reason] || (reset?.available
           ? reset.kind === 'experiment' ? '回到本实验起点，不续跑程序 / Return to this experiment target only'
             : '回到保存的固定初始姿态 / Return to the saved fixed pose'
           : reset?.error || '请先在实验页保存固定初始姿态 / Save a fixed pose in Experiments first'));
@@ -77,6 +77,8 @@
     try {
       const query = returnRequest?.jobId ? '?return_job=' + encodeURIComponent(returnRequest.jobId) : '';
       state = await request(api + 'status' + query); statusError = '';
+      if (typeof setExperimentGripperLock === 'function' && document.getElementById('observe-panel')?.hidden === false)
+        setExperimentGripperLock(state.reset);
       if (returnRequest) {
         const reset = state.reset, job = reset?.job;
         const done = returnRequest.kind === 'fixed'
@@ -92,7 +94,11 @@
         }
       }
     }
-    catch (error) { statusError = '状态读取失败，请继续持稳；关闭页面不会结束拖动 / Status unavailable; keep supporting. Closing the page does not end guidance. ' + error.message; }
+    catch (error) {
+      if (typeof setExperimentGripperLock === 'function' && document.getElementById('observe-panel')?.hidden === false)
+        setExperimentGripperLock(null);
+      statusError = '状态读取失败，请继续持稳；关闭页面不会结束拖动 / Status unavailable; keep supporting. Closing the page does not end guidance. ' + error.message;
+    }
     finally { polling = false; render(); }
   }
   async function act(action, body) {
@@ -131,6 +137,13 @@
       const reset = state.reset;
       pending = true; returnMessage = '正在提交复位 / Requesting reset'; render();
       try {
+        if (reset.review_preparation_token) {
+          const receipt = await request('/api/hardware/experiment/review-preparation', {session_id:reset.session_id,
+            token:reset.review_preparation_token, action:'return', confirmed:true});
+          returnMessage = receipt.command_completed ? '复位命令完成，请核对实物位置 / Reset command completed'
+            : '复位未完成，请查看回执 / Reset incomplete; check the receipt';
+          return;
+        }
         if (reset.kind === 'experiment') {
           await request('/api/hardware/experiment/return', {session_id:reset.session_id, confirmed:true});
           returnRequest = {kind:'experiment'};

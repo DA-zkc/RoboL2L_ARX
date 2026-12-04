@@ -32,24 +32,53 @@ class DepthCapture:
         self.queued = 0
         self.queue = queue.Queue(maxsize=2)
         self.thread = None
+        self.latest_request = None
+        self.stop = threading.Event()
+        self.watcher = None
+
+    def start(self):
+        if self.watcher and self.watcher.is_alive() and not self.stop.is_set():
+            return
+        self.latest_request = None
+        self.stop = threading.Event()
+        self.watcher = threading.Thread(target=self._watch, args=(self.stop,),
+                                        daemon=True, name='depth-evidence-requests')
+        self.watcher.start()
+
+    def close(self):
+        self.stop.set()
+
+    def _watch(self, stop):
+        while not stop.is_set():
+            value = self._read_request()
+            if stop.is_set():
+                return
+            self.latest_request = value
+            stop.wait(.25)
+
+    def _read_request(self):
+        # Only the watcher touches the request file. Publish complete, immutable
+        # dictionaries; the frame thread alone owns request and queued.
+        try:
+            with (self.directory/'request.json').open('rb') as stream:
+                raw = stream.read(1025)
+            value = json.loads(raw) if len(raw) <= 1024 else None
+            if (not isinstance(value, dict) or set(value) != {'id','serial','frames'}
+                    or value['serial'] != self.serial or not isinstance(value['id'], str)
+                    or not re.fullmatch('[0-9a-f]{32}', value['id'])
+                    or type(value['frames']) is not int or not 1 <= value['frames'] <= 8):
+                value = None
+        except (OSError, ValueError):
+            value = None
+        return value
 
     def wanted(self):
-        try:
-            path = self.directory/'request.json'
-            if not path.is_file():
-                return False
-            if path.stat().st_size > 1024:
-                return False
-            value = json.loads(path.read_text())
-            if (set(value) != {'id','serial','frames'} or value['serial'] != self.serial
-                    or not isinstance(value['id'], str) or not re.fullmatch('[0-9a-f]{32}', value['id'])
-                    or type(value['frames']) is not int or not 1 <= value['frames'] <= 8):
-                return False
-            if self.request is None or self.request['id'] != value['id']:
-                self.request, self.queued = value, 0
-            return self.queued < self.request['frames'] and not self.queue.full()
-        except (OSError, ValueError, TypeError):
+        value = self.latest_request
+        if value is None:
             return False
+        if self.request is None or self.request['id'] != value['id']:
+            self.request, self.queued = value, 0
+        return self.queued < self.request['frames'] and not self.queue.full()
 
     def record(self, pair, aligned, frame, align):
         """Called only after wanted(); exceptions cannot interrupt acquisition."""
@@ -84,7 +113,7 @@ class DepthCapture:
                 limits='Native SDK depth is after sensor/firmware processing; no raw disparity or IR streams.')
             self.enqueue(arrays, metadata)
         except Exception as exc:
-            self._error(exc)
+            self.enqueue(None, dict(request=self.request, error=str(exc)))
             # Do not repeatedly copy a failing request at camera frame rate.
             if self.request:
                 self.queued = self.request['frames']
@@ -93,27 +122,30 @@ class DepthCapture:
         if self.thread is None:
             self.thread = threading.Thread(target=self._write, daemon=True, name='depth-evidence-writer')
             self.thread.start()
-        self.queue.put_nowait((arrays, metadata))
+        self.queue.put_nowait((self.request, arrays, metadata))
         self.queued += 1
 
-    def _error(self, error):
+    def _error(self, request, error):
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
             (self.directory/'error.json').write_text(json.dumps(
-                dict(request=self.request, error=str(error)), ensure_ascii=False))
+                dict(request=request, error=str(error)), ensure_ascii=False))
         except OSError:
             pass
 
     def _write(self):
         while True:
-            arrays, metadata = self.queue.get()
+            request, arrays, metadata = self.queue.get()
             try:
+                if arrays is None:
+                    self._error(metadata['request'], metadata['error'])
+                    continue
                 root = self.directory/metadata['request_id']/str(metadata['index'])
                 root.mkdir(parents=True, exist_ok=False)
                 np.savez_compressed(root/'stages.npz', **arrays)
                 # Written last: consumers accept only completed records.
                 (root/'metadata.json').write_text(json.dumps(metadata, ensure_ascii=False, indent=2))
             except Exception as exc:
-                self._error(exc)
+                self._error(request, exc)
             finally:
                 self.queue.task_done()

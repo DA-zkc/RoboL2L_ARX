@@ -22,8 +22,10 @@ temporary coding workspace containing `input.md`, the frozen observation images,
 `source.py`, and `notes.md`. Input includes the original task, CaP API contract,
 references, history and feedback. `read_file` returns an explicit continuation
 offset so long contexts can be read completely without silently cutting a line.
-Claude Code receives the complete frozen text and labeled JPEG images in its
-initial stream-json user message. It can revisit them with the same MCP tools.
+Both providers receive the complete frozen text and labeled JPEG images in the
+first request: Codex uses stdin plus native `--image` attachments; Claude Code
+uses a stream-json user message. They can revisit files with the same MCP tools.
+No task, reference, source or receipt is removed by this delivery change.
 
 The six base MCP tools are `list_files`, `read_file`, `read_image`, `write_file`,
 `validate_program`, and `submit_decision`. The agent can inspect the snapshot,
@@ -31,7 +33,7 @@ write/edit a complete program, see compilation/AST errors, repair it, and submit
 Validation uses the same CaP `_ProgramValidator` and Python compiler as the host.
 Only the current successfully validated source can be submitted as a program.
 New official CLI experiments use `player_prompt_v2`. During generation Codex
-reads the frozen text and images with MCP, then writes `source.py` and calls
+uses the supplied frozen text/images, then writes `source.py` and calls
 `submit_decision` once with PRE-A analysis and PRE-B predictions. The tool reads
 the current file, checks the CaP AST, compiles it and saves the decision with that
 source. The tool audit records its SHA-256. During review, POST accompanies the
@@ -58,6 +60,9 @@ Workspaces created by earlier controller versions keep their original tools.
 
 Plain final chat text is not an executable submission. A successful CLI terminal
 event and valid tool submission are both required.
+After a successful `submit_decision`, the MCP server asks Claude Code to end the
+turn locally and honor stop hooks. Claude Code can then emit its terminal result
+without another model request. A rejected submission leaves the turn open for repair.
 
 Compilation does **not** run the policy, simulate it, perform IK, or verify a
 physical result. There is no arbitrary shell, network, host-file tool or Runtime
@@ -73,8 +78,10 @@ by the experiment controller.
 
 Pause/cancel stops the CLI process group, including MCP children, before
 discarding its result. The request has the existing finite model timeout.
-HTTP failures are not automatically retried; the operator uses the original
-request retry flow. The request archive records the harness, tool names,
+The host does not automatically retry transport failures; the operator uses the
+original request retry flow. API profiles disable CLI request/stream retries;
+the built-in ChatGPT provider may use its own bounded connection retries, which
+are now observable when emitted by the CLI. The request archive records the harness, tool names,
 success/failure, draft hashes and terminal status. Raw CLI stderr/stdout, API
 keys and CLI configuration files are not copied into experiment archives.
 The archive records CLI exit code and host deadline markers for both providers,
@@ -153,3 +160,58 @@ keep their configured budgets; the API smoke test remains 30 seconds. The scoped
 budget is archived as `timeout_s` and restored before any later ordinary call.
 Provider errors may still arrive before the local deadline; this limit does not
 mask those errors or automatically retry a failed request.
+
+## Live progress and waiting
+
+The runner incrementally reads CLI stdout/stderr and MCP audit records while the
+process is alive. It uses independent positional reads of private regular files,
+so it neither consumes the child's stream nor blocks it on an undrained pipe.
+Only allowlisted event types, tool identities, numeric usage, timing and safe
+diagnostic codes are retained. Model reasoning, code arguments, raw provider
+errors and credentials are excluded. Timelines are bounded to 256 events.
+
+`experiment/state` exposes `model_progress_supported` and the current request's
+`model_progress`, bound to the experiment and request IDs. Small atomic snapshots
+are stored under `model-progress/<request-id>.json`; final telemetry is attached
+to `agent.progress` in the original request archive. Restarted or unrelated
+requests never reuse old progress. The UI shows elapsed time, the actual deadline,
+time since observed activity, latest tool, and emitted connection retries.
+After 30 seconds without new activity it reports an unknown wait, not proof of
+healthy reasoning or a deadlock. A successful submit is shown as waiting for
+CLI completion and final validation. Silence alone does not cancel or retry.
+
+Codex also exports transport **counters** to a token-protected, loopback-only
+OTLP collector for this process. `exec --json` omits stream deltas, while these
+official counters cover SSE and WebSocket frame kinds. Only fixed event names,
+counts and local receipt times are retained; metric resource attributes and
+payloads are discarded. The export interval is one second. An unchanged
+cumulative export does not count as activity. The UI distinguishes an active
+coding tool, a response already started by the model service, and CLI shutdown.
+If the backend buffers a whole function call, there may still be no intermediate
+frames: this is reported as waiting for subsequent model response data, not
+asserted to be healthy reasoning. Queueing, generation and transport latency
+inside the service cannot be separated by these counters.
+
+Each Codex worker sets `analytics.enabled=false` and disables remote OTEL logs
+and traces. It does not change the user's global CLI settings or model selection.
+Codex 0.171.0 otherwise flushes its product-analytics queue during normal shutdown
+(up to 25 seconds). The worker still waits for the real terminal event and exit
+code and validates the submitted source; it never treats submission alone as
+success or kills a successful process early. Local model-catalog refresh timeouts
+are labeled separately from generation-request failures.
+
+The 2026-12-04 same-input subscription check completed successfully in 183.7 s.
+The observed CLI shutdown tail dropped from 16.738 s to below 0.1 s (50 ms polling).
+An 82 s transport silence remained before the first full `write_file` call;
+that WebSocket response emitted no function-argument deltas. Thus the shutdown
+delay is repaired, but this is not evidence that remote generation is faster or
+that the historical 90.661 s can be reconstructed frame by frame. A local
+analytics-delay A/B independently reproduced 8.985 s versus 0.001 s shutdown tails.
+
+`read_file` accepts omitted/null optional range arguments as documented defaults;
+invalid ranges and paths still fail, with fixed error codes and bounded numeric
+range parameters in the audit. Codex completion validation scans beyond large
+tool results rather than losing the terminal event at a 16 MB prefix limit.
+The selected model/reasoning setting and ordinary/explicit-retry budgets remain
+unchanged. These changes remove input-fetch round trips and expose waits; they
+do not guarantee a maximum remote inference latency below the request deadline.

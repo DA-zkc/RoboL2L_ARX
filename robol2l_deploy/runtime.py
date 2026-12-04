@@ -66,6 +66,7 @@ class StationRuntime:
         self.paused = False; self.faulted = False; self.closed = False
         self._execution_abort = threading.Event()
         self._abort_generation = 0
+        self._experiment_end_abort = False
         self._cancel_lock = threading.Lock()
         self._emergency_stopped = False
         self.stop_receipt = None
@@ -237,15 +238,37 @@ class StationRuntime:
                 self._local.program = False
                 self._local.owner = False
 
-    def request_execution_abort(self):
+    def request_execution_abort(self, *, experiment_end=False):
         """Explicit experiment End, distinct from dispatch-boundary Pause."""
-        self._signal_abort()
+        self._signal_abort(experiment_end=experiment_end)
         self.event('operator_execution_abort_requested')
 
-    def _signal_abort(self):
+    def _signal_abort(self, *, experiment_end=False):
         with self._cancel_lock:
+            # Ending a run cannot supersede a previously latched independent stop.
+            self._experiment_end_abort = experiment_end and (
+                not self._execution_abort.is_set() or self._experiment_end_abort)
             self._execution_abort.set()
             self._abort_generation += 1
+
+    def begin_fixed_return(self, expected_generation):
+        """Called under the new job's exclusive lease, before motion authorization."""
+        from .reliability import cancelled
+        with self._cancel_lock:
+            if self.closed or self.faulted or self.paused or self.emergency_stopped or self.recovery_requires_inspection:
+                raise ValueError('station_faulted_or_paused')
+            if self._abort_generation != expected_generation:
+                raise cancelled('fixed_initial_pose_return')
+            if self._execution_abort.is_set():
+                if not self._experiment_end_abort or self.data_fault:
+                    raise cancelled('fixed_initial_pose_return')
+                self._execution_abort.clear()
+            self._experiment_end_abort = False
+
+    def _latch_device_abort(self):
+        with self._cancel_lock:
+            self._experiment_end_abort = False
+            self._execution_abort.set()
 
     def cancelled(self):
         callback = getattr(self._local, 'stop_requested', None)
@@ -284,7 +307,7 @@ class StationRuntime:
         if operation == 'get_observation' and not native:
             self.data_fault = dict(operation=operation, error=details, occurred_s=now)
         if native or getattr(self._local, 'program', False):
-            self._execution_abort.set()
+            self._latch_device_abort()
             self.allow_motion = False
             if self.physical_session: self.physical_session.active = False
             if getattr(self._local, 'program', False): self.paused = True
@@ -303,7 +326,7 @@ class StationRuntime:
                     if value.get('native_fault'):
                         self.faulted = True
                         self.allow_motion = False
-                        self._execution_abort.set()
+                        self._latch_device_abort()
                         if self.physical_session: self.physical_session.active = False
                     signature = json.dumps({s: [a.get('state'), a.get('fault'), a.get('offline')]
                                             for s,a in value.get('arms', {}).items()}, sort_keys=True)
@@ -698,7 +721,9 @@ class StationRuntime:
             try:error = self.adapter.check_gripper(position)
             except ApiError as error:return ExecutionResult(False,0,error=error)
             if error: return failure(ErrorCode.SAFETY_INTERLOCK, error)
-            return self._dispatch('set_gripper', lambda: self.adapter.set_gripper(position))
+            wait_options = ({'permitted': self._segment_permitted}
+                            if getattr(self.adapter, 'supports_gripper_wait_cancel', False) else {})
+            return self._dispatch('set_gripper', lambda: self.adapter.set_gripper(position, **wait_options))
 
     def open_gripper(self, *, arm='primary'):
         return self.set_gripper(1., arm=arm)
@@ -924,7 +949,7 @@ class StationRuntime:
 
     def close(self):
         self._health_stop.set()
-        self._execution_abort.set()
+        self._signal_abort()
         if self._health_thread: self._health_thread.join(2.5)
         self.paused=True
         with self._gate:

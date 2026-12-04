@@ -125,7 +125,7 @@ def cancellable_decision(model, messages, cancel):
         return value
 
 
-def record_model_call(folder, model, messages, *, phase, attempts, retry, cancel=None, timeout_s=None):
+def record_model_call(folder, model, messages, *, phase, attempts, retry, cancel=None, timeout_s=None, on_progress=None):
     request_id = uuid4().hex
     path = Path(folder) / 'model-requests' / (request_id + '.json')
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -155,6 +155,21 @@ def record_model_call(folder, model, messages, *, phase, attempts, retry, cancel
     if timeout_s is not None:
         record['timeout_s'] = timeout_s
     write_json(path, record)
+    previous_callback = getattr(model, 'progress_callback', None)
+    supports_progress = callable(getattr(model, 'publish_progress', None))
+    if supports_progress:
+        progress_path = Path(folder) / 'model-progress' / (request_id + '.json')
+        progress_path.parent.mkdir(parents=True, exist_ok=True)
+        def progress(value):
+            snapshot = dict(value, request_id=request_id, phase=phase,
+                            session_id=Path(folder).name, started_s=record['started_s'])
+            try:
+                write_json(progress_path, snapshot)
+            except OSError:
+                snapshot['archive_write_failed'] = True
+            if on_progress:
+                on_progress(snapshot)
+        model.progress_callback = progress
     try:
         missing = object()
         previous_timeout = getattr(model, 'timeout_s', missing)
@@ -163,6 +178,8 @@ def record_model_call(folder, model, messages, *, phase, attempts, retry, cancel
         try:
             value = model.decide(messages) if cancel is None else cancellable_decision(model, messages, cancel)
         finally:
+            if supports_progress:
+                model.progress_callback = previous_callback
             if timeout_s is not None:
                 if previous_timeout is missing:
                     del model.timeout_s

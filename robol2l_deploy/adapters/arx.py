@@ -1,6 +1,7 @@
 """Single-arm X5 (2023) station backed by the ARX5_beta Python SDK."""
 
 from contextlib import ExitStack
+from dataclasses import replace
 from functools import cached_property
 from math import ceil
 from pathlib import Path
@@ -94,6 +95,7 @@ class ARXDriver:
 
 
 class ARXStationAdapter:
+    supports_gripper_wait_cancel = True
     synthetic = False
     model_name = 'X5-2023'
     end_effector_link = 'link6'
@@ -315,7 +317,7 @@ class ARXStationAdapter:
         self._joints(state.joint_positions['primary'], measured=True)
         return None
 
-    def _command_with_feedback(self, arm, submit, *, channel='joints'):
+    def _command_with_feedback(self, arm, submit):
         from .arx_support import preserve_support
         self.last_support_receipt = None
         try:
@@ -325,10 +327,10 @@ class ARXStationAdapter:
             while True:
                 state = self.get_robot_state()
                 reference = native_query(arm, 'reference_status')
-                if channel == 'joints' and reference.get('reference_error'):
+                if reference.get('reference_error'):
                     raise ApiError(ErrorCode.CONTROLLER_FAILED, 'arx_native_trajectory_error',
                                    recoverable=False, details=reference['reference_error'])
-                if reference[channel + '_finished']:
+                if reference['joints_finished']:
                     return state, time.monotonic() - started
                 time.sleep(TIME_QUANTUM_S)
         except Exception:
@@ -370,23 +372,19 @@ class ARXStationAdapter:
         self.get_robot_state()
         return None
 
-    def set_gripper(self, position):
+    def set_gripper(self, position, *, permitted=lambda: True):
         if not self.driver.allow_motion or self.gripper is None:
             return failure(ErrorCode.SAFETY_INTERLOCK, 'arx_gripper_motion_unavailable')
         closed, opened = self.gripper
         target = closed + position * (opened - closed)
-        arm = self.driver.arm
-        state, elapsed = self._command_with_feedback(arm,
-            lambda: arm.set_gripper_pos(target, duration=None), channel='gripper')
-        if elapsed is None:
-            return failure(ErrorCode.CONTROLLER_FAILED, 'arx_gripper_target_rejected')
-        if state is None:
-            return ExecutionResult(False, 0, error=ApiError(ErrorCode.CONTROLLER_FAILED,
-                'arx_gripper_target_not_verified', recoverable=False),
-                diagnostics=dict(support=self.last_support_receipt))
-        return ExecutionResult(True, 1, diagnostics=dict(target_rad=target,
-            measured_rad=self.raw['gripper_rad'], elapsed_s=elapsed, target_reached=None,
-            physical_arrival_verified=False, completion='sdk_reference_finished'))
+        from .arx_gripper_feedback import move_grippers
+        result = move_grippers({'primary': self}, {'primary': target}, {'primary'} if position == 0 else set(),
+                               lambda: self.driver.allow_motion and permitted())
+        if result.ok:
+            row = result.diagnostics['grippers']['primary']
+            return replace(result, diagnostics=dict(result.diagnostics, **row,
+                           elapsed_s=row['feedback_s'] - row['submitted_s']))
+        return result
 
     def close(self):
         with ExitStack() as cleanup:

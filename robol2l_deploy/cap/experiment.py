@@ -3,6 +3,7 @@
 This is orchestration only. Every motion, including human-requested return, uses
 the installed Runtime and public API. Loading records never launches anything.
 """
+from contextlib import contextmanager
 import ast
 import copy
 import json
@@ -142,6 +143,9 @@ class ExperimentController(ExperimentReplay):
         from .initial_pose import FixedInitialPose
         self.fixed_initial_pose = FixedInitialPose(runtime, self.directory.parent / "fixed-initial-pose.json")
         self.lock = threading.RLock()
+        self._review_condition = threading.Condition(self.lock)
+        self._review_token = None
+        self._review_preparing = False
         self.thread = None
         self.replay = None
         self.stop = threading.Event()
@@ -149,6 +153,7 @@ class ExperimentController(ExperimentReplay):
         self.folder = None
         self._failed_model_call = None
         self._generation_resume = None
+        self._model_progress = None
         paths = list(self.directory.glob('*/experiment.json'))
         if paths:
             path = max(paths, key=lambda p: p.stat().st_mtime_ns)
@@ -226,6 +231,7 @@ class ExperimentController(ExperimentReplay):
                 result['fixed_initial_pose'] = None
                 result['fixed_initial_pose_error'] = str(error)
             result['busy'] = self.busy()
+            result['review_preparation_token'] = self.review_preparation_token()
             result['maximum_attempts'] = self.maximum_attempts
             result['motion_attempts_supported'] = self.is_arx
             result['new_experiment_attempt_policy'] = 'measured_motion_v1' if self.is_arx else 'legacy_executed_program'
@@ -238,6 +244,20 @@ class ExperimentController(ExperimentReplay):
             result['review_retry_supported'] = self._can_retry_review()
             result['model_retry_supported'] = self._can_retry_model()
             result['model_retry_timeout_s'] = MODEL_RETRY_TIMEOUT_S
+            result['model_progress_supported'] = True
+            progress = getattr(self, '_model_progress', None)
+            result['model_progress'] = copy.deepcopy(progress) if (
+                progress and progress.get('session_id') == result.get('session_id')
+                and result.get('status') in ('generating', 'reviewing')) else None
+            live = result['model_progress']
+            if live and live.get('status') == 'running' and isinstance(live.get('updated_s'), (int, float)):
+                age = max(0, time.time() - live['updated_s'])
+                live['snapshot_age_s'] = round(age, 3)
+                live['telemetry_stale'] = age > 5
+                live['elapsed_s'] = round(live['elapsed_s'] + age, 3)
+                live['quiet_s'] = round(live['quiet_s'] + age, 3)
+                live['remaining_s'] = round(max(0, live['timeout_s'] - live['elapsed_s']), 3)
+                live['waiting_unknown'] = live['quiet_s'] >= 30
             result['model_failure_blocks_reset'] = self._model_failure_blocks_reset()
             result['version_replay_supported'] = True
             result['operator_summary_supported'] = True
@@ -254,6 +274,7 @@ class ExperimentController(ExperimentReplay):
                     and not self.state.get('model_failure')
                     and self.state.get('gate', {}).get('phase') == 'review'
                     and self.state.get('versions') and self.state['versions'][-1]['status'] == 'finished'
+                    and not self.state['versions'][-1].get('review_prepared')
                     and not self.busy() and not self.runtime.closed and not self.runtime.faulted
                     and not self.runtime.paused)
 
@@ -383,7 +404,8 @@ class ExperimentController(ExperimentReplay):
         value['images'] = []
         for index, (camera, frame) in enumerate(observation.cameras.items()):
             filename = name + '-' + str(index) + '.jpg'
-            cv2.imwrite(str(self.folder / filename), cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2BGR))
+            if not cv2.imwrite(str(self.folder / filename), cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2BGR)):
+                raise OSError('experiment_snapshot_write_failed')
             value['images'].append(dict(camera=camera, file=filename))
         write_json(self.folder / (name + '.json'), value)
         return observation, value
@@ -693,8 +715,84 @@ class ExperimentController(ExperimentReplay):
             return review_request(request, context)
         return request, context
 
+    def review_preparation_token(self):
+        with self.lock:
+            if (not self._review_token or self._review_preparing or self.stop.is_set() or self.runtime.paused
+                    or self.runtime.closed or self.runtime.faulted or self.runtime.emergency_stopped
+                    or self.runtime.recovery_requires_inspection):
+                return None
+            return self._review_token
+
+    @contextmanager
+    def _review_window(self, phase):
+        # build_request has already frozen this model call's images and feedback.
+        if (phase != 'review' or not self.is_arx or not self.state.get('versions')
+                or not self.state['versions'][-1].get('after')):
+            yield
+            return
+        with self.lock:
+            self._review_token = uuid4().hex
+        try:
+            yield
+        finally:
+            with self._review_condition:
+                self._review_token = None
+                # Keep the model worker's busy guard and final revoke in order
+                # even if the verdict, a model error or cancellation arrives first.
+                self._review_condition.wait_for(lambda: not self._review_preparing)
+
+    def prepare_during_review(self, session_id, token, action, confirmed):
+        with self.lock:
+            self.check_session(session_id)
+            if (not token or token != self.review_preparation_token()
+                    or self.state['status'] != 'reviewing' or self.runtime.describe()['busy']):
+                raise ValueError('review_preparation_unavailable')
+            if confirmed is not True or action not in ('return', 'open_left', 'open_right'):
+                raise ValueError('invalid_review_preparation')
+            version = self.state['versions'][-1]
+            record = dict(kind='review_preparation', action=action, version=version['version'],
+                          time=time.time(), status='requested')
+            self.state['interventions'].append(record)
+            # A legacy interrupted-review retry would otherwise photograph the reset scene.
+            version['review_prepared'] = True
+            self.save()
+            self._review_preparing = True
+            self._review_token = uuid4().hex  # consume the displayed token
+        try:
+            if action == 'return':
+                receipt = self._return_arms()
+            else:
+                with self.runtime.program_lease(self.stop.is_set):
+                    try:
+                        self._authorize()
+                        tools = ProgramExecutor(self.runtime, self.context()).api.tools()
+                        result = tools['open_gripper'](arm=action.removeprefix('open_'))
+                        receipt = dict(result=compact(result), command_completed=result.ok)
+                    finally:
+                        self._revoke()
+            with self.lock:
+                record.update(status='finished', receipt=receipt)
+            return receipt
+        except Exception as error:
+            with self.lock:
+                record.update(status='error', error=type(error).__name__)
+            raise
+        finally:
+            with self._review_condition:
+                self._review_preparing = False
+                self._review_condition.notify_all()
+                self.save()
+
     def _decide(self, model, observation, phase, *, request=None, is_retry=False):
         from .request_evidence import ModelCallFailure
+        self._model_progress = None
+        progress_session = self.state['session_id']
+        def on_progress(value):
+            with self.lock:
+                if (self.state and self.state.get('session_id') == progress_session
+                        and value.get('session_id') == progress_session
+                        and self.state.get('status') in ('generating', 'reviewing')):
+                    self._model_progress = value
         original_retry = request is not None
         if request is None:
             request, _ = self.build_request(observation, phase)
@@ -727,9 +825,10 @@ class ExperimentController(ExperimentReplay):
         while self.is_arx or retry < 3:
             retry += 1
             try:
-                with self.runtime.operation('model_' + phase):
+                with self.runtime.operation('model_' + phase), self._review_window(phase):
                     value = decision(record_model_call(self.folder, model, request,
                         phase=phase, attempts=self.state['attempts'], retry=retry,
+                        on_progress=on_progress,
                         timeout_s=MODEL_RETRY_TIMEOUT_S if original_retry or is_retry else None,
                         cancel=lambda: self.stop.is_set() or self.runtime.closed or self.runtime.paused), extra=DECISION_FIELDS)
                 if value['kind'] == 'assist' and not self.is_arx:
@@ -1166,8 +1265,8 @@ class ExperimentController(ExperimentReplay):
         targets = self._reset_robot_state()['joint_positions']
         from .initial_pose import saved_gripper_targets
         grippers = saved_gripper_targets(self._reset_robot_state()) if self.is_arx else None
-        self._authorize()
         try:
+            self._authorize()
             tools = ProgramExecutor(self.runtime, self.context()).api.tools()
             with self.runtime.program_lease(self.stop.is_set):
                 self.check_session(self.state['session_id'], require_initial=not initializing)
@@ -1262,7 +1361,7 @@ class ExperimentController(ExperimentReplay):
             if self.replay is not None:
                 self.stop.set()
                 if getattr(self.runtime.adapter, 'supports_execution_abort', False):
-                    self.runtime.request_execution_abort()
+                    self.runtime.request_execution_abort(experiment_end=True)
                 return
             if self.state['status'] in TERMINAL: raise ValueError('experiment_finished')
             if self.busy():
@@ -1272,7 +1371,7 @@ class ExperimentController(ExperimentReplay):
                     self.state['interventions'].append(dict(time=time.time(), kind='human_requested_experiment_end'))
                     self.state['end_requested'] = True
                     self.stop.set()
-                    self.runtime.request_execution_abort()
+                    self.runtime.request_execution_abort(experiment_end=True)
                     self.save(reason='operator_end_requested_waiting_for_failure_receipt')
                 return
             self.state['interventions'].append(dict(time=time.time(), kind='human_ended_experiment'))

@@ -28,6 +28,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         server = self.server
+        if self.path.endswith('/codex/analytics-events/events'):
+            import time
+            server.analytics_calls = getattr(server, 'analytics_calls', 0) + 1
+            time.sleep(getattr(server, 'analytics_delay', 0))
+            data = b'{}'
+            self.send_response(200); self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+            return
+        if '/analytics/' in self.path:
+            # Codex may fetch turn costs independently of inference. Never let
+            # that bookkeeping request consume a scripted model response.
+            data = b'{}'
+            self.send_response(200); self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+            return
         if self.path.endswith('/count_tokens'):
             data = b'{"input_tokens": 100}'
             self.send_response(200); self.send_header('Content-Type', 'application/json')
@@ -61,6 +76,12 @@ class Handler(BaseHTTPRequestHandler):
                       dict(type='response.output_item.added', output_index=0, item=item),
                       dict(type='response.output_item.done', output_index=0, item=item),
                       dict(type='response.completed', response=response)]
+            if name and getattr(server, 'stream_arguments', False):
+                argument_text=json.dumps(arguments)
+                events[1]['item']=dict(item,arguments='')
+                events[2:2]=[dict(type='response.function_call_arguments.delta',item_id=item['id'],
+                                  output_index=0,delta=argument_text[i:i+10])
+                              for i in range(0,len(argument_text),10)]
         else:
             usage = dict(input_tokens=10, output_tokens=10)
             block = dict(type='tool_use', id=f'tool_{index}', name=name, input={}) if name else dict(type='text', text='')
@@ -74,11 +95,95 @@ class Handler(BaseHTTPRequestHandler):
                       dict(type='message_stop')]
         data = ''.join('event: ' + e['type'] + '\ndata: ' + json.dumps(e) + '\n\n' for e in events).encode()
         self.send_response(200); self.send_header('Content-Type', 'text/event-stream')
-        self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+        self.send_header('Content-Length', str(len(data))); self.end_headers()
+        if getattr(server,'stream_arguments',False):
+            import time
+            for part in data.split(b'\n\n'):
+                if part:
+                    self.wfile.write(part+b'\n\n')
+                    self.wfile.flush();time.sleep(.15)
+        else:
+            self.wfile.write(data)
 
 
 @unittest.skipUnless(os.environ.get('ROBOL2L_TEST_OFFICIAL_CLI') == '1', 'opt-in real CLI loopback fixture')
 class OfficialCLITests(unittest.TestCase):
+    def test_analytics_shutdown_wait_removed_without_early_exit(self):
+        import base64
+        import datetime
+        from unittest.mock import patch
+        results = []
+        for enabled in (True, False):
+            with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+                server.provider, server.requests, server.paths, server.tool_names = 'openai', [], [], set()
+                server.steps = [('submit_decision', dict(kind='finish', reason='fixture'))]
+                server.analytics_calls, server.analytics_delay = 0, 3
+                thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+                try:
+                    profile = dict(provider='openai', model='gpt-5.4', connection_mode='direct',
+                                   api_key='fixture-only', base_url=f'http://127.0.0.1:{server.server_port}/v1')
+                    model = OfficialCodingAgent(dict(provider='openai', reasoning='low', profiles={'openai':profile}))
+                    model.timeout_s = 30
+                    command, environment = model.command, model.environment
+                    def local_command(root, workspace, **kw):
+                        cmd = command(root, workspace, **kw)
+                        config = {'analytics.enabled':enabled,
+                                  'forced_login_method':'chatgpt',
+                                  'model_providers.robol2l_api.requires_openai_auth':True,
+                                  'chatgpt_base_url':f'http://127.0.0.1:{server.server_port}'}
+                        for key, value in config.items():
+                            cmd[-1:-1] = ['-c', key + '=' + json.dumps(value)]
+                        return cmd
+                    def local_environment(root):
+                        claims = {'email':'fixture@example.invalid','exp':4102444800,
+                                  'https://api.openai.com/auth':{'chatgpt_account_id':'fixture-account',
+                                  'chatgpt_plan_type':'plus','chatgpt_user_id':'fixture-user'}}
+                        token = 'eyJhbGciOiJub25lIn0.' + base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip('=') + '.fixture'
+                        auth = dict(auth_mode='chatgpt',tokens=dict(id_token=token,access_token=token,
+                                    refresh_token='fixture-refresh',account_id='fixture-account'),
+                                    last_refresh=datetime.datetime.now(datetime.timezone.utc).isoformat())
+                        (root/'cli-home/auth.json').write_text(json.dumps(auth))
+                        return environment(root)
+                    with patch.object(model, 'command', side_effect=local_command), patch.object(
+                            model, 'environment', side_effect=local_environment):
+                        self.assertEqual(model.decide([dict(role='user',content='Synthetic shutdown fixture')])['kind'],'finish')
+                    tail = model.agent_trace['progress']['after_turn_completed_s']
+                    results.append(dict(analytics_enabled=enabled, analytics_requests=server.analytics_calls,
+                                        shutdown_s=tail, exit_code=model.agent_trace['cli']['exit_code']))
+                    self.assertEqual(model.agent_trace['cli']['exit_code'],0)
+                    self.assertTrue(model.agent_trace['completion']['completed'])
+                finally:
+                    server.shutdown();thread.join(2)
+        print(json.dumps(dict(analytics_shutdown_comparison=results)))
+        self.assertGreater(results[0]['analytics_requests'],0)
+        self.assertGreater(results[0]['shutdown_s'],2)
+        self.assertEqual(results[1]['analytics_requests'],0)
+        self.assertLess(results[1]['shutdown_s'],1)
+
+    def test_transport_counters_show_hidden_argument_deltas(self):
+        with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
+            server.provider,server.requests,server.paths,server.tool_names='openai',[],[],set()
+            server.stream_arguments=True
+            server.steps=[('write_file',dict(path='source.py',content='result = 4')),
+                          ('validate_program',{}),('submit_decision',dict(kind='program',reason='fixture'))]
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            try:
+                profile=dict(provider='openai',model='gpt-5.4',connection_mode='direct',api_key='fixture-only',
+                             base_url=f'http://127.0.0.1:{server.server_port}/v1')
+                model=OfficialCodingAgent(dict(provider='openai',reasoning='low',profiles={'openai':profile}))
+                model.timeout_s=40;seen=[];model.progress_callback=seen.append
+                result=model.decide([dict(role='user',content='Synthetic offline transport fixture')])
+                self.assertEqual(result['source'],'result = 4')
+                p=model.agent_trace['progress']
+                self.assertGreater(p['transport']['received_batches'],0)
+                self.assertGreater(p['transport']['counts']['sse:response.function_call_arguments.delta'],0)
+                self.assertTrue(any(r.get('transport_phase')=='tool_arguments_streaming' for r in seen))
+                self.assertEqual(model.agent_trace['cli']['exit_code'],0)
+                self.assertLess(p['after_turn_completed_s'],5)
+                print(json.dumps(dict(transport=p['transport'],shutdown_s=p['after_turn_completed_s'])))
+            finally:
+                server.shutdown();thread.join(2)
+
     def test_quick_probe_uses_one_request_without_mcp(self):
         for provider in ('openai', 'claude'):
             for fail in (False, True):
@@ -134,6 +239,7 @@ class OfficialCLITests(unittest.TestCase):
                         self.assertEqual(value['source'], 'result = 2 + 2')
                         self.assertFalse(model.agent_trace['tools'][4]['ok'])  # invalid source
                         self.assertTrue(model.agent_trace['tools'][-1]['validated_with_pre_b'])
+                        self.assertEqual(len(server.requests), len(server.steps) + (0 if provider == 'claude' else 1))
                         self.assertNotIn('mcp__coding__validate_program', server.tool_names)
                         self.assertNotIn('mcp__coding__submit_pre_b', server.tool_names)
                         trace = model.agent_trace['tools']
@@ -147,10 +253,11 @@ class OfficialCLITests(unittest.TestCase):
                         value = model.decide([])
                         self.assertEqual(value['source'], '')
                         self.assertEqual(json.loads(value['post'])['target'], binding)
+                        self.assertEqual(len(server.requests), len(server.steps) + (0 if provider == 'claude' else 1))
                     return
                 ok = model.probe_coding_loop()
             self.assertTrue(ok)
-            self.assertEqual(len(server.requests), 7)
+            self.assertEqual(len(server.requests), 6 if provider == 'claude' else 7)
             calls = model.agent_trace['tools']
             self.assertEqual([c['tool'] for c in calls], [s[0] for s in STEPS])
             self.assertFalse(calls[2]['ok'])
@@ -185,8 +292,7 @@ class OfficialCLITests(unittest.TestCase):
                 server.provider, server.requests, server.paths, server.tool_names = provider, [], [], set()
                 fields = dict(kind='program', reason='fixture', pre_a='analysis', pre_b='prediction')
                 source = 'result = 4'
-                server.steps = ([('read_file', dict(path='input.md')),
-                                 ('read_image', dict(path='observation-1.jpg'))] if provider == 'openai' else [])
+                server.steps = []
                 server.steps.extend([('write_file', dict(path='source.py', content=source)),
                                      ('submit_decision', fields)])
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -201,9 +307,8 @@ class OfficialCLITests(unittest.TestCase):
                     self.assertEqual(model.decide([dict(role='user',content=content)]), dict(fields, source=source))
                     first = json.dumps(server.requests[0])
                     if provider == 'openai':
-                        self.assertNotIn(content[0]['text'], first)
-                        self.assertNotIn(image, first)
-                        self.assertIn(content[0]['text'], json.dumps(server.requests[1]))
+                        self.assertIn(content[0]['text'], first)
+                        self.assertIn('input_image', first)
                     else:
                         self.assertIn(content[0]['text'], first)
                         self.assertIn('image/jpeg', first)
@@ -211,6 +316,8 @@ class OfficialCLITests(unittest.TestCase):
                                      [name for name, _ in server.steps])
                     self.assertTrue(all(row['ok'] for row in model.agent_trace['tools']))
                     self.assertTrue(model.agent_trace['tools'][-1]['validated_with_pre_b'])
+                    self.assertEqual(len(server.requests), 2 if provider == 'claude' else 3)
+                    self.assertEqual(model.agent_trace['progress']['status'], 'submitted')
                 finally:
                     server.shutdown()
                     thread.join(2)

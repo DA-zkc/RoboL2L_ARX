@@ -119,7 +119,7 @@ class OwnerState:
         return dict(instance=self.instance, identity=self.identity, attached=self.token is not None,
                     authorized=self.authorized, stopped=self.stopped, closing=self.closing, last_hold=self.last_hold,
                     pid=os.getpid(), lifecycle='resident_arx_owner_v1', manual_positioning_version=1,
-                    native_query_version=2, client_liveness='kernel_process_exit',
+                    native_query_version=3, client_liveness='kernel_process_exit',
                     software_stop_version=1, emergency_stopped=self.emergency_stopped,
                     stop_receipt=self.stop_receipt, stop_generation=self.stop_generation,
                     health_version=1, current_hold_recovery_version=3,

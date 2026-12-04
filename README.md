@@ -2,7 +2,9 @@
 
 ARX X5 (2023) 双臂真机部署栈：CaP 程序生成与执行、唯一 Runtime、ARX SDK 适配器、常驻硬件 owner、三路 RGB-D、SAM3 客户端与推理服务，以及浏览器控制台。
 
-这是 ARX 工作站的独立源码快照，初始版本发布于 2026-11-24，最近同步于 2026-12-03。新实机实验按实际运动计入 **8 版（v00–v07）** 的额度，同一版可以保留多份程序。
+这是 ARX 工作站的独立源码快照，初始版本发布于 2026-11-24，最近同步于 2026-12-04。新实机实验按实际运动计入 **8 版（v00–v07）** 的额度，同一版可以保留多份程序。
+
+12 月 4 日更新了夹爪到位反馈、六轴轨迹同步、相机超时诊断和手动重跑。Codex 生成首请求即接收完整冻结文本与图像，控制台可区分工具执行、等待模型数据与 CLI 退出。
 
 ## 2026-12-03 架构更新：官方 coding agent 与 Player 实验协议
 
@@ -62,19 +64,13 @@ Codex plan 订阅模式也使用同一官方 coding agent，通过本机 ChatGPT
 ```bash
 git clone git@github.com:DA-zkc/RoboL2L_ARX.git
 cd RoboL2L_ARX
-python3.12 -m venv .venv
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -e '.[cap,arx]'
+bash scripts/setup-arx.sh
+bash scripts/start-studio.sh
 ```
 
-厂商 SDK 不重复分发。依据 [`config/arx-sdk-lock.json`](config/arx-sdk-lock.json) 安装到同级 `../ARX5_beta`，或设置 `ARX5_SDK_DIR`：
+Ubuntu 新机可先运行 `sudo apt install git python3.12-venv python3.12-dev build-essential linux-libc-dev libgl1 libglib2.0-0`，为相机依赖提供编译头文件和 OpenCV 系统库。安装脚本需要 Git、Python 3.12 和 `python3.12-venv`（或支持 `--python` 的 pip）。它会创建仓库内的虚拟环境，安装 ARX 控制台依赖，按 [SDK 锁定版本](config/arx-sdk-lock.json) 下载同级 `../ARX5_beta`，检查 SDK、相机模块及控制台入口。已有 SDK 可通过 `export ARX5_SDK_DIR=/absolute/path/to/ARX5_beta` 指定，启动时保留该变量。
 
-```bash
-git clone https://github.com/ARXroboticsX/ARX5_beta.git ../ARX5_beta
-git -C ../ARX5_beta checkout c0f612fe7c9565b0e8c85871d9cd897334b15d7b
-export ARX5_SDK_DIR="$(realpath ../ARX5_beta)"
-export PYTHONPATH="$ARX5_SDK_DIR${PYTHONPATH:+:$PYTHONPATH}"
-```
+打开 `http://127.0.0.1:8770/panel`，可先选择 Mock 检查界面。连接实机前完成下方设备配置。运行模型实验另需按 [coding agent 指南](docs/api-coding-agents.md) 安装并配置所选 CLI；使用 SAM3 时还需下方的感知环境和权重。
 
 依赖厂商库的系统安装请按该版本 SDK 文档执行。不要为了运行本项目盲目执行厂商全局免密 sudo 脚本。
 

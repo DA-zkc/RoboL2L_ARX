@@ -81,6 +81,8 @@ class OrbbecSource:
         pipe.enable_frame_sync()
         pipe.start(config)
         self.pipe = pipe
+        if self.depth_capture is not None:
+            self.depth_capture.start()
 
     def read(self):
         from ..reliability import camera_error
@@ -139,6 +141,8 @@ class OrbbecSource:
         self.stop_requested.set()
 
     def close(self):
+        if self.depth_capture is not None:
+            self.depth_capture.close()
         if self.pipe is not None:
             self.pipe.stop()
             self.pipe = None

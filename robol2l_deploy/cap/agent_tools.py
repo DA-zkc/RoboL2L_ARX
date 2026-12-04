@@ -38,9 +38,10 @@ def schema(properties=None, required=()):
 STRING = {'type': 'string'}
 TOOLS = [
     dict(name='list_files', description='List the frozen task/context, images and draft files.', inputSchema=schema()),
-    dict(name='read_file', description='Read a text file. Follow next_offset until null to read all context without truncation.',
-         inputSchema=schema(dict(path=STRING, offset={'type': 'integer', 'minimum': 0},
-                                 max_chars={'type': 'integer', 'minimum': 1, 'maximum': 12000}), ('path',))),
+    dict(name='read_file', description='Read a draft or recheck frozen text. Initial context is already supplied in the prompt. Use the exact listed filename. offset defaults to 0; max_chars defaults to 12000; null uses the default. Follow next_offset when more text is needed.',
+         inputSchema=schema(dict(path={'type': 'string', 'enum': ['input.md', *WRITABLE]},
+                                 offset={'type': ['integer', 'null'], 'minimum': 0},
+                                 max_chars={'type': ['integer', 'null'], 'minimum': 1, 'maximum': 12000}), ('path',))),
     dict(name='read_image', description='View an ORIGINAL frozen observation image. Does not capture new frames.',
          inputSchema=schema(dict(path=STRING), ('path',))),
     dict(name='write_file', description='Write source.py or notes.md. Writing code does not execute it.',
@@ -162,7 +163,11 @@ class CodingWorkspace:
         try:
             result = self._call(name, args, details)
         except (ValueError, SyntaxError, OSError, TypeError) as error:
-            self.audit(name, False, error_type=type(error).__name__)
+            if name == 'read_file':
+                # Only these fixed local codes and bounded numbers are archived.
+                code = str(error)
+                details['error_code'] = code if code in ('invalid_text_range', 'file_not_available') else 'read_file_failed'
+            self.audit(name, False, error_type=type(error).__name__, **details)
             # Tool errors are returned to the agent for correction, not treated
             # as transport retries. These errors concern only its own draft.
             return dict(content=[dict(type='text', text=str(error)[:1000])], isError=True)
@@ -179,9 +184,12 @@ class CodingWorkspace:
             (self.root / 'decision.json').unlink(missing_ok=True)
             result = self.stage.record(name, args, self.validated, (self.root / 'source.py').read_text())
         elif name == 'read_file':
+            details.update({key: args[key] for key in ('offset', 'max_chars')
+                            if type(args.get(key)) is int and abs(args[key]) <= 10**9})
             path = self.path(args['path'], self.manifest['text_files'] + list(WRITABLE))
             text = path.read_text()
-            offset, count = args.get('offset', 0), args.get('max_chars', 12000)
+            offset = 0 if args.get('offset') is None else args['offset']
+            count = 12000 if args.get('max_chars') is None else args['max_chars']
             if type(offset) is not int or type(count) is not int or offset < 0 or not 1 <= count <= 12000:
                 raise ValueError('invalid_text_range')
             end = min(offset + count, len(text))
@@ -293,6 +301,10 @@ def serve(root, *, claude=False):
             elif method == 'tools/call':
                 params = request['params']
                 result = workspace.call(params['name'], params.get('arguments', {}))
+                if claude and params['name'] == 'submit_decision' and not result.get('isError'):
+                    # The decision is saved and audited. Let Claude Code emit its
+                    # terminal result locally while honoring any required stop hooks.
+                    result['_meta'] = {'claude/endTurn': True, 'claude/endTurnHonorsStopHooks': True}
             else: raise ValueError('unsupported_method')
             response = dict(jsonrpc='2.0', id=request['id'], result=result)
         except Exception:

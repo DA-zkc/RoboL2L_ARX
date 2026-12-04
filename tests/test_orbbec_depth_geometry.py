@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 import tempfile
+import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -133,6 +135,7 @@ class NativeAlignTests(unittest.TestCase):
             capture=DepthCapture(directory,'fixture')
             capture.directory.mkdir()
             (capture.directory/'request.json').write_text(json.dumps(dict(id='a'*32,serial='fixture',frames=1)))
+            capture.latest_request = capture._read_request()
             self.assertTrue(capture.wanted())
             capture.record(self.pair,self.aligned,self.frame,self.align)
             capture.queue.join()
@@ -153,8 +156,31 @@ class NativeAlignTests(unittest.TestCase):
             capture=DepthCapture(directory,'fixture')
             capture.request=dict(id='b'*32,serial='fixture',frames=1)
             capture.record(None,self.aligned,self.frame,self.align)
+            capture.queue.join()
             self.assertEqual(capture.queued,1)
             self.assertTrue((capture.directory/'error.json').exists())
+
+    def test_blocked_trace_request_io_does_not_delay_frame(self):
+        with tempfile.TemporaryDirectory() as directory:
+            capture = DepthCapture(directory, 'fixture')
+            entered, release = threading.Event(), threading.Event()
+            def stalled_read():
+                entered.set()
+                release.wait(2)
+            with patch.object(capture, '_read_request', side_effect=stalled_read):
+                capture.start()
+                try:
+                    self.assertTrue(entered.wait(1))
+                    source = self.source_fixture()
+                    source.depth_capture = capture
+                    started = time.monotonic()
+                    self.assertEqual(source.read().metadata['frame_id'], 7)
+                    self.assertLess(time.monotonic()-started, .5)
+                    self.assertFalse(capture.wanted())
+                finally:
+                    capture.close()
+                    release.set()
+                    capture.watcher.join(1)
 
     def test_requests_are_bounded_and_cannot_choose_output_paths(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -165,6 +191,7 @@ class NativeAlignTests(unittest.TestCase):
                             dict(id='a'*32,serial='fixture',frames=True),
                             dict(id='a'*32,serial='fixture',frames=1,path='/tmp/elsewhere')):
                 (capture.directory/'request.json').write_text(json.dumps(request))
+                capture.latest_request = capture._read_request()
                 self.assertFalse(capture.wanted())
 
 

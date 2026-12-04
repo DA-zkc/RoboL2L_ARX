@@ -6,6 +6,9 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import json
+import multiprocessing
+import os
+import struct
 import threading
 import time
 import unittest
@@ -27,6 +30,16 @@ from test_arx_dual import fixture_station
 
 def wedged_camera(connection, stop, serial, trace_directory, budgets):
     while True: time.sleep(.02)
+
+
+def interrupted_camera(connection, stop, serial, trace_directory, budgets):
+    os.write(connection.fileno(), struct.pack('!i', 1000) + b'incomplete')
+    stop.wait(5)
+
+
+def recovered_camera(connection, stop, serial, trace_directory, budgets):
+    connection.send(('frame', 'new-worker-frame'))
+    stop.wait(5)
 
 
 class Source:
@@ -77,15 +90,95 @@ class ReliabilityTests(unittest.TestCase):
         self.assertFalse(owner.status()['available'])
         with self.assertRaisesRegex(ApiError,'camera_frame_timeout'): owner.latest(timeout=.02)
 
+    def test_partial_camera_messages_expire_and_are_discarded(self):
+        for partial, phase in [(b'\x00', 'header'), (struct.pack('!i', 100) + b'x', 'payload')]:
+            with self.subTest(phase=phase), TemporaryDirectory() as folder:
+                source = IsolatedCameraSource('fixture', budgets=replace(IOBudgets(), camera_frame_s=.08))
+                rx, tx = multiprocessing.Pipe(duplex=False)
+                with rx, tx:
+                    os.set_blocking(rx.fileno(), False)
+                    source.connection, source.stop = rx, threading.Event()
+                    source.process = SimpleNamespace(pid=os.getpid())
+                    source.first = False
+                    source.timeout_snapshot.directory = Path(folder)
+                    os.write(tx.fileno(), partial)
+                    before = time.monotonic()
+                    with self.assertRaisesRegex(ApiError, 'camera_frame_timeout') as caught:
+                        source.read()
+                    self.assertLess(time.monotonic()-before, .5)
+                    self.assertEqual(caught.exception.details['phase'], phase)
+                    tx.send(('frame', 'late'))
+                    with self.assertRaisesRegex(ApiError, 'camera_closed'):
+                        source.read()
+                    source.timeout_snapshot.thread.join(2)
+                    snap = json.loads((Path(folder)/'latest.json').read_text())
+                    self.assertEqual(snap['phase'], phase)
+                    self.assertTrue(snap['diskstats'])
+                    self.assertIn(str(os.getpid()), snap['thread_wait_channels'])
+
+    def test_large_camera_payload_and_cancel_mid_message(self):
+        source = IsolatedCameraSource('fixture')
+        rx, tx = multiprocessing.Pipe(duplex=False)
+        with rx, tx:
+            os.set_blocking(rx.fileno(), False)
+            source.connection, source.stop = rx, threading.Event()
+            rgb = np.arange(480*640*3, dtype=np.uint8).reshape(480,640,3)
+            frame = Frame(rgb, np.ones((480,640),np.float32), {'serial':'fixture'}, time.monotonic())
+            writer = threading.Thread(target=tx.send, args=(('frame', frame),))
+            writer.start()
+            got = source.read()
+            writer.join(1)
+            self.assertFalse(writer.is_alive())
+            np.testing.assert_array_equal(got.rgb, rgb)
+            np.testing.assert_array_equal(got.depth_m, frame.depth_m)
+            self.assertEqual(got.metadata, frame.metadata)
+            os.write(tx.fileno(), struct.pack('!i', 100) + b'x')
+            timer = threading.Timer(.02, source.request_stop)
+            timer.start()
+            before = time.monotonic()
+            try:
+                with self.assertRaisesRegex(ApiError, 'operation_cancelled'):
+                    source.read()
+                self.assertLess(time.monotonic()-before, .5)
+            finally:
+                timer.join()
+
     def test_native_camera_hang_is_killed_without_robot_restart(self):
         source=IsolatedCameraSource('fake',worker=wedged_camera,
             budgets=replace(IOBudgets(),camera_start_s=.05,camera_close_s=.05))
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        source.timeout_snapshot.directory = Path(folder.name)
         source.open()
         with self.assertRaisesRegex(ApiError,'camera_frame_timeout'): source.read()
+        source.timeout_snapshot.thread.join(2)
         started=time.monotonic(); source.close()
         self.assertLess(time.monotonic()-started,1.)
         self.assertIsNone(source.process)
         source.open(); source.close()  # Prior child is confirmed reaped.
+
+    def test_partial_worker_reconnect_only_returns_new_generation(self):
+        with TemporaryDirectory() as folder:
+            source = IsolatedCameraSource('fixture', worker=interrupted_camera,
+                budgets=replace(IOBudgets(), camera_start_s=2., camera_close_s=.2))
+            source.timeout_snapshot.directory = Path(folder)
+            source.open()
+            try:
+                with self.assertRaisesRegex(ApiError, 'camera_frame_timeout') as caught:
+                    source.read()
+                self.assertEqual(caught.exception.details['phase'], 'payload')
+                source.timeout_snapshot.thread.join(2)
+                with self.assertRaisesRegex(RuntimeError, 'camera_worker_not_reaped'):
+                    source.open()
+            finally:
+                source.close()
+            source.worker = recovered_camera
+            source.open()
+            try:
+                self.assertEqual(source.read(), 'new-worker-frame')
+                self.assertFalse(source.timeout_snapshot.reported)
+            finally:
+                source.close()
 
     def test_runtime_camera_failure_blocks_following_program_motion(self):
         runtime=self.runtime()

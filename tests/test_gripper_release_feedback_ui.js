@@ -21,13 +21,19 @@ function checkExperimentLock() {
  for(const status of ['feedback','reviewing','finalizing']) check({status,busy:true},true);
  check({status:'waiting_reset',busy:false},false);
  check(null,true);
+ ctx.snapshot={status:'reviewing',busy:true,session_id:'run',review_preparation_token:'one'};
+ vm.runInContext('setExperimentGripperLock(snapshot);updateHandControls()',ctx);
+ assert(buttons.every(button=>!button.disabled));
+ assert.equal(ctx.handSlider.disabled,true);
+ check(null,true);
 }
-async function check(value, takeover=false) {
+async function check(value, takeover=false, reviewPreparation=null) {
  const feedback={};let handler;
  const button={disabled:false,dataset:{releaseArm:'right'},addEventListener:(_,fn)=>handler=fn};
- const ctx=vm.createContext({document:{querySelectorAll:()=>[button]},$:()=>feedback,handBusy:false,
+ const ctx=vm.createContext({document:{querySelectorAll:()=>[button]},$:()=>feedback,handBusy:false,reviewPreparation,
   state:{capabilities:{software_stop:{latched:takeover,manual_override:{version:1}}}},
   window:{robotManualOverride:async(action,side)=>feedback.manual={action,side}},
+  request:async(route,body)=>{feedback.request={route,...body};return {result:value};},
   updateControls(){},clearArmPlans(){},call:async()=>({value}),renderError:(node,err)=>node.error=err.message,errorText:e=>e.message});
  vm.runInContext(snippet,ctx);await handler();return feedback;
 }
@@ -38,6 +44,10 @@ async function check(value, takeover=false) {
  assert.match(ok.textContent,/请检查实际开度/);assert(!ok.textContent.includes('已到开位'));
  const failed=await check({ok:false,diagnostics:{grippers:{right:{measured_rad:4.7}}}});assert(failed.error);
  const missing=await check({ok:true});assert(missing.error);
- const manual=await check(null,true);assert.deepEqual(manual.manual,{action:'open_gripper',side:'right'});
+ const manual=await check(null,true);
+ assert.deepEqual(manual.manual,{action:'open_gripper',side:'right'});
+ const reviewed=await check({ok:true,diagnostics:{grippers:{right:{measured_rad:4}}}},false,{session_id:'run',token:'frozen'});
+ assert.deepEqual(reviewed.request,{route:'experiment/review-preparation',action:'open_right',session_id:'run',token:'frozen',confirmed:true});
+ assert.match(reviewed.textContent,/请检查实际开度/);
  console.log('Gripper release feedback: accepted direct target, failed request and missing feedback passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

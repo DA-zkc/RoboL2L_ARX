@@ -30,30 +30,76 @@ class NativeReferenceErrorTests(unittest.TestCase):
         self.assertTrue(receipt['joints_finished'])
         self.assertFalse(receipt['physical_arrival_verified'])
 
-    def test_swallowed_native_update_error_is_reported_without_changing_sdk_behavior(self):
+    def test_step_two_failure_recovers_on_controller_ticks_with_same_limits(self):
         from bimanual.core.otg import OnlineTrajectory
-        case = json.loads((Path(__file__).parent/'fixtures/arx-native-update-error.json').read_text())
-        otg = OnlineTrajectory(6, case['dt'], np.array(case['max_velocity']),
-                               np.array(case['max_acceleration']), np.array(case['max_jerk']))
-        otg.reset(np.array(case['current_position']))
-        otg._inp.current_velocity = case['current_velocity']
-        otg._inp.current_acceleration = case['current_acceleration']
-        target = np.array(case['target_position'])
-        ctrl = SimpleNamespace(_cmd_lock=RLock(), otg=otg, _q_target=target, _grip_traj=None)
-        arm = SimpleNamespace(_ctrl=ctrl)
-        before = otg.position.copy()
-        self.assertIsNone(query(arm, 'reference_status')['reference_error'])
-        # Native SDK catches RuckigError and returns its previous reference.
-        result = otg.step(target, min_duration=case['minimum_duration'])
-        np.testing.assert_array_equal(result, before)
-        receipt = query(arm, 'reference_status')
-        self.assertFalse(receipt['joints_finished'])
-        self.assertEqual(receipt['reference_error']['type'], 'RuckigError')
-        self.assertIn('[ruckig]', receipt['reference_error']['message'])
-        self.assertFalse(receipt['physical_arrival_verified'])
-        # A replacement target cannot inherit the previous target's failure.
-        ctrl._q_target = before.copy()
-        self.assertIsNone(query(arm, 'reference_status')['reference_error'])
+        from ruckig import DurationDiscretization, RuckigError
+        for fixture in ('arx-v00-sync-boundary.json', 'arx-native-update-error.json'):
+            with self.subTest(fixture=fixture):
+                case = json.loads((Path(__file__).parent/'fixtures'/fixture).read_text())
+                otg = OnlineTrajectory(6, case['dt'], np.array(case['max_velocity']),
+                                       np.array(case['max_acceleration']), np.array(case['max_jerk']))
+                otg.reset(np.array(case['current_position']))
+                inp = otg._inp
+                inp.current_velocity = case['current_velocity']
+                inp.current_acceleration = case['current_acceleration']
+                inp.target_position = case['target_position']
+                inp.minimum_duration = case['minimum_duration']
+                from ruckig import OutputParameter
+                out = OutputParameter(6)
+                with self.assertRaisesRegex(RuckigError, 'error in step 2'):
+                    otg._otg.update(inp, out)
+                arm = SimpleNamespace(_ctrl=SimpleNamespace(_cmd_lock=RLock(), otg=otg,
+                    _q_target=np.array(case['target_position']), _grip_traj=None))
+                query(arm, 'reference_status')
+                for _ in range(1000):
+                    result = otg._otg.update(inp, out)
+                    self.assertEqual(inp.duration_discretization, DurationDiscretization.Continuous)
+                    out.pass_to_input(inp)
+                    if int(result) == 1:
+                        break
+                self.assertEqual(int(result), 1)
+                np.testing.assert_allclose(out.new_position, case['target_position'], atol=1e-9)
+                for limit in ('max_velocity', 'max_acceleration', 'max_jerk'):
+                    self.assertEqual(getattr(inp, limit), case[limit])
+                receipt = query(arm, 'reference_status')
+                self.assertIsNone(receipt['reference_error'])
+                recovery = receipt['sync_recovery']
+                self.assertIn('error in step 2', recovery['original_error'])
+                self.assertAlmostEqual(recovery['duration_s'] / case['dt'],
+                                       round(recovery['duration_s'] / case['dt']))
+                if fixture.startswith('arx-v00'):
+                    self.assertAlmostEqual(recovery['duration_s'], .050)
+
+    def test_grid_failure_remains_visible_and_restores_mode(self):
+        from ruckig import DurationDiscretization, RuckigError
+        modes = []
+        class Engine:
+            delta_time = .002
+            def update(self, input, output):
+                modes.append(input.duration_discretization)
+                if len(modes) == 1:
+                    raise RuckigError('[ruckig] error in step 2 in dof: 2')
+                raise RuckigError('infeasible grid fixture')
+        inp = SimpleNamespace(target_position=[0.]*6,
+                              duration_discretization=DurationDiscretization.Continuous)
+        monitor = ReferenceUpdateMonitor(Engine())
+        with self.assertRaisesRegex(RuckigError, 'infeasible grid'):
+            monitor.update(inp, None)
+        self.assertEqual(modes, [DurationDiscretization.Continuous, DurationDiscretization.Discrete])
+        self.assertEqual(inp.duration_discretization, DurationDiscretization.Continuous)
+        self.assertIn('infeasible grid', monitor.error['message'])
+        self.assertFalse(monitor.last_sync_recovery['applied'])
+
+    def test_native_gripper_query_reads_motor_time_and_rejects_fault(self):
+        fb = SimpleNamespace(error=0, ts=42.)
+        arm = SimpleNamespace(_ctrl=SimpleNamespace(gripper=SimpleNamespace(feedback=fb)),
+                              get_status=lambda: {'mode':'JOINT'}, get_gripper_pos=lambda: .4,
+                              get_gripper_vel=lambda: -.17)
+        self.assertEqual(query(arm, 'gripper_feedback'),
+                         dict(feedback_s=42., angle_rad=.4, velocity_rad_s=-.17))
+        fb.error = 1
+        with self.assertRaisesRegex(ValueError, 'not_ready'):
+            query(arm, 'gripper_feedback')
 
     def test_monitor_preserves_result_exception_and_arguments(self):
         class Engine:

@@ -43,6 +43,10 @@ class FakeArm:
         return 0.
 
     def native_query(self, name, **arguments):
+        if name == 'gripper_feedback':
+            import time
+            return dict(feedback_s=getattr(self, 'feedback_clock', time.time)(), angle_rad=self.gripper,
+                        velocity_rad_s=self.get_gripper_vel())
         if name == 'reference_status':
             return dict(joints_finished=True, gripper_finished=True,
                         source='synthetic_native_reference', physical_arrival_verified=False)
@@ -189,8 +193,7 @@ class ARXAdapterTests(unittest.TestCase):
     def test_gripper_calibration_can_reverse_encoder_direction(self):
         adapter = self.make_adapter(gripper={'closed_rad': 4., 'open_rad': 1.})
         self.addCleanup(adapter.close)
-        with self.fast_feedback(2.):
-            self.assertTrue(adapter.set_gripper(.25).ok)
+        self.assertTrue(adapter.set_gripper(.25).ok)
         self.assertEqual(self.arm.commands, [('gripper', 3.25, None)])
         self.assertAlmostEqual(adapter.get_robot_state().gripper_positions['primary'], .25)
 

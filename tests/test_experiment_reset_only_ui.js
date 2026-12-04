@@ -36,5 +36,13 @@ vm.runInContext(source.slice(source.indexOf('  function renderResetOnlyControls(
  context.experiment.interventions.push({kind:'arm_return_result',command_completed:false});context.renderResetOnlyControls();
  assert.match($('exp-return-only-result').textContent,/incomplete/);
  context.resetOnlyRequest={sessionId:'previous',receiptCount:0};context.renderResetOnlyControls();assert.equal(context.resetOnlyRequest,null);
+ context.experiment.status='reviewing';context.experiment.busy=true;context.renderResetOnlyControls();
+ assert.equal($('exp-return-only').disabled,true);
+ context.experiment.review_preparation_token='frozen';context.renderResetOnlyControls();
+ assert.equal($('exp-return-only').disabled,false);
+ const reviewClick=click();assert.equal(calls.at(-1).route,'experiment/review-preparation');
+ assert.equal(calls.at(-1).body.token,'frozen');assert.equal(calls.at(-1).body.action,'return');
+ done({command_completed:true});await reviewClick;
+ assert.match($('exp-return-only-result').textContent,/Reset command completed/);
  console.log('Reset-only UI: exact endpoint, no continuation, duplicate prevention, receipt feedback, busy/drag/stale/initial/stage checks passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

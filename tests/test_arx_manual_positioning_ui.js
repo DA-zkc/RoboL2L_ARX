@@ -80,6 +80,13 @@ async function fixture(backend = 'arx_x5_2023_dual') {
   await active.panels[0].querySelector('[data-auto-reset]').onclick();
   assert.match(active.posts.at(-1).url, /experiment\/return$/);
   assert.deepEqual(active.posts.at(-1).body,{session_id:'run',confirmed:true});
+  active.setState({teach:{phase:'idle',active:false},blocked_reason:'experiment_busy',
+    reset:{kind:'experiment',available:false,busy:true,session_id:'run',review_preparation_token:'frozen'}});
+  await active.timers[0]();
+  assert.equal(active.panels[0].querySelector('[data-start]').disabled,true);
+  await active.panels[0].querySelector('[data-auto-reset]').onclick();
+  assert.match(active.posts.at(-1).url, /experiment\/review-preparation$/);
+  assert.deepEqual(active.posts.at(-1).body,{session_id:'run',token:'frozen',action:'return',confirmed:true});
   active.setState({teach:{phase:'drag',active:true},reset:{kind:'fixed',available:true}});
   await active.timers[0]();
   assert.equal(active.panels[0].querySelector('[data-auto-reset]').disabled,true);

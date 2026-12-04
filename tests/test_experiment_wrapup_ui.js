@@ -22,7 +22,8 @@ include('  const PROLOGUE', '  const make');
 include('  const STAGE', '  /* ------------------------------------------------------------------ readouts */');
 include('  const VERDICTS', '  const RECORDS');
 include('  function renderVersions()', '  const FIELDS');
-include('  function render() {', '  let fixedReturnJob');
+const progressStart = source.indexOf('  function modelProgressText()');
+vm.runInContext(source.slice(progressStart, source.indexOf('  let fixedReturnJob', progressStart)), ctx);
 for (const step of vm.runInContext('FLOW_STAGES',ctx)) groups[step.id]=node();
 const original={session_id:'old',status:'completed',maximum_attempts:8,attempts:6,
   operator_summary:'',operator_summary_updated_s:123,reason:'Old completion',error_category:'model_configuration',
@@ -62,4 +63,9 @@ ctx.renderFlow();assert(timers.length>0);
 ctx.experiment.operator_summary_updated_s=123;
 timers.shift()();
 assert(groups.setup.classes.has('is-active'),'pending animation cannot revive old steps');
+ctx.experiment={session_id:'new',status:'generating',steps:[],versions:[],model_progress_supported:true,
+ model_progress:{session_id:'new',status:'running',elapsed_s:180,timeout_s:300,quiet_s:150,waiting_unknown:true}};
+ctx.render();
+assert.match($('exp-now-detail').textContent,/已用 180 秒/);
+assert.match($('exp-now-detail').textContent,/无法区分/);
 console.log('Wrap-up UI: pipeline, progress, versions, polling, pending animation, replay and archive preservation passed');

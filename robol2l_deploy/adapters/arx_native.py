@@ -7,18 +7,16 @@ import time
 import numpy as np
 
 
-QUERIES = {'plan_duration', 'reference_status', 'joint_path'}
+QUERIES = {'plan_duration', 'reference_status', 'joint_path', 'gripper_feedback'}
 
 
 class ReferenceUpdateMonitor:
-    """Observe native errors that OnlineTrajectory.step catches internally.
-
-    Delegate unchanged input, output, result and exception to the installed
-    Ruckig object. No retry, time limit, tolerance or trajectory modification.
-    """
+    """Retry only a continuous step-2 synchronization failure on the native cycle grid."""
     def __init__(self, engine):
         self.engine = engine
         self.error = None
+        self.grid_target = None
+        self.last_sync_recovery = None
 
     def __getattr__(self, name):
         return getattr(self.engine, name)
@@ -29,8 +27,31 @@ class ReferenceUpdateMonitor:
                           native_input=str(input), **error)
 
     def update(self, input, output):
+        target = input.target_position
+        if self.last_sync_recovery and self.last_sync_recovery['target_position'] != target:
+            self.last_sync_recovery = None
+        if self.grid_target is not None and self.grid_target != target:
+            self.grid_target = None
         try:
-            result = self.engine.update(input, output)
+            if self.grid_target is not None:
+                result = self._grid_update(input, output)
+            else:
+                try:
+                    result = self.engine.update(input, output)
+                except Exception as first:
+                    if not str(first).lstrip().startswith('[ruckig] error in step 2 in dof:'):
+                        raise
+                    from ruckig import DurationDiscretization, RuckigError
+                    if not isinstance(first, RuckigError) or input.duration_discretization != DurationDiscretization.Continuous:
+                        raise
+                    self.last_sync_recovery = dict(target_position=list(target), observed_s=time.time(),
+                        original_error=str(first).strip().splitlines()[0], cycle_s=self.engine.delta_time, applied=False)
+                    result = self._grid_update(input, output)
+                    if int(result) >= 0:
+                        self.grid_target = list(target)
+                        self.last_sync_recovery.update(applied=True, duration_s=output.trajectory.duration)
+            if int(result) == 1:  # Ruckig Finished
+                self.grid_target = None
         except Exception as exc:
             self._record(input, type=type(exc).__name__, message=str(exc))
             raise
@@ -39,6 +60,15 @@ class ReferenceUpdateMonitor:
         else:
             self.error = None
         return result
+
+    def _grid_update(self, input, output):
+        from ruckig import DurationDiscretization
+        original = input.duration_discretization
+        try:
+            input.duration_discretization = DurationDiscretization.Discrete
+            return self.engine.update(input, output)
+        finally:
+            input.duration_discretization = original
 
 
 def monitor_reference(controller):
@@ -56,6 +86,15 @@ def query(arm, name, **arguments):
     if remote is not None:
         return remote(name, **arguments)
     controller = arm._ctrl
+    if name == 'gripper_feedback':
+        feedback = controller.gripper.feedback
+        stamp = float(feedback.ts)
+        status = arm.get_status()
+        if (feedback.error or status.get('mode') != 'JOINT' or status.get('fault')
+                or status.get('offline') or status.get('gripper_offline') or status.get('overlimit')):
+            raise ValueError('arx_gripper_or_arm_not_ready')
+        return dict(feedback_s=stamp, angle_rad=float(arm.get_gripper_pos()),
+                    velocity_rad_s=float(arm.get_gripper_vel()))
     with controller._cmd_lock:
         monitor = monitor_reference(controller)
         if name == 'joint_path':
@@ -75,5 +114,7 @@ def query(arm, name, **arguments):
         return dict(joints_finished=bool(controller.otg.at_target(controller._q_target)),
                     gripper_finished=controller._grip_traj is None,
                     reference_error=error,
-                    reference_error_monitor_version=1,
+                    reference_error_monitor_version=2,
+                    sync_recovery=monitor.last_sync_recovery if monitor.last_sync_recovery and
+                    np.array_equal(monitor.last_sync_recovery['target_position'], controller._q_target) else None,
                     source='installed_arx_sdk_reference', physical_arrival_verified=False)

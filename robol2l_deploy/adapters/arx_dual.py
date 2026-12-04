@@ -199,7 +199,7 @@ class DualARXStation:
                     gripper_closed_validation=self.commissioning.get('gripper_validation', {}).get('sides', {}),
                     collision_available=not self.collision.missing, collision_missing=self.collision.missing,
                     contact_grasp=False,
-                    gripper_description='Normalized opening 0=close attempt, 1=open; native reference completion with measured encoder feedback; physical arrival and object possession are not inferred',
+                    gripper_description='Normalized opening 0=close attempt, 1=open; waits for a stable measured encoder opening; a short close can indicate an object or an obstruction',
                     observation_mode='calibrated_rgbd' if self.extrinsics else 'joint_feedback',
                     shared_base_calibrated=bool(self.extrinsics) or len(self.collision.base) == 2,
                     motion_speed=self.arms['left'].describe()['motion_speed'])
@@ -603,18 +603,20 @@ class DualARXStation:
     def calibration_increment(self, side, target, parked, before):
         if not self.allow_motion:
             raise ValueError("arx_motion_disabled")
-        unit = self.arms[side]
-        arm = unit.driver.arm
-        state, elapsed = unit._command_with_feedback(arm, lambda: arm.set_gripper_pos(target, duration=None), channel='gripper')
-        if state is None:
-            raise RuntimeError('gripper_command_rejected')
+        from .arx_gripper_feedback import move_grippers
+        result = move_grippers(self.arms, {side: target}, set(), lambda: self.allow_motion, clock=time)
+        if not result.ok:
+            if result.error.code == ErrorCode.TIMEOUT:
+                from ..runtime import OutcomeUnknown
+                raise OutcomeUnknown('gripper_calibration_increment_unverified', diagnostics=dict(
+                    result.diagnostics, cause_message='gripper_calibration_increment_unverified'))
+            return result
         self.get_robot_state()
         after = {name: item.raw['gripper_rad'] for name, item in self.arms.items()}
-        return ExecutionResult(True, 1, diagnostics=dict(side=side, target_rad=target,
-            measured_rad=after[side], before_rad=before, after_rad=after, elapsed_s=elapsed,
-            physical_arrival_verified=False, completion='sdk_reference_finished',
+        row = result.diagnostics['grippers'][side]
+        return replace(result, diagnostics=dict(row, side=side, before_rad=before, after_rad=after,
+            elapsed_s=row['feedback_s']-row['submitted_s'],
             empty_closed_verified=target <= EMPTY_CLOSED_MAX_RAD and 0 <= after[side] <= EMPTY_CLOSED_MAX_RAD))
-
 
     def check_hands(self, commands):
         for side, value in commands.items():
@@ -626,59 +628,13 @@ class DualARXStation:
 
     def move_hands(self, commands, permitted, *, abort_requested=lambda: False):
         self.check_hands(commands)
-        receipts = {side: dict(dispatch='not_sent') for side in commands}
-        phase = 'submission'
-        failed_sides = []
-        try:
-            if not self.allow_motion or not permitted():
-                return failure(ErrorCode.CANCELLED, 'paused_before_gripper_dispatch')
-            for side, value in commands.items():
-                failed_sides = [side]
-                unit = self.arms[side]
-                closed, opened = unit.gripper
-                target = closed + value * (opened - closed)
-                row = receipts[side]
-                row.update(target_rad=target, initial_rad=unit.raw['gripper_rad'], dispatch='unknown',
-                           grasp_verified=False, contact_detected=None)
-                if not unit.driver.arm.set_gripper_pos(target, duration=None):
-                    row['dispatch'] = 'rejected'
-                    raise RuntimeError(f'{side}: gripper_target_rejected')
-                row['dispatch'] = 'accepted'
-            phase = 'feedback'
-            while True:
-                if abort_requested():
-                    raise ApiError(ErrorCode.CANCELLED, 'operator_ended_active_execution', recoverable=False,
-                                   details={'operator_requested': True, 'completion_verified': False})
-                pending = []
-                for side, row in receipts.items():
-                    failed_sides = [side]
-                    unit = self.arms[side]
-                    unit.get_robot_state()
-                    velocity = float(unit.driver.arm.get_gripper_vel())
-                    if not np.isfinite(velocity):
-                        raise ValueError(f'{side}: invalid_arx_gripper_velocity')
-                    row.update(measured_rad=unit.raw['gripper_rad'],
-                               error_rad=abs(unit.raw['gripper_rad']-row['target_rad']),
-                               measured_velocity_rad_s=velocity,
-                               target_reached=None, physical_arrival_verified=False,
-                               completion='sdk_reference_finished', grasp_verified=False)
-                    if commands[side] == 0:
-                        row.update(closing_travel_rad=row['initial_rad']-row['measured_rad'],
-                                   empty_closed_verified=0 <= row['measured_rad'] <= EMPTY_CLOSED_MAX_RAD)
-                    if not native_query(unit.driver.arm, 'reference_status')['gripper_finished']:
-                        pending.append(side)
-                        row['completion'] = 'pending'
-                if not pending:
-                    break
-                time.sleep(TIME_QUANTUM_S)
-        except Exception as exc:
-            for side, unit in self.arms.items():
-                receipts.setdefault(side, {})['support'] = preserve_support(unit, cancel_motion=False)
-            return ExecutionResult(False, 0, error=exc if isinstance(exc, ApiError) else
-                                   ApiError(ErrorCode.CONTROLLER_FAILED, str(exc), recoverable=False),
-                                   diagnostics=dict(grippers=receipts, phase=phase, failed_arms=failed_sides,
-                                                    outcome='unverified', steps_count_known=False))
-        return ExecutionResult(True, 1, diagnostics=dict(grippers=receipts))
+        from .arx_gripper_feedback import move_grippers
+        targets = {}
+        for side, value in commands.items():
+            closed, opened = self.arms[side].gripper
+            targets[side] = closed + value * (opened - closed)
+        return move_grippers(self.arms, targets, {s for s, v in commands.items() if v == 0},
+                             lambda: self.allow_motion and permitted() and not abort_requested(), clock=time)
 
     def verify_goal(self, execution, targets, tolerance):
         checks, errors = {}, {}

@@ -21,6 +21,8 @@ from .agent_tools import FIELDS, coding_toolset, validate_source
 from . import player_pre
 from .codex_model import DISABLED_FEATURES
 from .experiment_models import ModelConfigurationError, request_timeout, validate_api_key
+from .agent_progress import AgentProgress
+from .agent_transport import TransportObserver
 
 AGENT_ERRORS = frozenset({
     'agent_codex_not_installed', 'agent_claude_not_installed', 'agent_cli_unavailable',
@@ -168,6 +170,27 @@ def claude_output(stream, details):
     return '\n'.join(rows)
 
 
+def codex_output(stream):
+    """Retain terminal/error events beyond large tool output, without image payloads.
+
+    This is transient validation input, not an archive. Error text is classified
+    before persistence; agent text is needed only for the lightweight API probe.
+    """
+    rows = []
+    for line in stream:
+        try:
+            event = json.loads(line)
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if not isinstance(event, dict):
+            continue
+        item = event.get('item')
+        if isinstance(item, dict):
+            event['item'] = {k: item[k] for k in ('type', 'server', 'tool', 'message', 'text') if k in item}
+        rows.append(json.dumps(event))
+    return '\n'.join(rows)
+
+
 class OfficialCodingAgent:
     label = 'official_api_coding_agent'
     chatgpt_login = False
@@ -270,6 +293,11 @@ class OfficialCodingAgent:
         if self.provider == 'openai':
             config = {
                 'approval_policy': 'never', 'web_search': 'disabled', 'project_doc_max_bytes': 0,
+                # Exec defaults analytics on and waits for its remote flush at
+                # shutdown. This worker needs no product analytics. Local safe
+                # transport counters are configured separately for this call.
+                'analytics.enabled': False, 'otel.exporter': 'none',
+                'otel.trace_exporter': 'none', 'otel.log_user_prompt': False,
                 'model_provider': 'robol2l_api', 'model_reasoning_effort': 'low' if smoke_test else self.reasoning,
                 'model_providers.robol2l_api.name': 'RoboL2L API',
                 'model_providers.robol2l_api.base_url': self.base_url,
@@ -304,7 +332,7 @@ class OfficialCodingAgent:
             for feature in (*DISABLED_FEATURES, 'unified_exec', 'view_image', 'skill_search',
                             'sleep_tool', 'request_permissions_tool', 'unbounded_connection_retries'):
                 cmd.extend(['--disable', feature])
-            if self.direct_review and not smoke_test:
+            if not smoke_test:
                 for name in json.loads((workspace / 'manifest.json').read_text())['images']:
                     cmd.extend(['--image', str(workspace / name)])
             return cmd + ['-']
@@ -332,7 +360,7 @@ class OfficialCodingAgent:
             root = Path(tmp)
             workspace = self.prepare(root, messages)
             self.agent_trace['input'] = dict(
-                mode='direct_review_v1' if self.direct_review else 'coding_workspace',
+                mode='direct_review_v1' if self.direct_review else 'direct_coding_v1',
                 text_chars=len((workspace / 'input.md').read_text()),
                 images=len(json.loads((workspace / 'manifest.json').read_text())['images']))
             try:
@@ -340,10 +368,11 @@ class OfficialCodingAgent:
                     prompt = claude_input(workspace)
                 elif self.direct_review:
                     prompt = REVIEW_PROMPT + '\n' + (workspace / 'input.md').read_text()
-                elif self.decision_phase:
-                    prompt = PROMPT + player_pre.COMBINED_GUIDANCE
                 else:
-                    prompt = PROMPT + (player_pre.GUIDANCE if self.player_context else '')
+                    prompt = ROLE + CLAUDE_INPUT + CODING_RULES
+                    if self.decision_phase and not self.player_context:
+                        prompt += player_pre.COMBINED_GUIDANCE
+                    prompt += '\n' + (workspace / 'input.md').read_text()
                 output = self.run(self.command(root, workspace), prompt, workspace, self.environment(root), cancel)
                 self.check_completion(output)
                 path = workspace / 'decision.json'
@@ -367,10 +396,34 @@ class OfficialCodingAgent:
                     self.agent_trace['player_stage'] = {k:v for k,v in stage.items() if k != 'source'}
                 if audit.exists():
                     self.agent_trace['tools'] = [json.loads(line) for line in audit.read_text().splitlines()]
+                if 'progress' in self.agent_trace:
+                    if self.agent_trace['progress']['status'] not in ('cancelled', 'timed_out'):
+                        self.agent_trace['progress']['status'] = self.agent_trace['status']
+                    self.publish_progress(self.agent_trace['progress'])
+
+    def publish_progress(self, progress):
+        callback = getattr(self, 'progress_callback', None)
+        if callable(callback):
+            # Telemetry cannot authorize execution or make a valid request fail.
+            try:
+                callback({k: copy.deepcopy(v) for k, v in progress.items() if k != 'events'})
+            except Exception:
+                self.agent_trace.setdefault('cli', {})['progress_callback_failed'] = True
 
     def run(self, command, prompt, workspace, env, cancel, *, timeout_s=None):
         process = None
+        observer = None
+        progress = AgentProgress(self.provider, [t['name'] for t in self.coding_tools],
+                                 self.timeout_s if timeout_s is None else timeout_s, failure_code)
+        outcome = 'failed'
         try:
+            if self.provider == 'openai' and 'exec' in command and '--json' in command:
+                try:
+                    observer = TransportObserver()
+                    command, env = observer.configure(command, env)
+                    progress.transport_observer = observer
+                except OSError:
+                    self.agent_trace.setdefault('cli', {})['transport_observer_unavailable'] = True
             # Capture in private, deleted files: raw provider errors may contain keys.
             with tempfile.TemporaryFile() as stdin, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
                 stdin.write(prompt.encode('utf-8'))
@@ -380,24 +433,39 @@ class OfficialCodingAgent:
                 process = subprocess.Popen(command, cwd=workspace, env=env, stdin=stdin,
                                            stdout=out, stderr=err, start_new_session=True)
                 deadline = time.monotonic() + (self.timeout_s if timeout_s is None else timeout_s)
+                published = 0.0
                 while process.poll() is None:
-                    if cancel(): raise RuntimeError('agent_cancelled')
+                    progress.sample(out, err, workspace)
+                    if time.monotonic() - published >= .5:
+                        self.publish_progress(progress.snapshot())
+                        published = time.monotonic()
+                    if cancel():
+                        outcome = 'cancelled'
+                        raise RuntimeError('agent_cancelled')
                     if time.monotonic() >= deadline:
+                        outcome = 'timed_out'
                         details['host_deadline_reached'] = True
                         raise RuntimeError('agent_request_timeout')
                     time.sleep(.05)
+                # Drain the finite output left after exit; never truncate terminal
+                # telemetry behind a large image/tool result.
+                while (progress.tails['stdout'].offset < os.fstat(out.fileno()).st_size or
+                       progress.tails['stderr'].offset < os.fstat(err.fileno()).st_size):
+                    progress.sample(out, err, workspace)
+                progress.sample(out, err, workspace)
                 if cancel(): raise RuntimeError('agent_cancelled')
                 out.seek(0); err.seek(0)
                 details['exit_code'] = process.returncode
                 if self.provider == 'claude':
                     output = claude_output(out, details)
                 else:
-                    output = out.read(16_000_000).decode('utf-8', 'replace')
+                    output = codex_output(out)
                 error = err.read(100_000).decode('utf-8', 'replace')
                 if process.returncode:
                     try: self.check_completion(output)
                     except RuntimeError: pass
                     raise RuntimeError(cli_failure(output, error, details))
+                outcome = 'cli_exited'
                 return output
         except OSError:
             raise RuntimeError('agent_cli_unavailable') from None
@@ -414,6 +482,11 @@ class OfficialCodingAgent:
                 # The CLI may have exited before a child which ignores TERM.
                 try: os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError: pass
+                self.agent_trace.setdefault('cli', {})['exit_code'] = process.returncode
+            self.agent_trace['progress'] = progress.finish(outcome)
+            self.publish_progress(self.agent_trace['progress'])
+            if observer is not None:
+                observer.close()
 
     def check_completion(self, output):
         completed = False
