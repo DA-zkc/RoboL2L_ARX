@@ -37,8 +37,8 @@ const rooms = {
   desk: ["Experiment desk", "flask-conical", "Workspace"],
   history: ["Run history", "history", "Workspace"],
   hardware: ["Hardware", "cable", "Station"],
-  calibration: ["Calibration", "aperture", "Station"],
-  safety: ["Safety & recovery", "octagon", "Station"],
+  calibration: ["Calibration", "calibration-board", "Station"],
+  safety: ["Safety & recovery", "shield", "Station"],
   library: ["Tasks & models", "layers", "Workbench"],
   tools: ["Advanced tools", "sliders-horizontal", "Workbench"],
 };

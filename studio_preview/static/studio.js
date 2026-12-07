@@ -14,7 +14,7 @@ const navs = {
   desk: ["Experiment desk", "flask-conical"],
   history: ["Run history", "history"],
   hardware: ["Hardware", "cable"],
-  calibration: ["Calibration", "scan-line"],
+  calibration: ["Calibration", "calibration-board"],
 };
 const cams = { global: "Global", left: "Left wrist", right: "Right wrist" };
 const devices = {
@@ -257,7 +257,7 @@ function cal() {
     (state.run
       ? alertBox("Calibration is locked while an experiment is open.")
       : "") +
-    `<div class="columns">${panel}<section class="panel pad"><h2>Saved profiles</h2>${state.calibrations.map((c) => `<div class="row"><span class="glyph">${ic("scan-line")}</span><div><strong>${esc(c.board.name)}</strong><small>${esc(c.id)} · ${esc(c.profile)}</small></div><span class="trail">${c.id === state.active_cal ? badge("Active") : c.passed ? btn("Activate", "activate", { style: "textbtn", value: c.id, disabled: !!b || !!state.run }) : badge("Failed", "warn")}</span></div>`).join("")}<p class="subtle space">Results use fixed simulation measurements. Saving a candidate leaves the active profile unchanged.</p></section></div>`
+    `<div class="columns">${panel}<section class="panel pad"><h2>Saved profiles</h2>${state.calibrations.map((c) => `<div class="row"><span class="glyph">${ic("calibration-board")}</span><div><strong>${esc(c.board.name)}</strong><small>${esc(c.id)} · ${esc(c.profile)}</small></div><span class="trail">${c.id === state.active_cal ? badge("Active") : c.passed ? btn("Activate", "activate", { style: "textbtn", value: c.id, disabled: !!b || !!state.run }) : badge("Failed", "warn")}</span></div>`).join("")}<p class="subtle space">Results use fixed simulation measurements. Saving a candidate leaves the active profile unchanged.</p></section></div>`
   );
 }
 function show(title, html, fn = null) {
