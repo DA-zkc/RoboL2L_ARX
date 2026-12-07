@@ -1,4 +1,5 @@
 """Factory-aligned Orbbec RGB-D streams for the dual X5."""
+from pathlib import Path
 import threading
 import time
 
@@ -6,6 +7,47 @@ import cv2
 import numpy as np
 
 from ..cameras import Frame
+
+
+def _usb_identity(serial, sysfs):
+    """Join the kernel's USB serial to Orbbec's Linux bus-port-device UID."""
+    matches = []
+    for path in sysfs.glob('*/serial'):
+        try:
+            port = path.parent
+            if path.read_text().strip() != serial:
+                continue
+            vid = int((port / 'idVendor').read_text(), 16)
+            if vid != 0x2bc5:
+                continue
+            pid = int((port / 'idProduct').read_text(), 16)
+            number = int((port / 'devnum').read_text())
+            matches.append((f'{port.name}-{number}', vid, pid))
+        except (OSError, ValueError):
+            continue  # The device may have disconnected during enumeration.
+    if len(matches) != 1:
+        raise RuntimeError(f'{serial}: configured USB camera absent or ambiguous')
+    return matches[0]
+
+
+def _bound_device(devices, serial, sysfs=Path('/sys/bus/usb/devices')):
+    if not serial:
+        raise ValueError('camera serial required')
+    listed = [devices.get_device_serial_number_by_index(i) for i in range(devices.get_count())]
+    indices = [i for i, sn in enumerate(listed) if sn == serial]
+    if not indices:
+        # Some V4L2 setups expose serials through sysfs and opened devices,
+        # while libusb leaves the SDK list serial empty. Never probe other cameras.
+        wanted = _usb_identity(serial, sysfs)
+        indices = [i for i, sn in enumerate(listed) if not sn and (
+            devices.get_device_uid_by_index(i), devices.get_device_vid_by_index(i),
+            devices.get_device_pid_by_index(i)) == wanted]
+    if len(indices) != 1:
+        raise RuntimeError(f'{serial}: no unique matching SDK camera')
+    device = devices.get_device_by_index(indices[0])
+    if device.get_device_info().get_serial_number() != serial:
+        raise RuntimeError(f'{serial}: opened camera serial mismatch')
+    return device
 
 
 class OrbbecBus:
@@ -19,7 +61,7 @@ class OrbbecBus:
             if self.context is None:
                 self.context = ob.Context()
                 self.context.set_uvc_backend_type(ob.OBUvcBackendType.V4L2)
-            device = self.context.query_devices().get_device_by_serial_number(serial)
+            device = _bound_device(self.context.query_devices(), serial)
             return ob.Pipeline(device)
 
 

@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 let state = null, catalogue = null, robotState = null, observationId = null, planHandle = null;
-let launcherURL = 'http://127.0.0.1:8770', currentBackend = null, firstRefresh = true;
+let launcherURL = 'http://127.0.0.1:8772', currentBackend = null, firstRefresh = true;
 const handles = {}, seen = new Set();
 let calling = false, polling = false, ending = false, sessionId = null;
 let modelServices = null, modelChoiceRestored = false;

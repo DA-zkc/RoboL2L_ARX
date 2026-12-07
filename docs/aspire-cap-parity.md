@@ -47,6 +47,6 @@
 
 ## 人工操作与验证
 
-打开工作台 `http://127.0.0.1:8771/hardware`，在“高级工具”的完整 API 列表选择接口。新增接口都有参数模板；`$ref` 引用先前结果，`$type` 可构造公开的 RobotAction、ArmCommand、Trajectory 等类型，不执行任意 Python。CaP 仍使用注入函数和顶层 `result` 的程序格式，无需 `run(api)`。
+打开工作台 `http://127.0.0.1:8773/hardware`，在“高级工具”的完整 API 列表选择接口。新增接口都有参数模板；`$ref` 引用先前结果，`$type` 可构造公开的 RobotAction、ArmCommand、Trajectory 等类型，不执行任意 Python。CaP 仍使用注入函数和顶层 `result` 的程序格式，无需 `run(api)`。
 
 本轮验证覆盖全部 24 个工具的 mock 通路、ASPIRE 签名对照、实际 FR3 adapter + 假驱动、原生两库时间曲线、程序隔离/长输出、错误反馈及继续会话。软件 fixture 和原生回放均不是物理证据；本轮没有执行真机动作，也没有重新声称模型推理或抓放成功。详见 `runs/aspire-api-parity-2026-11-19/validation.json`。

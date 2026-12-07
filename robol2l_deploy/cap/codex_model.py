@@ -39,6 +39,10 @@ SCHEMA = {
 def configuration():
     """Use the workspace CLI when installed; never change the user's global CLI."""
     local = Path(__file__).resolve().parents[2] / '.franka-player/tools/codex/node_modules/.bin/codex'
+    # Use the subscription-only proxy entry when the bundled official CLI is installed.
+    entry = Path(__file__).resolve().parents[2] / 'scripts/arx-codex'
+    if local.is_file() and entry.is_file() and (local.parent.parent / '@openai/codex/bin/codex.js').is_file():
+        local = entry
     # The first live experiment call (gpt-6-astra, medium, two camera images) had
     # not returned when the original fixed 240 s budget ran out. How long it
     # really needs is unknown, so the default is a looser 900 s and
