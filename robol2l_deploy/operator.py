@@ -71,6 +71,11 @@ class OperatorConsole:
             return np.asarray(value['$array'], dtype=float)
         return {key:self.decode(item) for key, item in value.items()}
 
+    def require_manual_policy(self):
+        policy=self.runtime.physical_session
+        if not policy or not policy.permits(MANUAL_TASK.task_name):
+            raise ValueError('manual_motion_authorization_required')
+
     def submit(self, request_id, operation, arguments):
         self.idle()
         if operation not in self.tools or not isinstance(arguments, dict):
@@ -83,6 +88,7 @@ class OperatorConsole:
                     if not policy or not policy.permits(MANUAL_TASK.task_name):
                         from .physical import authorize
                         authorize(self.runtime,MANUAL_TASK.task_name,'Human invoked '+operation+' in the API panel')
+                    self.require_manual_policy()
                 elif operation in MOTION:self.runtime.allow_motion=True
                 inputs = self.decode(args)
                 inspect.signature(self.tools[operation]).bind(**inputs)
@@ -169,6 +175,7 @@ class OperatorConsole:
                         from .physical import authorize
                         authorize(self.runtime,MANUAL_TASK.task_name,
                             'Human clicked '+action+' in the manual panel',require_probe=False)
+                    self.require_manual_policy()
                 self.api.environment.invalidate()
                 plan=None
                 if action=='move':

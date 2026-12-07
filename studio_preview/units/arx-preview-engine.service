@@ -1,0 +1,8 @@
+[Unit]
+Description=ARX Studio isolated simulation
+[Service]
+WorkingDirectory=%h/RoboL2L_ARX-preview/studio_preview
+ExecStart=/usr/bin/python3 -B server.py engine --port 8783
+NoNewPrivileges=yes
+UMask=0077
+Restart=no

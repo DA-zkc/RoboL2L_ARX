@@ -110,6 +110,14 @@ step. `--ignore-scripts` alone leaves a placeholder, not a usable CLI. Use
 `ROBOL2L_CODEX_BIN` / `ROBOL2L_CLAUDE_BIN` to select a different executable.
 Otherwise the project-local installation is preferred, then `PATH`.
 
+For the ARX bundled Codex CLI in ChatGPT subscription mode, the optional
+`.franka-player/panel/openai-proxy-port` file holds a decimal port on
+`127.0.0.1`. The workstation launcher for this CLI reads the file on each
+subscription request and passes the HTTPS proxy to that child process.
+With no file, the CLI keeps its inherited environment. API profiles keep their
+own connection settings. An explicit `ROBOL2L_CODEX_BIN` selects the executable
+provided by the operator. No credentials belong in the port file.
+
 Use the existing saved API profile. OpenAI's base URL must support `/responses`,
 including the tool protocol required by the selected model/CLI. A proxy that
 only supports Chat Completions is insufficient. Claude Code appends

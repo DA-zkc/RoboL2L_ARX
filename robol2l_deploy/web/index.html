@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RoboL2L · 机器人控制面板</title><link rel="stylesheet" href="/hardware.css"><link rel="stylesheet" href="/emergency-stop.css"><script defer src="/emergency-stop.js"></script><link rel="stylesheet" href="/device-health.css"><script defer src="/device-health.js"></script></head><body class="simple-workbench">
-<header class="simple-header"><a class="brand" href="/hardware"><span class="brand-icon">R</span><span>RoboL2L<small>ROBOT CONTROL</small></span></a><span id="backend" class="badge">连接中 / Connecting</span><span id="motion-speed" class="badge" hidden></span><a id="launcher-top" href="http://127.0.0.1:8770">连接 / 换控制库 · Connection ↗</a><a id="launcher-link" hidden href="http://127.0.0.1:8770">连接页 / Connect</a></header>
+<header class="simple-header"><a class="brand" href="/hardware"><span class="brand-icon">R</span><span>RoboL2L<small>ROBOT CONTROL</small></span></a><span id="backend" class="badge">连接中 / Connecting</span><span id="motion-speed" class="badge" hidden></span><a id="launcher-top" href="http://127.0.0.1:8772">连接 / 换控制库 · Connection ↗</a><a id="launcher-link" hidden href="http://127.0.0.1:8772">连接页 / Connect</a></header>
 <nav class="simple-nav" id="navigation">
 <button class="nav active" data-panel="observe-panel"><span>控制面板<small>Controls</small></span></button>
 <button class="nav" data-panel="cap-panel"><span>CaP 任务<small>CaP tasks</small></span></button>
@@ -11,12 +11,12 @@
 <button class="nav" data-panel="evidence-panel"><span>记录<small>Logs</small></span></button>
 </div></details></nav>
 <main><h1 id="page-title" hidden>控制面板</h1>
-<div id="simulation-banner" class="simulation-banner" hidden>软件模拟：不会连接或移动真实机器人。<small>Software simulation — no physical devices.</small><a id="real-link" href="http://127.0.0.1:8770">连接我的 FR3 / Connect my FR3 ↗</a></div>
+<div id="simulation-banner" class="simulation-banner" hidden>软件模拟：不会连接或移动真实机器人。<small>Software simulation — no physical devices.</small><a id="real-link" href="http://127.0.0.1:8772">返回连接页 / Open connection page ↗</a></div>
 <div class="status-strip"><span id="status">正在连接 / Connecting…</span><div><button id="connect">重新连接 / Reconnect</button><button id="pause">暂停 / Pause</button><button id="resume" hidden>恢复操作按钮 / Enable controls</button><button id="disconnect-top">结束会话 / End session</button><button id="disarm" hidden>禁用运动 / Disable motion</button></div></div>
 <div id="notice" role="status" hidden></div><div id="action-result" role="status" class="action-result" hidden></div>
 <section class="page-panel" id="observe-panel">
 <section id="endpoint-feedback" class="card" hidden><h2 id="endpoint-title">终点偏差 / Endpoint deviation</h2><strong id="endpoint-summary"></strong><p id="endpoint-delta"></p><p id="endpoint-next"></p><details><summary>各关节偏差与精度阈值 / Joint errors & tolerance</summary><pre id="endpoint-joints"></pre></details></section>
-<section id="dual-controls" hidden><div class="section-heading"><h2>双臂控制 <small>Arm controls</small></h2><a href="/hardware/calibration">手眼标定 / Calibration ↗</a>
+<section id="dual-controls" hidden><div class="section-heading"><h2>双臂控制 <small>Arm controls</small></h2><a href="/hardware/manual-control">Manual control ↗</a><a href="/hardware/calibration">手眼标定 / Calibration ↗</a>
 <div class="arms-reading"><span id="arm-reading">尚未读取 / Awaiting state</span><button id="refresh-arms">读取关节 / Read joints</button></div></div>
 
 

@@ -1,0 +1,14 @@
+[Unit]
+Description=RoboL2L ARX local console
+
+[Service]
+Type=exec
+WorkingDirectory=%h/RoboL2L_ARX
+ExecStart=/usr/bin/bash %h/RoboL2L_ARX/scripts/start-studio.sh --port 8772 --runtime-port 8773
+# The resident owner has a separate operator-controlled shutdown sequence.
+KillMode=process
+Restart=no
+UMask=0077
+
+[Install]
+WantedBy=default.target

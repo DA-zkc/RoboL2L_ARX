@@ -1,0 +1,16 @@
+# ARX Studio on this workstation
+
+The production bookmark is http://127.0.0.1:8772/panel. “拉起 ARX 服务” means starting the user service `robol2l-arx-studio.service` and opening this bookmark. The launcher opens the English experiment desk of the connected ARX Runtime on 8773. If disconnected, it opens the station page. Opening the bookmark never connects hardware, starts an experiment or takes manual control.
+
+- Start or check the existing service with `systemctl --user start robol2l-arx-studio.service` and `systemctl --user is-active robol2l-arx-studio.service`. Preserve Franka on 8770/8771 and the read-only ARX preview on 8782.
+- The production UI dispatches same-origin commands to the installed Runtime with its managed session ID. The preview has no physical write path. The dedicated stop endpoint does not wait for a manual or experiment request. Manual control requires an explicit operator handover, and returns control without resuming an experiment.
+- On the experiment desk choose **With Meta** to select a named reference library or **Without Meta** to omit the library from generation and review. The currently active reference is initially selected when available. The choice does not change the station-wide library. A With Meta run saves exactly the bounded prompt block in its run directory with a SHA-256 digest in its record. Previous records retain their original evidence.
+- **Recommended experiment speed** is a multiplier of the station's default speed factor. The independent return speed is under **Review setup → Return settings**. Review the recorded target before starting. Start can move both arms and grippers.
+- The English desk provides experiment setup, retries, stop, manual positioning, archive actions and calibration capture. Advanced planning, perception, model administration, device recovery and hold-to-teach open their installed specialized forms. Solving a calibration saves a report. Switching the deployed extrinsics remains the documented maintenance procedure.
+- The station's single resident ARX controller owns CAN. Routine UI maintenance uses the launcher's ordinary reload only while idle with the resident owner verified. Hardware maintenance is separate and requires both arms to be supported. Do not initiate a motion to prove the UI is online.
+
+## Local rollback
+
+The pre-promotion checkout, including previously uncommitted station changes, is preserved on the local `codex/arx-legacy-before-studio-20261207` branch. The checked source archive and service file are under `/home/solution/ARX-backups/pre-production-20261207-VM5rEa`. The earlier environment backup remains beside it. Roll back source during a maintenance window and perform the matching idle console reload. Preserve the experiment data, device owner and machine-specific environment. Never restore an experiment database or clear a stop to roll back UI code.
+
+On connection the launcher first reads the arm state to establish the software stop channel. It then reads the three cameras. If a completed capture failed specifically at a camera and all three streams recover during startup, it may repeat that read once. The desk shows an unverified stop channel until support is reported. Opening or reloading the desk never resumes a run.

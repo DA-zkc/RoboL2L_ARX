@@ -12,3 +12,5 @@ This is a source snapshot of the ARX deployment work in https://github.com/Wzz-D
 - `meta/` contains two immutable dual-arm guidance snapshots from `Wzz-D/RoboL2L` at commit `39436af64de7c0c1b6bc1ff86c18d85fecd51e02`. Original text, manifests, source hashes and archive bytes are retained under `meta/source/`; the top-level ZIP files package each unchanged Markdown document for individual import. See `meta/README.md` for provenance. These references do not run upstream training processes.
 
 No additional license is assigned to code whose original license is not established by these notices.
+
+The Studio UI includes [Lucide icons](studio_preview/static/assets/lucide-LICENSE.txt) and [Manrope](studio_preview/static/assets/manrope-LICENSE.txt). Their bundled notices apply to those assets.

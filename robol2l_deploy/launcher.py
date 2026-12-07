@@ -21,9 +21,10 @@ MODES = ('mock', 'panda_py', 'franky', 'arx_x5_2023_dual')
 
 
 class HarnessLauncher:
-    def __init__(self, directory, station, runtime_port=8771, launcher_port=8770):
+    def __init__(self, directory, station, runtime_port=8773, launcher_port=8772):
         self.directory = Path(directory).resolve();self.directory.mkdir(parents=True, exist_ok=True)
         self.station = Path(station).resolve()
+        self.modes = ('mock', 'arx_x5_2023_dual') if os.environ.get('ROBOL2L_ARX_ONLY') == '1' else MODES
         self.runtime_port, self.launcher_port = runtime_port, launcher_port
         self.client = requests.Session();self.client.trust_env = False
         self.lock = threading.RLock();self.process = None
@@ -51,11 +52,11 @@ class HarnessLauncher:
             state = self.probe()
             running = bool(state or (self.process and self.process.poll() is None))
             return dict(running=running, session=self.record, runtime=state,
-                modes=list(MODES), resumes_automatically=False, lifecycle_protocol='resident_arx_owner_v1')
+                modes=list(self.modes), resumes_automatically=False, lifecycle_protocol='resident_arx_owner_v1')
 
     def connect(self, backend, *, hardware_supported=False):
         """Select an idle backend in one user action; repeated connects are idempotent."""
-        if backend not in MODES:raise ValueError('unknown_backend')
+        if backend not in self.modes:raise ValueError('unknown_backend')
         with self.lock:
             current=self.snapshot()
             switching_held_arx=(self.record.get('backend')=='arx_x5_2023_dual' and backend!='arx_x5_2023_dual'
@@ -105,8 +106,53 @@ class HarnessLauncher:
                 return self.start(self.record['backend'],history_directory=self.record['directory'])
             return self.snapshot()
 
+    def _arx_startup_reads(self, key):
+        """Establish the resident owner's stop channel independently of the USB cameras."""
+        url = self.record['url']
+        headers = {'X-Console-Request': '1', 'X-Session-Id': key}
+
+        def read(operation, suffix):
+            request_id = f'startup-{suffix}-{key}'
+            response = self.client.post(url + '/api/hardware/operator/call',
+                json=dict(request_id=request_id, operation=operation, arguments={}),
+                headers=headers, timeout=5)
+            response.raise_for_status()
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                response = self.client.get(url + '/api/hardware/state', timeout=2)
+                response.raise_for_status()
+                state = response.json()
+                if state.get('session_id') != key:
+                    return {}
+                job = state.get('jobs', {}).get(request_id, {})
+                if job.get('status') in ('completed', 'failed'):
+                    return job
+                time.sleep(.25)
+            return {}  # Unknown outcome. Never replay a pending request.
+
+        if read('get_robot_state', 'arms').get('status') != 'completed':
+            return
+        observation = read('get_observation', 'connect')
+        error = observation.get('error_details') or {}
+        if observation.get('status') != 'failed' or (error.get('details') or {}).get('component') != 'camera':
+            return
+        # The camera workers reconnect by serial. Retry a completed failed read
+        # once if the streams recover. No restart, fault clearing or motion here.
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            response = self.client.get(url + '/api/hardware/health', timeout=2)
+            response.raise_for_status()
+            health = response.json()
+            if any(health.get(k) for k in ('busy', 'task_busy', 'faulted', 'paused', 'recovery_requires_inspection')):
+                return
+            cams = health.get('cameras') or {}
+            if all((cams.get(k) or {}).get('available') for k in ('global', 'left_wrist', 'right_wrist')):
+                read('get_observation', 'camera-ready')
+                return
+            time.sleep(.5)
+
     def start(self, backend, *, history_directory=None):
-        if backend not in MODES:raise ValueError('unknown_backend')
+        if backend not in self.modes:raise ValueError('unknown_backend')
         with self.lock:
             if self.snapshot()['running']:raise ValueError('end_the_current_experiment_first')
             # Never attach to or terminate an unrelated listener at this port.
@@ -143,10 +189,13 @@ class HarnessLauncher:
                         ensure_local_services(include_grasps=backend != 'arx_x5_2023_dual')
                         # Selecting a physical backend explicitly connects it.
                         # Use the existing read-only API and retain its feedback.
-                        response = self.client.post(self.record['url']+'/api/hardware/operator/call',
-                            json=dict(request_id='startup-connect-'+key, operation='get_observation', arguments={}),
-                            headers={'X-Console-Request':'1','X-Session-Id':key}, timeout=5)
-                        response.raise_for_status()
+                        if backend == 'arx_x5_2023_dual':
+                            self._arx_startup_reads(key)
+                        else:
+                            response = self.client.post(self.record['url']+'/api/hardware/operator/call',
+                                json=dict(request_id='startup-connect-'+key, operation='get_observation', arguments={}),
+                                headers={'X-Console-Request':'1','X-Session-Id':key}, timeout=5)
+                            response.raise_for_status()
                     return self.snapshot()
                 if self.process.poll() is not None:break
                 time.sleep(.1)
@@ -189,17 +238,24 @@ def launcher_handler(base, manager):
             route = urlparse(self.path).path
             if route == '/api/launcher/state':return self.send(200, manager.snapshot())
             if route == '/api/launcher/recovery':return self.send(200,manager.recovery.snapshot())
-            if route == '/panel':
+            if route == '/panel' or (route == '/' and os.environ.get('ROBOL2L_ARX_STUDIO') == '1'):
                 # One bookmarkable address: straight into a live session, or to the
                 # connect page when none is running. Never connects on its own.
                 state = manager.snapshot()
                 url = (state.get('session') or {}).get('url') if state.get('running') else None
                 self.send_response(302)
-                self.send_header('Location', (url + '/hardware') if url else '/')
+                official = os.environ.get('ROBOL2L_ARX_STUDIO') == '1'
+                physical = state.get('runtime') or {}
+                self.send_header('Location', (url + ('/panel' if official and physical.get('backend') == 'arx_x5_2023_dual' else '/hardware')) if url else ('/station' if official else '/'))
                 self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
                 return
-            assets = {'/':('launcher.html','text/html'), '/launcher.js':('launcher.js','text/javascript'),
+            if os.environ.get('ROBOL2L_ARX_STUDIO') == '1':
+                entry={'/station':('station-entry.html','text/html'),'/station.css':('station.css','text/css'),'/station-entry.mjs':('station-entry.mjs','text/javascript')}.get(route)
+                if entry:
+                    name, kind=entry
+                    return self.send(200,(ROOT/'studio_preview'/'static'/name).read_bytes(),kind)
+            assets = {'/station':('launcher.html','text/html'), '/':('launcher.html','text/html'), '/launcher.js':('launcher.js','text/javascript'),
                 '/hardware.css':('style.css','text/css')}
             if route not in assets:return self.send(404, {'error':'not_found'})
             name, kind = assets[route];return self.send(200, (ASSETS/name).read_bytes(), kind)
@@ -232,8 +288,8 @@ def launcher_handler(base, manager):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--port', type=int, default=8770)
-    parser.add_argument('--runtime-port', type=int, default=8771)
+    parser.add_argument('--port', type=int, default=8772)
+    parser.add_argument('--runtime-port', type=int, default=8773)
     parser.add_argument('--station', default=str(ROOT/'config/station.json'))
     parser.add_argument('--data-dir', default=str(ROOT/'.franka-player/panel'))
     args = parser.parse_args()

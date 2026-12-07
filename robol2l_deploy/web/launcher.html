@@ -2,11 +2,11 @@
 <main class="launcher-main simple-launcher">
 <header class="launcher-top"><a class="brand" href="/"><span class="brand-icon">R</span><span>RoboL2L<small>ROBOT CONTROL</small></span></a></header>
 <h1>连接机械臂 <small>Connect your robot</small></h1>
-<p class="launcher-bookmark">把这一页加入书签：<code>http://127.0.0.1:8770/panel</code> — 已连接时直接进面板，未连接时回到这里。开机后本页自动可用，连接机械臂仍由你点击。<br>Bookmark <code>http://127.0.0.1:8770/panel</code>: it opens a live panel, or lands here when nothing is connected. This page is up after every boot; connecting the robot stays your click.</p>
+<p class="launcher-bookmark">把这一页加入书签：<code class="panel-url">/panel</code> — 已连接时直接进面板，未连接时回到这里。打开本页不会连接机械臂。<br>Bookmark <code class="panel-url">/panel</code>: it opens a live panel, or lands here when nothing is connected. Opening this page does not connect the robot.</p>
 <div id="notice" role="status" hidden></div>
 <section class="card">
 <label for="backend-choice">控制库 / Control library</label>
-<select id="backend-choice"><option value="franky">franky</option><option value="panda_py">panda_py</option><option value="arx_x5_2023_dual">ARX X5 (2023) 双臂 / Dual arm</option></select>
+<select id="backend-choice"><option value="franky">franky</option><option value="panda_py">panda_py</option><option selected value="arx_x5_2023_dual">ARX X5 (2023) 双臂 / Dual arm</option></select>
 <button id="connect-real" class="primary connect-large">连接真机 / Connect robot</button>
 <p>连接 ARX 会初始化两臂并读取编码器。<br>Connecting ARX initializes both arms and reads their encoders.</p>
 </section>
