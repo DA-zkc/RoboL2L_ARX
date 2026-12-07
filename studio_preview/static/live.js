@@ -648,6 +648,16 @@ function experimentSetup() {
       "",
     )}</div></fieldset><label>Recommended experiment speed <span class="speed-unit">× station default</span><input data-draft="speed" type="number" min="0" step="any" aria-label="Recommended experiment speed"></label>${picker}</div>`;
 }
+function paintExperimentSetup() {
+  const selector = '#setup-params [data-draft="speed"]';
+  const previous = document.querySelector(selector);
+  const editing = previous && previous === document.activeElement;
+  slot("setup-params", experimentSetup());
+  const input = document.querySelector(selector);
+  if (!input || (editing && previous === input)) return;
+  input.value = draft.speed;
+  if (editing) input.focus({preventScroll: true});
+}
 function draftPanel() {
   return `<div class="workform"><div class="kicker">Experiment preparation</div><h2>New experiment</h2><label>Task goal<textarea data-draft="goal" rows="2" placeholder="What should the robot do?">${E(draft.goal)}</textarea></label><label>Success criteria<textarea data-draft="criteria" rows="2" placeholder="What should the final scene look like?">${E(draft.criteria)}</textarea></label><div id="setup-params"></div><div id="draft-preflight"></div><div class="draft-actions">${action("review", "Review setup →")}<a class="action" href="#library/tasks">Load a saved task →</a>${action("scene-controls", "Correct the scene")}</div><small id="draft-status">Saved in this browser only</small></div>`;
 }
@@ -821,16 +831,7 @@ function desk(s) {
     camInfo();
   }
   slot("rail", rail(s));
-  if (!run) {
-    slot("setup-params", experimentSetup());
-    const speed = document.querySelector('[data-draft="speed"]');
-    if (
-      speed &&
-      document.activeElement !== speed &&
-      speed.value !== String(draft.speed)
-    )
-      speed.value = draft.speed;
-  }
+  if (!run) paintExperimentSetup();
   if (!run)
     slot(
       "draft-preflight",
@@ -2146,7 +2147,7 @@ document.addEventListener("click", async (e) => {
   if (x.meta) {
     draft.metaCondition = x.meta;
     save("draft", draft);
-    slot("setup-params", experimentSetup());
+    paintExperimentSetup();
     return;
   }
   if (x.stationAction) {
@@ -2338,7 +2339,7 @@ document.addEventListener("change", (e) => {
     draft.skills = a.value;
     draft.metaCondition = "with";
     save("draft", draft);
-    slot("setup-params", experimentSetup());
+    paintExperimentSetup();
   }
   if (a.id === "kind") {
     kind = a.value;

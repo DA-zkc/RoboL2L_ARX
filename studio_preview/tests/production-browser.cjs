@@ -128,7 +128,9 @@ const { chromium } = require("playwright-core"),
     assert.equal(starts[0].speed_factor, 0.8);
     assert.equal(starts[0].expected_start_pose, "shown");
     await btn("With Meta").click();
+    assert.equal(await p.getByLabel("Recommended experiment speed").inputValue(), "0.8");
     await p.getByLabel("Meta reference library").selectOption("B");
+    assert.equal(await p.getByLabel("Recommended experiment speed").inputValue(), "0.8");
     await btn("Review setup →").click();
     await btn("Start experiment").click();
     await p.waitForFunction(() => !document.querySelector("dialog[open]"));
