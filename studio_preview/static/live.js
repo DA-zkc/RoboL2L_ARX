@@ -1196,6 +1196,14 @@ function mainPage() {
 }
 function paint() {
   const s = physical?.online ? physical : null;
+  if (operatorMode) {
+    const ready = s?.diagnosis?.stop?.supported === true;
+    const stop = $("#top [data-station-stop]");
+    if (stop) {
+      stop.querySelector("span").textContent = ready ? "Software stop" : "Software stop · unverified";
+      stop.title = ready ? "Request a software stop for both arms" : "Stop channel unverified. Use the physical E-stop in an emergency.";
+    }
+  }
   const b = $("#connection");
   if (!b) return;
   b.textContent = s
@@ -1310,6 +1318,8 @@ async function states() {
     $("#details")?.close();
   }
   previousSample = !!physical?.online;
+  if (s.diagnosis?.stop?.supported === false && s.stop_latched === false)
+    s.stop_latched = null;
   physical = s;
   agentActivity = updateAgentActivity(s);
   paint();

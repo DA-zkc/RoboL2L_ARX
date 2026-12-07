@@ -106,6 +106,51 @@ class HarnessLauncher:
                 return self.start(self.record['backend'],history_directory=self.record['directory'])
             return self.snapshot()
 
+    def _arx_startup_reads(self, key):
+        """Establish the resident owner's stop channel independently of the USB cameras."""
+        url = self.record['url']
+        headers = {'X-Console-Request': '1', 'X-Session-Id': key}
+
+        def read(operation, suffix):
+            request_id = f'startup-{suffix}-{key}'
+            response = self.client.post(url + '/api/hardware/operator/call',
+                json=dict(request_id=request_id, operation=operation, arguments={}),
+                headers=headers, timeout=5)
+            response.raise_for_status()
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                response = self.client.get(url + '/api/hardware/state', timeout=2)
+                response.raise_for_status()
+                state = response.json()
+                if state.get('session_id') != key:
+                    return {}
+                job = state.get('jobs', {}).get(request_id, {})
+                if job.get('status') in ('completed', 'failed'):
+                    return job
+                time.sleep(.25)
+            return {}  # Unknown outcome. Never replay a pending request.
+
+        if read('get_robot_state', 'arms').get('status') != 'completed':
+            return
+        observation = read('get_observation', 'connect')
+        error = observation.get('error_details') or {}
+        if observation.get('status') != 'failed' or (error.get('details') or {}).get('component') != 'camera':
+            return
+        # The camera workers reconnect by serial. Retry a completed failed read
+        # once if the streams recover. No restart, fault clearing or motion here.
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            response = self.client.get(url + '/api/hardware/health', timeout=2)
+            response.raise_for_status()
+            health = response.json()
+            if any(health.get(k) for k in ('busy', 'task_busy', 'faulted', 'paused', 'recovery_requires_inspection')):
+                return
+            cams = health.get('cameras') or {}
+            if all((cams.get(k) or {}).get('available') for k in ('global', 'left_wrist', 'right_wrist')):
+                read('get_observation', 'camera-ready')
+                return
+            time.sleep(.5)
+
     def start(self, backend, *, history_directory=None):
         if backend not in self.modes:raise ValueError('unknown_backend')
         with self.lock:
@@ -144,10 +189,13 @@ class HarnessLauncher:
                         ensure_local_services(include_grasps=backend != 'arx_x5_2023_dual')
                         # Selecting a physical backend explicitly connects it.
                         # Use the existing read-only API and retain its feedback.
-                        response = self.client.post(self.record['url']+'/api/hardware/operator/call',
-                            json=dict(request_id='startup-connect-'+key, operation='get_observation', arguments={}),
-                            headers={'X-Console-Request':'1','X-Session-Id':key}, timeout=5)
-                        response.raise_for_status()
+                        if backend == 'arx_x5_2023_dual':
+                            self._arx_startup_reads(key)
+                        else:
+                            response = self.client.post(self.record['url']+'/api/hardware/operator/call',
+                                json=dict(request_id='startup-connect-'+key, operation='get_observation', arguments={}),
+                                headers={'X-Console-Request':'1','X-Session-Id':key}, timeout=5)
+                            response.raise_for_status()
                     return self.snapshot()
                 if self.process.poll() is not None:break
                 time.sleep(.1)

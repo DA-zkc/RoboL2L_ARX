@@ -36,7 +36,7 @@ const { chromium } = require("playwright-core"),
     p.on("request", (r) => {
       if (r.method() === "POST") posts.push(new URL(r.url()).pathname);
     });
-    let stopped = false,
+    let supported = true, stopped = false,
       starts = [];
     await p.route("**/api/live/**", (r) => {
       const a = { available: true },
@@ -51,7 +51,7 @@ const { chromium } = require("playwright-core"),
         busy: false,
         faulted: false,
         records: [],
-        diagnosis: { stop: { supported: true, latched: stopped } },
+        diagnosis: { stop: { supported, latched: stopped } },
         experiment: {
           status: "stopped",
           fixed_initial_pose: { id: "shown" },
@@ -84,6 +84,11 @@ const { chromium } = require("playwright-core"),
     await p.getByLabel("Meta reference library").waitFor();
     const btn = (n) => p.getByRole("button", { name: n, exact: true });
     assert.deepEqual(posts, []);
+    supported = false;
+    await p.locator("#top [data-station-stop]").getByText("Software stop · unverified").waitFor();
+    await p.locator(".rail").getByText("Unknown").waitFor();
+    supported = true;
+    await p.locator("#top [data-station-stop]").getByText("Software stop", {exact: true}).waitFor();
     assert.equal(await btn("With Meta").getAttribute("aria-pressed"), "true");
     for (const h of [
       { width: 1440, height: 900 },

@@ -12,3 +12,5 @@ The production bookmark is http://127.0.0.1:8772/panel. “拉起 ARX 服务” 
 ## Local rollback
 
 The pre-promotion checkout, including previously uncommitted station changes, is preserved on the local `codex/arx-legacy-before-studio-20261207` branch. The checked source archive and service file are under `/home/solution/ARX-backups/pre-production-20261207-VM5rEa`. The earlier environment backup remains beside it. Roll back source during a maintenance window and perform the matching idle console reload. Preserve the experiment data, device owner and machine-specific environment. Never restore an experiment database or clear a stop to roll back UI code.
+
+On connection the launcher first reads the arm state to establish the software stop channel. It then reads the three cameras. If a completed capture failed specifically at a camera and all three streams recover during startup, it may repeat that read once. The desk shows an unverified stop channel until support is reported. Opening or reloading the desk never resumes a run.
