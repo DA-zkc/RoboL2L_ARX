@@ -78,12 +78,7 @@ const { chromium } = require("playwright-core"),
       .first()
       .click();
     await page.getByText("Stop channel", { exact: true }).waitFor();
-    await page.getByText("Manual takeover while stopped").click();
-    assert(
-      await page
-        .getByRole("button", { name: "Guide supported arm" })
-        .isDisabled(),
-    );
+    assert(await page.locator(".stop[data-contract]").isDisabled());
     await page.getByRole("link", { name: "Calibration", exact: true }).click();
     await page.getByRole("button", { name: "Board & capture" }).click();
     await page.getByLabel("Columns", { exact: true }).waitFor();
@@ -187,16 +182,12 @@ const { chromium } = require("playwright-core"),
     await page.getByRole("button", { name: "Timeline", exact: true }).click();
     await page.getByText("Operator gate", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Run controls ↗" }).click();
-    assert(
-      await page
-        .getByRole("button", { name: "Reset and continue", exact: true })
-        .first()
-        .isDisabled(),
-    );
-    await page.getByRole("button", { name: "Close dialog" }).click();
-    await page.getByRole("link", { name: /Software stop latched/ }).click();
     await page
-      .getByRole("heading", { name: "Software stop latched" })
+      .getByRole("button", { name: "View correction and recovery steps" })
+      .click();
+    await page
+      .locator('[data-guide="latched"],[data-guide="unconfirmed"]')
+      .first()
       .waitFor();
     await page.getByRole("link", { name: "Run history", exact: true }).click();
     await page.locator("[data-run]").click();

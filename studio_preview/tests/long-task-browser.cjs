@@ -38,11 +38,11 @@ const path = require("node:path");
       r.fulfill({ json: { ...fixture, versions: [], events: [] } }),
     );
     if (process.env.STUDIO_STAGE_ASSETS)
-      for (const n of ["live.js", "live.css"])
+      for (const n of ["live.js", "live.css", "recovery.mjs"])
         await page.route("**/" + n, (r) =>
           r.fulfill({
             path: path.resolve(__dirname, "../static", n),
-            contentType: n.endsWith(".js") ? "text/javascript" : "text/css",
+            contentType: n.endsWith(".css") ? "text/css" : "text/javascript",
           }),
         );
     const errors = [],
@@ -108,21 +108,19 @@ const path = require("node:path");
       assert(Math.abs((await geometry()).log - longer.log) < 1);
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Run controls ↗" }).click();
-      await page
-        .locator("dialog summary")
-        .filter({ hasText: "Other retries" })
-        .click();
-      assert(
-        (await page
+      assert.equal(
+        await page
           .getByRole("dialog")
-          .getByRole("button", { name: "Retry model request", exact: true })
-          .count()) === 1,
+          .getByRole("button", { name: "View correction and recovery steps" })
+          .count(),
+        1,
       );
-      assert(
+      assert.equal(
         await page
           .getByRole("dialog")
           .getByRole("button", { name: "Retry model request", exact: true })
-          .isDisabled(),
+          .count(),
+        0,
       );
       assert(Math.abs((await geometry()).log - longer.log) < 1);
       if (shot && w === 1920)

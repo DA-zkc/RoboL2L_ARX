@@ -1,4 +1,5 @@
 import { activityMonitor } from "./agent-activity.mjs";
+import { recoveryState, critical, deviceProblem } from "./recovery.mjs";
 const updateAgentActivity = activityMonitor();
 let agentActivity = null;
 const $ = (s) => document.querySelector(s);
@@ -70,9 +71,9 @@ let page = "",
   capTurn = null,
   setupTab = "tasks",
   toolTab = "motion";
-const locked = (g, k, caption) => {
+const locked = (g, k, caption, parameters) => {
   const m = manifest.find((x) => x.path.endsWith("/" + g + "/" + k));
-  return `<button class="locked" type="button" disabled data-contract="/api/live/commands/${E(g)}/${E(k)}" title="Physical writes are disabled on this preview">${E(caption || m?.label || title(k))}</button>`;
+  return `<button class="locked" type="button" disabled ${parameters ? `data-parameters="${E(JSON.stringify(parameters))}"` : ""} data-contract="/api/live/commands/${E(g)}/${E(k)}" title="Physical writes are disabled on this preview">${E(caption || m?.label || title(k))}</button>`;
 };
 const many = (g, keys) =>
   `<div class="actions">${keys
@@ -236,7 +237,7 @@ function navigate() {
     })
     .join("");
   $("#main").innerHTML =
-    `<div class="pageintro"><div class="eyebrow">ARX X5 &nbsp; / &nbsp; ${rooms[page][2]}</div><h1>${rooms[page][0]}</h1><span id="connection" role="status"></span></div><div id="alert"></div><div id="agent-notice" role="status" aria-live="polite"></div><div id="body"></div>`;
+    `<div class="pageintro"><div class="eyebrow">ARX X5 &nbsp; / &nbsp; ${rooms[page][2]}</div><h1>${rooms[page][0]}</h1><span id="connection" role="status"></span></div><div id="alert"></div><div id="operator-guide" role="region" aria-label="Operator guidance" tabindex="-1"></div><div id="agent-notice" role="status" aria-live="polite"></div><div id="body"></div>`;
   viewKey = "";
   recTicket++;
   auxPoll = 0;
@@ -320,9 +321,378 @@ function flags(s) {
     if (!r.available) a.push(title(k) + " arm unavailable");
   for (const [k, r] of Object.entries(s.cameras))
     if (!r.available) a.push(names[k] + " camera unavailable");
+  for (const k of ["left", "right"])
+    if (d.arms?.[k]?.fault) a.push(title(k) + " arm fault");
   if (d.robot?.thermal_alerts?.length) a.push("Motor temperature warning");
   return a;
 }
+let requestedScene = false,
+  guideSide = "left",
+  lastCritical = "";
+const consoleLink =
+  '<a class="guide-link" href="http://127.0.0.1:8772/panel#experiment-panel" target="_blank" rel="noopener noreferrer">Open authorized experiment console ↗</a>';
+function manualTools(s, stopped) {
+  const position = s.positioning,
+    guided =
+      !stopped &&
+      position?.teach?.active &&
+      ["left", "right"].includes(position.teach.side),
+    side = guided ? position.teach.side : guideSide,
+    stop = s.diagnosis?.stop,
+    override = stop?.manual_override,
+    phase = stopped ? override?.arms?.[side]?.phase : position?.teach?.phase;
+  const d = s.diagnosis || {};
+  let reason = "";
+  if (stopped && (!(override?.version >= 1) || !stop?.receipt?.request_id))
+    reason = "Stopped-arm takeover is not verified by the controller.";
+  else if (
+    s.arms?.[side]?.available !== true ||
+    d.arms?.[side]?.fault ||
+    d.robot?.client_lost ||
+    d.robot?.stale
+  )
+    reason = "Feedback or fault status blocks guidance for this arm.";
+  else if (!stopped && (!position?.teach || position.blocked_reason))
+    reason = position?.blocked_reason
+      ? title(position.blocked_reason)
+      : "Manual positioning status unavailable.";
+  let busyGuide =
+    ["drag", "countdown", "armed", "locking"].includes(phase) ||
+    (!stopped && position?.teach?.active);
+  const target = stopped ? "safety" : "hardware",
+    key = (x, y) => (stopped ? x : y);
+  return (
+    '<div class="guide-tools"><div class="guide-side"><label>Arm <select data-guide-side ' +
+    (guided ? "disabled" : "") +
+    '><option value="left" ' +
+    (side === "left" ? "selected" : "") +
+    '>Left arm</option><option value="right" ' +
+    (side === "right" ? "selected" : "") +
+    ">Right arm</option></select></label>" +
+    (phase ? "<span>" + E(title(phase)) + "</span>" : "") +
+    '</div><div class="actions">' +
+    locked(
+      target,
+      key("manual-open", "open-gripper"),
+      "Open " + side + " gripper",
+      { side },
+    ) +
+    locked(target, key("manual-guide", "guide"), "Guide " + side + " arm", {
+      side,
+    }) +
+    locked(
+      target,
+      key("manual-hold", "hold"),
+      phase === "countdown" ? "Cancel countdown" : "Hold position",
+      { side },
+    ) +
+    "</div>" +
+    (reason ? "<p>" + E(reason) + "</p>" : "") +
+    (stopped && !busyGuide
+      ? fold("Guide timing", field("hold-delay", "Countdown (s)", 5, "number"))
+      : "") +
+    "</div>"
+  );
+}
+function recoveryGuide(s, k) {
+  const e = s?.experiment || {},
+    d = s?.diagnosis || {},
+    pos = s?.positioning,
+    stop = d.stop || {};
+  const stopReceipts = () =>
+    ["left", "right"]
+      .map((side) => {
+        const a = stop.receipt?.per_arm?.[side],
+          status = (x) =>
+            x === true
+              ? "accepted"
+              : x === false
+                ? "not accepted"
+                : "unreported";
+        return row(
+          title(side) + " hold requests",
+          "Arm " +
+            status(a?.joint_request_accepted) +
+            " · gripper " +
+            status(a?.gripper_request_accepted),
+        );
+      })
+      .join("");
+  const cards = [];
+  const step = (t, body) =>
+    cards.push(
+      '<div class="guide-step"><strong>' + E(t) + "</strong>" + body + "</div>",
+    );
+  const note = (t) => "<p>" + E(t) + "</p>";
+  let heading = "",
+    intro = "";
+  switch (k) {
+    case "offline":
+    case "unknown":
+      heading = "Stop status unavailable";
+      intro =
+        "Check the workcell on site. If there is danger, use the physical E-stop. Wait for verified feedback before recovery.";
+      break;
+    case "unconfirmed":
+    case "latched":
+    case "takeover": {
+      heading =
+        k === "takeover"
+          ? "Manual takeover in progress"
+          : "Software stop latched";
+      intro =
+        k === "unconfirmed"
+          ? "Hold is not confirmed for both arms. Keep clear and check the workcell on site. If there is danger, use the physical E-stop."
+          : "The hold request was accepted. Check that both arms have stopped on site. Software feedback cannot verify standstill.";
+      if (k === "unconfirmed")
+        step(
+          "Check the stop receipt",
+          note(
+            "Do not release the latch or reset. Inspect the affected arm and connection in the authorized console.",
+          ) +
+            stopReceipts() +
+            (stop.supported === true
+              ? locked("safety", "software-stop", "Request software stop again")
+              : ""),
+        );
+      else {
+        step(
+          "Correct the scene if needed",
+          note(
+            "Support the selected arm and the object before guidance or opening a gripper. Hold the arm when finished. The software stop stays latched.",
+          ) + manualTools(s, true),
+        );
+        if (k === "takeover")
+          step(
+            "Finish manual guidance",
+            note(
+              "Cancel the countdown or hold each arm still in guidance before clearing the stop.",
+            ),
+          );
+        else if (deviceProblem(s))
+          step(
+            "Inspect the affected devices",
+            note(
+              "Keep automatic control disabled. Check the interrupted motion and recovery receipts in the authorized console.",
+            ) + many("safety", "prepare-recovery recover-devices"),
+          );
+        else if (s.busy || e.busy)
+          step(
+            "Wait for the current operation to exit",
+            note("Keep the stop latched while the worker finishes."),
+          );
+        else
+          step(
+            "When the area is safe",
+            note(
+              "Clear the software stop in the authorized console. Controls stay paused. The experiment will not resume automatically.",
+            ) + locked("safety", "release-stop", "Clear software stop"),
+          );
+      }
+      break;
+    }
+    case "fault":
+      heading = "Inspect the station before recovery";
+      intro =
+        flags(s).join(" · ") || "Motion or device feedback needs inspection.";
+      step(
+        "Check the affected device",
+        note(
+          "Inspect the arms, held object and any interrupted motion on site. Keep automatic motion stopped while the result is unknown.",
+        ) + many("safety", "cancel-operation prepare-recovery recover-devices"),
+      );
+      if (pos?.teach?.can_recheck_hold || pos?.teach?.can_acknowledge)
+        step(
+          "Manual guidance fault",
+          many(
+            "hardware",
+            [
+              pos.teach.can_recheck_hold ? "recheck-hold" : "",
+              pos.teach.can_acknowledge ? "acknowledge-parked" : "",
+            ]
+              .filter(Boolean)
+              .join(" "),
+          ),
+        );
+      break;
+    case "paused":
+      heading = "Controls are paused";
+      intro =
+        "The software stop is clear. Restoring controls does not resume the experiment.";
+      step(
+        s.busy || e.busy
+          ? "Wait for the active operation to finish"
+          : "Restore controls when the workcell is safe",
+        s.busy || e.busy
+          ? note("Keep controls paused until the operation exits.")
+          : locked("safety", "enable-controls", "Restore controls"),
+      );
+      break;
+    case "review-preparation":
+      heading = "Prepare the scene during review";
+      intro =
+        "The Runtime reports an open preparation window. Support the object before opening a gripper. Reset only returns to the frozen target without starting another version.";
+      step(
+        "Review preparation",
+        [
+          ["Open left gripper", "open_left"],
+          ["Open right gripper", "open_right"],
+          ["Reset only", "return"],
+        ]
+          .map(([label, action]) =>
+            locked("experiment", "review-preparation", label, { action }),
+          )
+          .join(" "),
+      );
+      step(
+        "If an arm needs manual guidance",
+        locked("experiment", "pause", "Pause experiment") +
+          note(
+            "Wait for the active operation to finish before guiding the arm.",
+          ),
+      );
+      break;
+    case "running":
+      heading = "Pause before correcting the scene";
+      intro =
+        "Pause stops new dispatch. An action already in progress may still move. In danger, use the physical E-stop.";
+      step(
+        "Wait for the current action to finish",
+        locked("experiment", "pause", "Pause experiment") +
+          note(
+            "Arm, gripper and reset controls appear here after dispatch stops.",
+          ),
+      );
+      break;
+    case "model": {
+      heading = "Check the model request";
+      const review =
+        e.model_failure?.phase === "review" || e.review_retry_supported;
+      intro = review
+        ? "A review retry evaluates the recorded result without executing the program."
+        : "A generation retry reuses the recorded scene and may lead to execution. If the scene changed, do not retry the old request.";
+      const retry = e.model_retry_supported
+        ? "retry-model"
+        : e.review_retry_supported
+          ? "retry-review"
+          : "";
+      step(
+        "Review the request",
+        action("agent-models", "View model profile →") +
+          (retry && !e.busy
+            ? locked("experiment", retry, retryNames[retry])
+            : note("Direct retry is unavailable.")),
+      );
+      step(
+        "If the physical scene is wrong",
+        note(
+          "Keep the scene unchanged for a retry. End this run before rearranging it for a new experiment.",
+        ) + locked("experiment", "end", "End experiment"),
+      );
+      break;
+    }
+    case "initial":
+      heading = "Initial capture needs attention";
+      intro =
+        "Check the camera views and the saved start pose. A capture retry can move the arms and grippers back to that pose.";
+      step(
+        "When the scene is ready",
+        locked("experiment", "retry-initial", retryNames["retry-initial"]),
+      );
+      break;
+    case "returning":
+      heading = "Reset in progress";
+      intro =
+        "Watch the arms from outside the workcell. Wait for the return receipt before choosing another action.";
+      break;
+    case "guiding":
+    case "scene": {
+      const activeRun = active(e),
+        reset = pos?.reset;
+      heading =
+        k === "guiding"
+          ? "Manual guidance is active"
+          : "Correct the experiment scene";
+      intro =
+        "Support the arm and the object before releasing a gripper. Arrange props by hand only when motion has stopped.";
+      step("Gripper and arm", manualTools(s, false));
+      if (k === "guiding")
+        step(
+          "Before resetting",
+          note("Hold the guided arm and wait for the controller receipt."),
+        );
+      else {
+        const valid =
+          reset?.available === true &&
+          !pos.blocked_reason &&
+          !e.busy &&
+          !s.busy &&
+          reset.kind === (activeRun ? "experiment" : "fixed");
+        step(
+          "Reset and choose what happens next",
+          (typeof reset?.receipt?.command_completed === "boolean"
+            ? note(
+                reset.receipt.command_completed
+                  ? "Last reset command completed. Check the physical scene."
+                  : "Last reset did not complete. Inspect the scene before another attempt.",
+              )
+            : "") +
+            note(
+              !valid
+                ? "Reset is unavailable or its target is unverified. Check the saved target and device status."
+                : activeRun
+                  ? "Reset only returns to the recorded arm and gripper targets. Props must be arranged separately."
+                  : "Return to the saved fixed pose without starting an experiment.",
+            ) +
+            locked(
+              activeRun ? "experiment" : "hardware",
+              activeRun ? "reset-only" : "return-pose",
+              activeRun ? "Reset only" : "Return to fixed pose",
+            ) +
+            (activeRun && valid && !e.model_failure_blocks_reset
+              ? locked(
+                  "experiment",
+                  "reset-continue",
+                  e.attempts >= e.maximum_attempts
+                    ? "Continue to final assessment"
+                    : "Reset and continue",
+                )
+              : ""),
+        );
+      }
+      break;
+    }
+    default:
+      return "";
+  }
+  return (
+    '<section class="recovery-guide" data-guide="' +
+    E(k) +
+    '"><div class="guide-head"><div><span class="kicker">Operator guidance</span><h2>' +
+    E(heading) +
+    "</h2></div>" +
+    consoleLink +
+    "</div>" +
+    (page === "safety" &&
+    !["unconfirmed", "latched", "takeover", "unknown", "offline"].includes(k)
+      ? note(
+          "Physical E-stop pressed? Keep the workcell stopped until the cause is resolved on site. This page only reports the software stop.",
+        )
+      : "") +
+    note(intro) +
+    (cards.length
+      ? '<div class="guide-steps">' + cards.join("") + "</div>"
+      : "") +
+    (page === "desk" &&
+    requestedScene &&
+    ["running", "scene", "review-preparation"].includes(k) &&
+    !active(e)
+      ? action("close-scene", "Hide scene controls")
+      : "") +
+    "<small>Read-only preview. Physical actions are available only in the authorized console, subject to its interlocks.</small></section>"
+  );
+}
+
 function rail(s) {
   if (!s?.online) return "";
   return `<div class="rail">${[
@@ -347,7 +717,7 @@ function rail(s) {
     )}<a href="#hardware">Inspect hardware ${ic("arrow-up-right")}</a></div>`;
 }
 function draftPanel() {
-  return `<div class="workform"><div class="kicker">Experiment preparation</div><h2>New experiment</h2><label>Task goal<textarea data-draft="goal" rows="2" placeholder="What should the robot do?">${E(draft.goal)}</textarea></label><label>Success criteria<textarea data-draft="criteria" rows="2" placeholder="What should the final scene look like?">${E(draft.criteria)}</textarea></label><div id="draft-preflight"></div><div class="formfoot">${action("review", "Review setup →")}<span id="draft-status">Browser draft only</span></div><a class="textlink" href="#library">Load a saved task</a></div>`;
+  return `<div class="workform"><div class="kicker">Experiment preparation</div><h2>New experiment</h2><label>Task goal<textarea data-draft="goal" rows="2" placeholder="What should the robot do?">${E(draft.goal)}</textarea></label><label>Success criteria<textarea data-draft="criteria" rows="2" placeholder="What should the final scene look like?">${E(draft.criteria)}</textarea></label><div id="draft-preflight"></div><div class="formfoot">${action("review", "Review setup →")}<span id="draft-status">Browser draft only</span></div><a class="textlink" href="#library">Load a saved task</a> ${action("scene-controls", "Correct the scene")}</div>`;
 }
 function review() {
   modal(
@@ -383,7 +753,9 @@ const humanReason = (reason) =>
     : title(reason);
 function timeline(e) {
   const retry = retryFor(e),
-    reason = e.model_failure?.category || e.reason;
+    reason =
+      (e.model_failure?.status !== "resolved" && e.model_failure?.category) ||
+      e.reason;
   const attention =
     !!retry ||
     ["error", "interrupted", "waiting_operator", "waiting_reset"].includes(
@@ -396,14 +768,16 @@ function timeline(e) {
       error: "Run error",
     }[e.status] || title(e.status);
   const headline = e.status === "error" && reason ? humanReason(reason) : state;
-  const note = retry
-    ? "Waiting for an operator to retry. The experiment has not resumed."
-    : e.status === "waiting_reset"
-      ? "Review the scene before authorizing the next attempt."
-      : e.status === "generating"
-        ? "Source appears in the record when the Runtime saves it."
-        : "";
-  const a = agentActivity;
+  const note = critical(recoveryState(physical))
+    ? "See the operator guidance above before taking another action."
+    : retry
+      ? "Waiting for an operator to retry. The experiment has not resumed."
+      : e.status === "waiting_reset"
+        ? "Review the scene before authorizing the next attempt."
+        : e.status === "generating"
+          ? "Source appears in the record when the Runtime saves it."
+          : "";
+  const a = critical(recoveryState(physical)) ? null : agentActivity;
   const activity = a
     ? `<p class="agent-activity"><strong>Coding agent</strong> · ${E(a.stale ? "Progress unavailable" : a.seen ? a.lastLabel : "Waiting for first activity")}${!a.stale && a.tool ? " · " + E(a.tool) : ""} · ${a.quiet}s since ${a.seen ? "last reported activity" : a.knownStart ? "request start" : "monitoring began"}${a.diagnostic ? " · " + E(a.diagnostic) : ""}</p>`
     : "";
@@ -411,7 +785,7 @@ function timeline(e) {
     <h2 class="runstate ${attention ? "attention" : ""}">${E(headline)}</h2>
     ${activity || `<p class="runhint">${E(note || (reason ? humanReason(reason) : ""))}</p>`}
     <div class="brief"><div class="brieftop"><span>Task</span>${action("task-brief", "Full brief ↗")}</div><p class="task-excerpt" dir="auto">${E(e.goal || "No goal recorded.")}</p></div>
-    <div class="runlinks">${action("versions", "Inspect versions ↓")}${action("run-controls", "Run controls ↗")}${retry ? locked("experiment", retry, retryNames[retry]) : ""}</div>`;
+    <div class="runlinks">${action("versions", "Inspect versions ↓")}${action("run-controls", "Run controls ↗")}${recoveryState(physical) === "none" ? action("scene-controls", "Correct the scene") : ""}</div>`;
 }
 let runDialog = null;
 function refreshRunDialog(e) {
@@ -420,7 +794,9 @@ function refreshRunDialog(e) {
     $("#details").close();
     return;
   }
-  const reason = e.model_failure?.category || e.reason;
+  const reason =
+    (e.model_failure?.status !== "resolved" && e.model_failure?.category) ||
+    e.reason;
   if (runDialog.kind === "task-brief") {
     slot(
       "run-dialog-content",
@@ -432,36 +808,13 @@ function refreshRunDialog(e) {
     );
     return;
   }
-  const retry = retryFor(e),
-    commands = (keys) =>
-      many("experiment", keys.filter((k) => k !== retry).join(" "));
   slot(
     "run-dialog-content",
-    '<p class="run-lock">' +
-      ic("circle-dot") +
-      " Physical controls are locked on this preview.</p>" +
-      row("Run status", title(e.status)) +
+    row("Run status", title(e.status)) +
       (reason ? row("Latest decision", humanReason(reason)) : "") +
-      (retry
-        ? '<div class="next-action"><h3>Pending retry</h3>' +
-          locked("experiment", retry, retryNames[retry]) +
-          "</div>"
-        : "") +
-      "<h3>Experiment</h3>" +
-      commands(["pause", "end"]) +
-      "<h3>Scene &amp; reset</h3>" +
+      many("experiment", "pause end") +
+      action("scene-controls", "View correction and recovery steps") +
       field("operator-note", "Scene or reset note") +
-      commands([
-        "reset-only",
-        "reset-continue",
-        "confirm-reset",
-        "review-preparation",
-        "unlock",
-      ]) +
-      fold(
-        "Other retries",
-        commands(["retry-initial", "retry-model", "retry-review"]),
-      ) +
       (e.model_progress
         ? fold(
             "Model request progress",
@@ -715,7 +1068,7 @@ function logBody(r) {
         "Independent replay",
         row("Version", v.version) +
           row(
-            "Recorded revision",
+            "Replay target (latest revision in this version)",
             ps.at(-1)?.program_id || "Original program",
           ) +
           '<label><input type="checkbox"> Record global camera</label>' +
@@ -847,14 +1200,35 @@ function paint() {
       ? "Connecting to physical Runtime…"
       : "Physical Runtime unavailable";
   b.dataset.connection = s ? "online" : "offline";
+  const k = recoveryState(s, requestedScene || page === "safety");
+  const inGuide =
+    (page === "desk" || page === "safety" || critical(k)) &&
+    k !== "none" &&
+    physical !== null;
+  slot("operator-guide", inGuide ? recoveryGuide(s, k) : "");
+  const priority =
+    inGuide && critical(k)
+      ? [
+          s?.session || "",
+          k,
+          s?.diagnosis?.stop?.receipt?.request_id || "",
+        ].join("/")
+      : "";
+  if (priority && priority !== lastCritical) {
+    if ($("#details").open) $("#details").close();
+    $("#operator-guide").focus({ preventScroll: true });
+    $("#operator-guide").scrollIntoView({ block: "nearest" });
+  }
+  if (["unconfirmed", "latched", "takeover"].includes(k)) requestedScene = true;
+  lastCritical = priority;
   let f = flags(s);
   slot(
     "alert",
-    s && f.length && page !== "safety"
+    s && f.length && page !== "safety" && !critical(k)
       ? `<div role="alert"><a href="#safety" class="warning">${ic("triangle-alert")} ${E(f.join(" · "))} <b>View recovery →</b></a></div>`
       : "",
   );
-  const a = s && agentActivity;
+  const a = s && !critical(k) && agentActivity;
   const message =
     !a || a.level === "normal"
       ? ""
@@ -914,6 +1288,13 @@ async function states() {
     s = { online: false };
   }
   if (n !== stateJob) return;
+  if (
+    s.session !== physical?.session ||
+    s.experiment?.session_id !== physical?.experiment?.session_id
+  ) {
+    requestedScene = false;
+    guideSide = "left";
+  }
   if (s.session !== physical?.session) {
     dropCam();
     resetRecord();
@@ -997,10 +1378,9 @@ function hardware(s) {
       ) +
         fold(
           "Fixed pose and manual positioning",
-          many(
-            "hardware",
-            "save-pose return-pose guide hold open-gripper close-gripper move-pose move-joints",
-          ) + `<a href="#tools">Open motion workbench →</a>`,
+          many("hardware", "save-pose return-pose move-pose") +
+            action("scene-controls", "Open scene controls") +
+            action("motion-workbench", "Open motion workbench →"),
         ) +
         fold(
           "Gripper endpoint calibration",
@@ -1033,18 +1413,15 @@ function hardware(s) {
   );
 }
 function safety(s) {
-  stateBody(
-    "safety",
-    `<div id="safety-live"></div><div id="safety-actions"></div>`,
-  );
+  stateBody("safety", `<div id="safety-live"></div>`);
   const d = s?.diagnosis || {},
     h = d.health || {},
     pack = aux.recovery || {},
-    stop = pack["emergency-stop"] || d.stop || {},
+    stop = d.stop || {},
     f = flags(s);
   slot(
     "safety-live",
-    `<div class="safetyline"><div class="kicker">Stop channel</div><h2>${!s || s.stop_latched == null ? "Stop state unknown" : s.stop_latched ? "Software stop latched" : "Software stop clear"}</h2><p>Use the physical E-stop in an emergency. Check its status on site. This page only reports the software stop.</p>${locked("safety", "software-stop", "Stop and hold both arms")} <a class="textlink" href="http://127.0.0.1:8772/panel" target="_blank" rel="noopener noreferrer">Open authorized console ↗</a></div>` +
+    `<div class="safetyline"><div class="kicker">Stop channel</div><b>${!s || s.stop_latched == null ? "Stop state unknown" : s.stop_latched ? "Latched" : "Software stop clear"}</b>${locked("safety", "software-stop", "Stop and hold both arms")} <a class="textlink" href="http://127.0.0.1:8772/panel" target="_blank" rel="noopener noreferrer">Open authorized console ↗</a></div>` +
       group(
         "Faults & recovery",
         f.length
@@ -1077,34 +1454,12 @@ function safety(s) {
           ? title(pack.recovery.status || pack.recovery.phase || "Reporting")
           : "Unavailable",
       ) +
-      `<div class="columns2">${["left", "right"].map((k) => group(title(k) + " arm", row("Reported state", d.arms?.[k]?.state) + row("Hold verified", human(d.arms?.[k]?.holding_verified)) + row("Native fault", d.arms?.[k]?.fault || (s ? "None reported" : "Unknown")))).join("")}</div>` +
+      `<div class="columns2">${["left", "right"].map((k) => group(title(k) + " arm", row("Reported state", d.arms?.[k]?.state) + row("Hold verified", human(d.arms?.[k]?.holding_verified)) + row("Native fault", d.arms?.[k]?.fault || (s?.arms?.[k]?.available && d.arms?.[k] ? "None reported" : "Unknown")))).join("")}</div>` +
       fold("Stop receipt and manual override status", pre(stop)) +
       fold(
         "Affected devices, operations and recovery receipts",
         pre({ health: h, controller: d.robot, recovery: pack.recovery }),
       ),
-  );
-  slot(
-    "safety-actions",
-    group(
-      "Operator recovery",
-      `<p>Recovery leaves the experiment paused. Inspect an interrupted action before choosing the next operation.</p>` +
-        fold(
-          "Inspect and recover devices",
-          many("safety", "cancel-operation prepare-recovery recover-devices"),
-        ) +
-        fold(
-          "Manual takeover while stopped",
-          choices("takeover-side", "Arm", ["Left", "Right"], "Left") +
-            field("hold-delay", "Guide countdown (s)", "", "number") +
-            many("safety", "manual-guide manual-hold manual-open"),
-        ) +
-        fold(
-          "Release the stop and restore controls",
-          many("safety", "release-stop enable-controls") +
-            empty("Releasing the latch does not resume the experiment."),
-        ),
-    ),
   );
 }
 function calibration(s) {
@@ -1348,7 +1703,10 @@ function frozen(s) {
   );
 }
 function tools(s) {
-  stateBody("tools", `<div id="toolnav"></div><div id="toolcontent"></div>`);
+  stateBody(
+    "tools",
+    `<p class="tool-purpose">For station maintainers investigating motion, perception, API calls and archived evidence. For an experiment correction, use the Experiment desk.</p><div id="toolnav"></div><div id="toolcontent"></div>`,
+  );
   const pack = aux.diagnostics || {},
     op = pack.operator,
     cap = pack["cap/state"],
@@ -1371,7 +1729,7 @@ function tools(s) {
       ) +
       fold(
         "Single joint and gripper settings",
-        `<div class="fields">${choices("joint", "Joint", ["1", "2", "3", "4", "5", "6"], "1")}${field("jointpos", "Target (rad)", "", "number")}${field("width", "Gripper width (m)", "", "number")}</div>${many("hardware", "move-joints open-gripper close-gripper")}${many("tools", "gripper")}`,
+        `<div class="fields">${choices("joint", "Joint", ["1", "2", "3", "4", "5", "6"], "1")}${field("jointpos", "Target (rad)", "", "number")}${field("width", "Gripper width (m)", "", "number")}</div>${many("hardware", "move-joints close-gripper")}${many("tools", "gripper")}`,
       ) +
       fold(
         "Endpoint deviation and owner feedback",
@@ -1448,6 +1806,24 @@ function tools(s) {
   slot("toolcontent", html);
 }
 async function modalAction(k) {
+  if (k === "close-scene") {
+    requestedScene = false;
+    paint();
+    return;
+  }
+  if (k === "scene-controls") {
+    requestedScene = true;
+    if ($("#details").open) $("#details").close();
+    if (page !== "desk" && page !== "safety") location.hash = "desk";
+    else paint();
+    requestAnimationFrame(() => $("#operator-guide")?.focus());
+    return;
+  }
+  if (k === "motion-workbench") {
+    toolTab = "motion";
+    location.hash = "tools";
+    return;
+  }
   if (k === "agent-models") {
     setupTab = "models";
     if (page === "library") paint();
@@ -1759,6 +2135,11 @@ document.addEventListener(
 );
 document.addEventListener("change", (e) => {
   const a = e.target;
+  if (a.hasAttribute("data-guide-side")) {
+    guideSide = a.value === "right" ? "right" : "left";
+    paint();
+    return;
+  }
   if (a.id === "kind") {
     kind = a.value;
     dropCam();

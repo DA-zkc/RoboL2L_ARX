@@ -1117,3 +1117,74 @@ dialog#details:has(.run-dialog-content) .dismiss {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+#operator-guide {
+  scroll-margin-top: 64px;
+}
+.recovery-guide {
+  padding: 14px 18px;
+  margin: 0 0 14px;
+  border-inline-start: 3px solid #ab8046;
+  background: #f5efe3;
+  color: #382f22;
+}
+.recovery-guide[data-guide="latched"],
+.recovery-guide[data-guide="unconfirmed"],
+.recovery-guide[data-guide="takeover"],
+.recovery-guide[data-guide="fault"] {
+  border-color: #aa5a48;
+  background: #f6eee9;
+}
+.guide-head,
+.guide-side {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.recovery-guide p,
+.tool-purpose {
+  margin: 4px 0 8px;
+  line-height: 1.45;
+}
+.recovery-guide h2 {
+  color: var(--ink);
+  margin: 4px 0;
+}
+.guide-link {
+  font-weight: 650;
+}
+.guide-steps {
+  display: flex;
+  gap: 12px 28px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.guide-step {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.guide-step > strong {
+  display: block;
+}
+.guide-step .actions {
+  margin: 5px 0;
+}
+.guide-side {
+  justify-content: flex-start;
+}
+.guide-side label {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+.guide-tools details {
+  margin: 0;
+}
+.guide-tools select {
+  width: auto;
+}
+.recovery-guide small {
+  display: block;
+  color: #5d5449;
+}

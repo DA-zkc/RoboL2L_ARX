@@ -54,3 +54,13 @@ class Evidence(unittest.TestCase):
     def test_faults_keep_hold_and_inspection_separate(self):
         d=wd.safety({'recovery_requires_inspection':True,'robot':{'native_fault':True,'arms':{'left':{'holding':True,'holding_verified':False}}}}, {'software_stop':{'latched':True}}, {})
         self.assertTrue(d['health']['recovery_requires_inspection']);self.assertFalse(d['arms']['left']['holding_verified']);self.assertTrue(d['stop']['latched'])
+    def test_positioning_uses_current_experiment_and_preserves_unknown(self):
+        src={'teach':{'active':True,'side':'right'},'reset':{'kind':'experiment','available':True,'session_id':RID,'receipt':{'command_completed':False}}}
+        self.assertIsNone(wd.positioning(src,'other'))
+        self.assertIsNone(wd.positioning(None,RID))
+        out=wd.positioning(src,RID);self.assertTrue(out['teach']['active']);self.assertFalse(out['reset']['receipt']['command_completed'])
+        self.assertNotIn('session_id',out['reset'])
+    def test_review_window_exposes_flag_only_while_reviewing(self):
+        d=wd.experiment({'status':'reviewing','review_preparation_token':'test-window'})
+        self.assertTrue(d['review_preparation_available']);self.assertNotIn('test-window',repr(d))
+        self.assertFalse(wd.experiment({'status':'executing','review_preparation_token':'test-window'})['review_preparation_available'])

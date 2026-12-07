@@ -13,8 +13,9 @@ def fields(d,keys):
     return clean({k:d[k] for k in keys.split() if isinstance(d,dict) and k in d})
 def experiment(d):
     if not isinstance(d,dict) or d.get('synthetic') is True:return None
-    out=fields(d,'goal criteria status attempts maximum_attempts busy reason active_replay stage node outcome operator_summary physical_task_success gate model_failure model_progress reset_speed_multiplier speed_factor model_retry_supported review_retry_supported initialization_retry_available fixed_initial_pose_error steps')
+    out=fields(d,'goal criteria status attempts maximum_attempts busy reason active_replay stage node outcome operator_summary physical_task_success gate model_failure model_failure_blocks_reset model_progress reset_speed_multiplier speed_factor model_retry_supported review_retry_supported initialization_retry_available fixed_initial_pose_error steps')
     out['session_id']=d.get('session_id');out['fixed_initial_pose']=fields(d.get('fixed_initial_pose'),'id saved_at robot_state gripper_native_readings_rad');out['versions']=[fields(v,'version status counted reason outcome')|{'revisions':len(v.get('programs') or [v])} for v in d.get('versions',[]) if isinstance(v,dict)]
+    out['review_preparation_available']=bool(d.get('review_preparation_token')) and d.get('status')=='reviewing'
     return out
 def record(d):
     if d.get('synthetic') is not False:raise ValueError('Physical evidence required')
@@ -43,3 +44,10 @@ def project(key,d):
     if key=='evidence':return fields(d,'events artifacts')
     if key=='manual-positioning/status':return fields(d,'teach blocked_reason reset')
     return clean(d)
+
+def positioning(value, run_id):
+    if not isinstance(value,dict):return None
+    reset=value.get('reset') or {}
+    if reset.get('kind')=='experiment' and reset.get('session_id')!=run_id:return None
+    return fields(value,'blocked_reason')|{'teach':fields(value.get('teach'),'active phase side error can_acknowledge can_recheck_hold'),
+        'reset':fields(reset,'kind available speed_multiplier status')|{'receipt':fields(reset.get('receipt'),'command_completed time')}}

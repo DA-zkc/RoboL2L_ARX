@@ -52,7 +52,7 @@ const rooms = {
       return route.fulfill({ json: d });
     });
     if (process.env.STUDIO_STAGE_ASSETS)
-      for (const asset of ["live.js", "live.css"])
+      for (const asset of ["live.js", "live.css", "recovery.mjs"])
         await page.route("**/" + asset, (r) =>
           r.fulfill({
             path: path.resolve(__dirname, "../static", asset),

@@ -107,7 +107,12 @@ const base = process.env.STUDIO_TEST_URL || "http://127.0.0.1:8782";
       await r.fulfill({ json: d });
     });
     if (process.env.STUDIO_STAGE_ASSETS)
-      for (const asset of ["live.js", "live.css", "agent-activity.mjs"])
+      for (const asset of [
+        "live.js",
+        "live.css",
+        "agent-activity.mjs",
+        "recovery.mjs",
+      ])
         await page.route("**/" + asset, (r) =>
           r.fulfill({
             path: path.resolve(__dirname, "../static", asset),
@@ -184,15 +189,16 @@ const base = process.env.STUDIO_TEST_URL || "http://127.0.0.1:8782";
     await page
       .getByRole("heading", { name: "Software stop latched" })
       .waitFor();
-    await page
-      .getByText("Inspect and recover devices", { exact: true })
-      .click();
+    await page.locator('[data-guide="unconfirmed"]').waitFor();
     assert.equal(
-      await page.locator("#safety-actions input[type=checkbox]").count(),
+      await page.locator("#operator-guide input[type=checkbox]").count(),
       0,
     );
     assert.equal(await page.locator("dialog[open]").count(), 0);
-    assert(await page.locator('[data-contract$="/release-stop"]').isDisabled());
+    assert.equal(
+      await page.locator('[data-contract$="/release-stop"]').count(),
+      0,
+    );
     assert.deepEqual(writes, []);
     assert.deepEqual(errors, []);
     console.log(
