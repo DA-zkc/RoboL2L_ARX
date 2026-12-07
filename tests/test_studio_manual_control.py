@@ -105,6 +105,25 @@ class ManualWorkspaceTests(unittest.TestCase):
         self.assertFalse(self.rt.allow_motion)
         self.exp.authorize_reset.assert_not_called()
 
+    def test_reset_speed_receipts_and_frozen_experiment(self):
+        fixed=self.exp.fixed_initial_pose
+        fixed.load.return_value={'id':'saved'}
+        fixed.submit_return.return_value={'id':'job'}
+        self.call('reset',target='saved',speed_multiplier=0.7)
+        self.assertEqual(fixed.submit_return.call_args.args[1:],('saved',0.7))
+        self.rt.jobs['job']={'operation':'fixed_initial_pose_return','status':'completed',
+                             'result':{'result':{'ok':False,'error':{'message':'fixture feedback missing'}}}}
+        self.assertIs(self.ctrl.job_summary()['ok'],False)
+        self.exp.active.return_value=True
+        self.exp.state={'session_id':'run','initial':{'x':1},'interventions':[{'kind':'arm_return_result','command_completed':True}]}
+        with self.assertRaisesRegex(ValueError,'invalid_manual_arguments'):
+            self.call('reset',target='experiment',speed_multiplier=.5)
+        self.call('reset',target='experiment')
+        self.assertIn('not confirmed', self.ctrl.status(self.owner)['receipt'])
+        self.exp.state['interventions'].append({'kind':'arm_return_result','command_completed':True})
+        self.assertIn('completed',self.ctrl.status(self.owner)['receipt'])
+        self.exp.authorize_reset.assert_not_called()
+
     def test_restore_is_explicit_and_never_releases_an_emergency_stop(self):
         self.rt.request_execution_abort()
         self.rt.paused = True

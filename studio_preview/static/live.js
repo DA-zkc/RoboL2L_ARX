@@ -337,6 +337,15 @@ let previousSample = false,
 const consoleLink =
   '<a class="textlink" href="http://127.0.0.1:8772/panel#experiment-panel" target="_blank" rel="noopener noreferrer">Authorized console ↗</a>';
 const steps = {
+  attention: [
+    "Station needs attention",
+    "Review the reported device issue before starting.",
+  ],
+  ready: ["Station ready", "No current stop or device fault reported."],
+  telemetry: [
+    "Experiment status unavailable",
+    "Check the authorized experiment console before preparing another run.",
+  ],
   offline: [
     "Runtime unavailable",
     "Check the workcell on site. Use the physical E-stop if there is danger.",
@@ -408,6 +417,12 @@ function safetyStep(s, k) {
   const jump = (mode, text) =>
     `<a class="action" href="#manual/${mode}">${text} →</a>`;
   let actions = "";
+  if (k === "attention")
+    actions =
+      flags(s)
+        .map((x) => `<span>${E(x)}</span>`)
+        .join(" · ") +
+      ' <a class="action" href="#hardware">Inspect hardware →</a>';
   if (k === "unconfirmed")
     actions =
       Object.entries({ left: "Left", right: "Right" })
@@ -520,6 +535,8 @@ function manual(s) {
     stop: s?.diagnosis?.stop,
     teach: pos?.teach,
     reset: pos?.reset?.available ? pos.reset.kind : null,
+    reset_speed: pos?.reset?.speed_multiplier,
+    last_return: pos?.reset?.receipt,
   });
   camInfo();
 }
@@ -546,13 +563,25 @@ function rail(s) {
       "",
     )}<a href="#hardware">Inspect hardware ${ic("arrow-up-right")}</a></div>`;
 }
+const authorizedLink = (href, label) =>
+  `<a class="textlink" href="${href}" target="_blank" rel="noopener noreferrer">${E(label)} ↗</a>`;
 function draftPanel() {
   return `<div class="workform"><div class="kicker">Experiment preparation</div><h2>New experiment</h2><label>Task goal<textarea data-draft="goal" rows="2" placeholder="What should the robot do?">${E(draft.goal)}</textarea></label><label>Success criteria<textarea data-draft="criteria" rows="2" placeholder="What should the final scene look like?">${E(draft.criteria)}</textarea></label><div id="draft-preflight"></div><div class="formfoot">${action("review", "Review setup →")}<span id="draft-status">Browser draft only</span></div><a class="textlink" href="#library">Load a saved task</a> ${action("scene-controls", "Correct the scene")}</div>`;
+}
+function showSavedDraft() {
+  const saved = save("draft", draft);
+  if (active(physical?.experiment))
+    modal(
+      saved ? "Draft saved for the next experiment" : "Draft kept in this tab",
+      row("Task goal", draft.goal) +
+        "<p>The current experiment is unchanged.</p>",
+    );
+  else location.hash = "desk";
 }
 function review() {
   modal(
     "Review experiment setup",
-    `<p>Start would return both arms and grippers to the saved target before recording the initial scene.</p>${row("Goal", draft.goal || "Missing")}${row("Success criteria", draft.criteria || "Missing")}${row("Fixed pose", physical?.experiment?.fixed_initial_pose?.id || "Not verified")}${row("Physical issues", flags(physical).join(" · ") || "None reported") + fold("Fixed initial pose and grippers", pre(physical?.experiment?.fixed_initial_pose || {})) + fold("Agent input", row("Model mode", aux.setup?.["experiment/settings"]?.mode) + row("Reference library", aux.setup?.["experiment/skills"]?.active || "None selected") + locked("experiment", "preview-input") + empty("Capturing a new observation for the exact agent prompt requires the authorized console."))}<div class="fields">${field("speed", "Execution speed factor", draft.speed, "number")}${field("reset", "Reset speed multiplier", draft.reset, "number")}</div><fieldset><legend>Record camera video</legend>${Object.entries(
+    `<p>Start would return both arms and grippers to the saved target before recording the initial scene.</p>${row("Goal", draft.goal || "Missing")}${row("Success criteria", draft.criteria || "Missing")}${row("Fixed pose", physical?.experiment?.fixed_initial_pose?.id || "Not verified")}${row("Physical issues", flags(physical).join(" · ") || "None reported") + fold("Fixed initial pose and grippers", pre(physical?.experiment?.fixed_initial_pose || {})) + fold("Agent input", row("Model mode", aux.setup?.["experiment/settings"]?.mode) + row("Reference library", draft.skills ?? aux.setup?.["experiment/skills"]?.active ?? "None selected") + locked("experiment", "preview-input") + empty("Capturing a new observation for the exact agent prompt requires the authorized console."))}<div class="fields">${field("speed", "Execution speed factor", draft.speed, "number")}${field("reset", "Reset speed multiplier", draft.reset, "number")}</div><fieldset><legend>Record camera video</legend>${Object.entries(
       names,
     )
       .map(
@@ -561,7 +590,7 @@ function review() {
       )
       .join(
         "",
-      )}</fieldset>${locked("experiment", "start")}<p class="note">Start is locked. Changes stay in this browser.</p>`,
+      )}</fieldset>${locked("experiment", "start")}<p class="note">This draft stays in this browser. ${authorizedLink("http://127.0.0.1:8772/panel#experiment-panel", "Open authorized experiment console")}</p>`,
   );
 }
 const retryFor = (e) =>
@@ -673,12 +702,13 @@ function active(e) {
 function desk(s) {
   const e = s?.experiment,
     run = active(e),
-    key = "desk" + run;
+    unknown = !!s && !e,
+    key = "desk" + run + unknown;
   if (viewKey !== key) {
     viewKey = key;
     dropCam();
     $("#body").innerHTML =
-      `<div id="rail"></div><div class="deskline ${run ? "running-desk" : ""}">${camera()}<section class="taskarea" id="task">${run ? "" : draftPanel()}</section></div><section class="logarea"><div class="sectionhead"><h2>Experiment record</h2></div><div id="log"></div></section>`;
+      `<div id="rail"></div><div class="deskline ${run ? "running-desk" : ""}">${camera()}<section class="taskarea" id="task">${unknown ? group("Experiment status unavailable", consoleLink) : run ? "" : draftPanel()}</section></div><section class="logarea"><div class="sectionhead"><h2>Experiment record</h2></div><div id="log"></div></section>`;
     camInfo();
   }
   slot("rail", rail(s));
@@ -687,11 +717,13 @@ function desk(s) {
       "draft-preflight",
       '<div class="prepstrip"><div><small>Starting pose</small><b>' +
         E(
-          e?.fixed_initial_pose?.id
-            ? "Saved"
-            : s
-              ? "Not configured"
-              : "Unknown",
+          e?.fixed_initial_pose_error
+            ? "Needs inspection"
+            : e?.fixed_initial_pose?.id
+              ? "Saved"
+              : e
+                ? "Not configured"
+                : "Unknown",
         ) +
         "</b></div><div><small>Model mode</small><b>" +
         E(title(aux.setup?.["experiment/settings"]?.mode)) +
@@ -992,7 +1024,7 @@ function drawLog(e) {
   if (!physical?.online || !e?.session_id) {
     slot(
       "log",
-      `<div class="idlelog">${ic("list-video")}<div><b>${physical?.online ? "No current run" : "No verified run data"}</b><p>${physical?.online ? "Versions, revisions and execution feedback appear here during an experiment." : "Reconnect the physical Runtime to see its record."}</p></div><a href="#history">Run history →</a></div>`,
+      `<div class="idlelog">${ic("list-video")}<div><b>${physical?.online && e ? "No current run" : "No verified run data"}</b><p>${physical?.online ? "Versions, revisions and execution feedback appear here during an experiment." : "Reconnect the physical Runtime to see its record."}</p></div><a href="#history">Run history →</a></div>`,
     );
     return;
   }
@@ -1042,22 +1074,28 @@ function paint() {
     s && ["unconfirmed", "latched", "takeover", "fault"].includes(k)
       ? [s.session, k === "fault" ? "fault" : "stop"].join("/")
       : "";
-  if (key && key !== lastCritical && previousSample && page !== "safety") {
+  if (
+    key &&
+    key !== lastCritical &&
+    (previousSample || page === "desk") &&
+    page !== "safety"
+  ) {
     $("#details")?.close();
     location.hash = "safety";
   }
   lastCritical = key;
   const f = flags(s),
+    cameraOnly = f.length && f.every((t) => t.endsWith("camera unavailable")),
     issues =
       f.length > 1
-        ? f.every((t) => t.endsWith("camera unavailable"))
+        ? cameraOnly
           ? f.length + " camera feeds unavailable"
           : f.length + " station issues"
         : f[0];
   slot(
     "alert",
     s && f.length && page !== "safety" && !critical(k)
-      ? `<div role="alert"><a href="#safety" class="warning">${ic("triangle-alert")} ${E(issues)} <b>View recovery →</b></a></div>`
+      ? `<div role="alert"><a href="${cameraOnly ? "#hardware" : "#safety"}" class="warning">${ic("triangle-alert")} ${E(issues)} <b>${cameraOnly ? "Check camera connections" : "View recovery"} →</b></a></div>`
       : "",
   );
   const a = s && !critical(k) && agentActivity;
@@ -1126,6 +1164,7 @@ async function states() {
     aux = {};
     auxPoll = 0;
     historyChosen = "";
+    selected.clear();
     capTurn = null;
     $("#details")?.close();
   }
@@ -1187,21 +1226,24 @@ function hardware(s) {
               ]),
             ),
           )
-      : empty("Device readings unavailable."),
+      : empty(
+          "Hardware feedback unavailable. Check power and cabling, then connect from the station launcher.",
+        ),
   );
   slot(
     "hardware-kit",
     group(
       "Station setup",
-      fold(
-        "Connection and maintenance",
-        many(
-          "hardware",
-          "connect bind-camera reload restart-owner disconnect support-stop",
+      authorizedLink("http://127.0.0.1:8772/", "Open station launcher") +
+        fold(
+          "Connection and maintenance",
+          many(
+            "hardware",
+            "connect bind-camera reload restart-owner disconnect support-stop",
+          ) +
+            many("access", "request release") +
+            many("hardware", "arm disarm resume recover"),
         ) +
-          many("access", "request release") +
-          many("hardware", "arm disarm resume recover"),
-      ) +
         fold(
           "Fixed pose and manual positioning",
           many("hardware", "save-pose return-pose move-pose") +
@@ -1243,9 +1285,16 @@ function safety(s) {
     "safety",
     `<div id="safety-next"></div><details class="system-diagnostics"><summary>Station diagnostics</summary><div id="safety-live"></div></details>`,
   );
+  let step = recoveryState(s, true);
+  if (step === "scene" && !active(s?.experiment))
+    step = !s?.experiment
+      ? "telemetry"
+      : flags(s).length
+        ? "attention"
+        : "ready";
   slot(
     "safety-next",
-    safetyStep(s, recoveryState(s, true)) +
+    safetyStep(s, step) +
       '<div class="safety-links">' +
       locked("safety", "software-stop", "Stop and hold both arms") +
       consoleLink +
@@ -1302,6 +1351,8 @@ function safety(s) {
 function calibration(s) {
   const info = s?.cal_details || {},
     b = s?.calibration?.batch,
+    countsKnown =
+      Array.isArray(info.samples) && (b != null || info.samples.length > 0),
     report = info.report;
   stateBody(
     "calibration",
@@ -1328,7 +1379,13 @@ function calibration(s) {
             : "Unknown",
       ) +
         row("Calibration ID", s?.calibration?.session) +
-        row("Capture batch", b?.id || (s && b ? "No open batch" : "Unknown")),
+        row("Capture batch", b?.id || (s && b ? "No open batch" : "Unknown")) +
+        (s
+          ? authorizedLink(
+              "http://127.0.0.1:8773/hardware/calibration",
+              "Open authorized calibration",
+            )
+          : authorizedLink("http://127.0.0.1:8772/", "Open station launcher")),
     ),
   );
   if (calPane === "view") {
@@ -1346,7 +1403,7 @@ function calibration(s) {
   }
   slot(
     "cal-tool",
-    `<div class="columns2"><div>${row("Left arm samples", (info.samples || []).filter((x) => x.side === "left").length)}${row("Right arm samples", (info.samples || []).filter((x) => x.side === "right").length)}${fold("Sample list and teach status", pre({ samples: info.samples, teach: info.teach }))}</div><div>${row("Validation report", report ? "Available" : s ? "No report recorded" : "Unknown")}${fold("Validation tolerances for this review", `<div class="fields">${field("px", "Max reprojection (px)", limits.px, "number")}${field("mm", "Max translation (mm)", limits.mm, "number")}${field("deg", "Max rotation (°)", limits.deg, "number")}</div><p class="note">Local review only. These limits do not change the Runtime.</p>${action("limits", "Compare with report")}`)}</div></div>${
+    `<div class="columns2"><div>${row("Left arm samples", countsKnown ? info.samples.filter((x) => x.side === "left").length : "Unknown")}${row("Right arm samples", countsKnown ? info.samples.filter((x) => x.side === "right").length : "Unknown")}${fold("Sample list and teach status", pre({ samples: info.samples, teach: info.teach }))}</div><div>${row("Validation report", report ? "Available" : b ? "No report recorded" : "Unknown")}${fold("Validation tolerances for this review", `<div class="fields">${field("px", "Max reprojection (px)", limits.px, "number")}${field("mm", "Max translation (mm)", limits.mm, "number")}${field("deg", "Max rotation (°)", limits.deg, "number")}</div><p class="note">Local review only. These limits do not change the Runtime.</p>${action("limits", "Compare with report")}`)}</div></div>${
       report
         ? group(
             "Held-out errors",
@@ -1379,10 +1436,10 @@ let calPane = "status",
 function archives(s) {
   stateBody(
     "history",
-    `<div class="toolbar"><label>Find runs<input id="search" type="search" placeholder="Goal, status, ID or tag" value="${E(filter)}"></label>${action("select-runs", "Select visible")}<button class="action" data-action="archive-tools">Manage selection</button></div><section class="group"><h2>Physical runs</h2><div id="records"></div></section><section id="historic"></section>`,
+    `<div class="toolbar"><label>Find runs<input id="search" type="search" placeholder="Goal, summary, status, ID or tag" value="${E(filter)}"></label>${action("select-runs", "Select visible")}<button class="action" data-action="archive-tools">Manage selection</button></div><section class="group"><h2>Physical runs</h2><div id="records"></div></section><section id="historic"></section>`,
   );
   const rows = (s?.records || []).filter((x) =>
-    [x.goal, x.status, x.session_id, ...(x.tags || [])]
+    [x.goal, x.status, x.session_id, x.operator_summary, ...(x.tags || [])]
       .join(" ")
       .toLowerCase()
       .includes(filter.toLowerCase()),
@@ -1740,8 +1797,7 @@ async function modalAction(k) {
   if (k === "reuse" && rec?.goal) {
     draft.goal = rec.goal;
     draft.criteria = rec.criteria || "";
-    save("draft", draft);
-    location.hash = "desk";
+    showSavedDraft();
   }
   if (k === "select-runs") {
     const boxes = [...document.querySelectorAll("[data-pick]")],
@@ -1879,10 +1935,15 @@ document.addEventListener("click", async (e) => {
         criteria: p.criteria || "",
         speed: String(p.speed ?? draft.speed),
         reset: String(p.reset_speed_multiplier ?? draft.reset),
-        cameras: p.record_cameras || [],
+        skills: p.skills || "",
+        cameras: (Array.isArray(p.record_cameras)
+          ? p.record_cameras
+          : String(p.record || "")
+              .split(",")
+              .map((x) => x.trim())
+        ).filter((k) => Object.hasOwn(names, k)),
       };
-      save("draft", draft);
-      location.hash = "desk";
+      showSavedDraft();
     }
   }
   if (x.run) {

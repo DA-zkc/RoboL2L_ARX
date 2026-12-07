@@ -143,7 +143,7 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                         rs=(runtime.connection or {}).get('robot_state') or {}
                         stop=runtime.emergency_status()
                         return self.send(200,dict(info,session=os.environ.get('ROBOL2L_MANAGED_SESSION'),
-                            arms={side:dict(available=(robot.get('arms') or {}).get(side,{}).get('available') is True and not robot.get('stale'),
+                            arms={side:dict(available=(robot.get('arms') or {}).get(side,{}).get('available') is True and (robot.get('arms') or {}).get(side,{}).get('stale') is False and robot.get('stale') is False and not robot.get('client_lost'),
                                 positions_rad=(rs.get('joint_positions') or {}).get(side),pose_at=rs.get('timestamp_s'),
                                 gripper=(rs.get('gripper_positions') or {}).get(side)) for side in ('left','right')},
                             pose_details={'end_effector_poses':rs.get('end_effector_poses') or {}},

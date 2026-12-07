@@ -28,6 +28,7 @@ class ManualControl:
         self.plan=None
         self.receipt=None
         self.last_job=None
+        self.reset_cursor=None
 
     def active_worker(self):
         return self.exp.busy() or bool(self.cap.thread and self.cap.thread.is_alive())
@@ -59,17 +60,25 @@ class ManualControl:
         if not self.exp.active():
             try: fixed=(self.exp.fixed_initial_pose.load() or {}).get('id')
             except (ValueError,OSError,KeyError):pass
+        state=self.exp.state or {}
+        receipt=self.receipt
+        if self.reset_cursor and self.reset_cursor[0]==self.scope() and not busy:
+            result=next((v for v in reversed(state.get('interventions',[])[self.reset_cursor[1]:])
+                         if v.get('kind')=='arm_return_result'),{})
+            receipt=('Reset command completed · check the physical scene' if result.get('command_completed') is True
+                     else 'Reset not confirmed · inspect the experiment record')
         return dict(enabled=self.enabled,epoch=self.station_epoch(),version=self.version,run=self.scope(),
             owned=bool(self.owner),mine=mine,busy=busy, fixed=fixed,
             reset='experiment' if self.exp.active() and (self.exp.state or {}).get('initial') else 'fixed' if fixed else None,
-            receipt=self.receipt if mine else None,teach=self.teach.status(),
+            reset_speed=state.get("reset_speed_multiplier",state.get("speed_factor",0.3)) if self.exp.active() else None,
+            receipt=receipt if mine else None,teach=self.teach.status(),
             job=self.job_summary() if mine else None)
 
     def job_summary(self):
         job=self.rt.jobs.get(self.last_job) or {}
         if not job:return None
         result=job.get('result') or {}
-        value=result.get('value',result) if isinstance(result,dict) else {}
+        value=result.get('value',result.get('result',result)) if isinstance(result,dict) else {}
         err=value.get('error') if isinstance(value,dict) else None
         return dict(status=job.get('status'),operation=job.get('operation'),ok=value.get('ok') if isinstance(value,dict) else None,
                     error=job.get('error') or (err.get('message') if isinstance(err,dict) else err),id=self.last_job)
@@ -85,6 +94,7 @@ class ManualControl:
                 self.rt.adapter.allow_motion = self.rt.allow_motion = True
             else:
                 authorize(self.rt, MANUAL_TASK.task_name, 'Manual control: '+action)
+                self.op.require_manual_policy()
             if generation != self.rt._abort_generation:
                 raise ValueError('station_or_control_changed')
             return fn()
@@ -107,6 +117,7 @@ class ManualControl:
             if self.cap.thread and self.cap.thread.is_alive():self.cap.pause()
             self.plan=None
             self.last_job=None
+            self.reset_cursor=None
             self.owner=secrets.token_hex(32)
             self.version+=1
             self.receipt='Waiting for active operations to finish' if self.active_worker() or self.rt.health_snapshot()['busy'] else 'Manual control acquired'
@@ -152,18 +163,24 @@ class ManualControl:
             self.receipt='Controls restored · experiment remains paused'
             return {}
         self.ready()
+        self.reset_cursor=None
         self.receipt=None
         self.last_job=None
         if action=='reset':
-            fields(args,'target')
             if self.exp.active():
+                fields(args,'target')
                 if args['target']!='experiment':raise ValueError('reset_target_changed')
+                cursor=(self.scope(),len((self.exp.state or {}).get("interventions",[])))
                 self.exp.return_to_initial(self.scope(),True)
+                self.reset_cursor=cursor
                 self.last_job=None
             else:
-                job=self.exp.fixed_initial_pose.submit_return(uuid4().hex,args['target'],0.3)
+                fields(args,'target',*(['speed_multiplier'] if 'speed_multiplier' in args else []))
+                speed=number(args.get('speed_multiplier',0.3))
+                if speed<=0:raise ValueError('positive_finite_return_speed_required')
+                job=self.exp.fixed_initial_pose.submit_return(uuid4().hex,args['target'],speed)
                 self.last_job=job['id']
-            self.mark('reset_only',{})
+            self.mark('reset_only',args)
             self.receipt='Reset requested · no automatic continuation'
             return {}
         if action=='read':

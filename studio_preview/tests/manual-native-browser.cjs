@@ -89,7 +89,9 @@ with tempfile.TemporaryDirectory() as td:
     assert(await btn("Execute plan").isDisabled());
     await btn("Guidance").click();
     await btn("Guide right arm").click();
-    await btn("Hold position").click();
+    await page
+      .getByRole("button", { name: /^(Hold position|Cancel countdown)$/ })
+      .click();
     await btn("Return control").click();
     await btn("Take control").waitFor();
     assert(await btn("Guide right arm").isDisabled());

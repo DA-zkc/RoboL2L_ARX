@@ -52,10 +52,12 @@ class OperatorTests(unittest.TestCase):
         manual=[e for e in events if e['kind']=='operator_call']
         self.assertTrue(manual);self.assertFalse(any(e['autonomy_evidence'] for e in manual))
         self.assertTrue((Path(self.temp.name)/'operator'/plan['handle']/'arrays.npz').exists())
-    def test_disabled_motion_and_unknown_operation_never_dispatch(self):
+    def test_paused_motion_and_unknown_operations_never_dispatch(self):
+        self.runtime.pause(True)
         result=self.call('set_gripper',{'position':.5})
         self.assertFalse(result['result']['value']['ok'])
-        for op in ('eval','__import__','go_home'):
+        self.assertIn('go_home',self.operator.tools)  # Registered public tool, still subject to Runtime gates.
+        for op in ('eval','__import__','unknown_operation'):
             with self.assertRaises(ValueError):self.operator.submit('bad',op,{})
         self.assertEqual(self.runtime.adapter.executions,0)
     def test_connection_reports_measurements_and_failures_without_enabling_motion(self):

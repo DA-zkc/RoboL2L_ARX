@@ -85,7 +85,9 @@ async function refresh() {
     stop.disabled = !stopSupported;
     workspace.update(s);
     alert.textContent = s.stop?.latched
-      ? "Software stop latched. Check the workcell on site."
+      ? s.stop.receipt?.targets_accepted === true
+        ? "Software stop latched. Check standstill on site."
+        : "Hold not confirmed. Keep clear and check both arms on site."
       : s.faulted
         ? "Station fault. Inspect the affected device in the authorized console."
         : s.paused

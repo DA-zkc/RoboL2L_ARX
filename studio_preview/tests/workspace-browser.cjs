@@ -156,6 +156,8 @@ const { chromium } = require("playwright-core"),
     await page.route("**/api/live/record/" + id, (r) =>
       r.fulfill({ json: rec }),
     );
+    await page.waitForURL("**/panel#safety");
+    await page.evaluate(() => (location.hash = "desk"));
     await page
       .locator(".task-excerpt")
       .filter({ hasText: "Fixture goal" })

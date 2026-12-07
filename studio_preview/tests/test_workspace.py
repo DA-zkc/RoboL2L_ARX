@@ -64,3 +64,9 @@ class Evidence(unittest.TestCase):
         d=wd.experiment({'status':'reviewing','review_preparation_token':'test-window'})
         self.assertTrue(d['review_preparation_available']);self.assertNotIn('test-window',repr(d))
         self.assertFalse(wd.experiment({'status':'executing','review_preparation_token':'test-window'})['review_preparation_available'])
+
+    def test_native_preset_record_and_guidance_countdown_reach_preview(self):
+        preset={'record':'global,right_wrist','speed':.04,'reset_speed_multiplier':.5,'skills':'Reference A'}
+        self.assertEqual(wd.project('experiment/presets',{'presets':[preset]})['presets'][0],preset)
+        out=wd.positioning({'teach':{'countdown_s':4},'reset':{'kind':'fixed'}},None)
+        self.assertEqual(out['teach']['countdown_s'],4)

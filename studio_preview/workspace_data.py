@@ -37,7 +37,7 @@ RES={'setup':('experiment/settings','experiment/presets','experiment/skills'), '
 def project(key,d):
     if key=='experiment/settings':
         return fields(d,'mode active profile_id active_profile codex_model reasoning api_test_supported')|{'profiles':{k:fields(v,'name provider model api_model connection_mode reasoning key_saved') for k,v in (d.get('profiles') or {}).items() if isinstance(v,dict)}}
-    if key=='experiment/presets':return {'presets':[fields(x,'id name goal criteria speed skills speed_factor reset_speed_multiplier record_cameras') for x in d.get('presets',[])]}
+    if key=='experiment/presets':return {'presets':[fields(x,'id name goal criteria speed skills speed_factor reset_speed_multiplier record record_cameras') for x in d.get('presets',[])]}
     if key=='experiment/skills':return fields(d,'active installed libraries file_count files')
     if key=='operator': return fields(d,'tools references units cap_running')
     if key=='cap/state':return fields(d,'status presentation conversation versions recent_feedback physical_task_success')|{'id':d.get('session_id')}
@@ -49,5 +49,5 @@ def positioning(value, run_id):
     if not isinstance(value,dict):return None
     reset=value.get('reset') or {}
     if reset.get('kind')=='experiment' and reset.get('session_id')!=run_id:return None
-    return fields(value,'blocked_reason')|{'teach':fields(value.get('teach'),'active phase side error can_acknowledge can_recheck_hold'),
+    return fields(value,'blocked_reason')|{'teach':fields(value.get('teach'),'active phase side countdown_s error can_acknowledge can_recheck_hold'),
         'reset':fields(reset,'kind available speed_multiplier status')|{'receipt':fields(reset.get('receipt'),'command_completed time')}}

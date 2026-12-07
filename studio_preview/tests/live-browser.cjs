@@ -21,7 +21,7 @@ const assert = require("node:assert/strict");
     await page.getByText("Physical Runtime connected").waitFor();
     assert(
       await page
-        .getByRole("button", { name: "Software stop", exact: true })
+        .getByRole("button", { name: "Software stop · locked", exact: true })
         .isDisabled(),
     );
     for (const [role, name] of Object.entries({

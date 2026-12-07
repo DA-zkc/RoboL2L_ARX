@@ -29,14 +29,13 @@ export function manualWorkspace(root, transport = null, initial = "gripper") {
     scope = "",
     mode = "",
     edit = 0,
+    fixedSpeed = "0.3",
     lastOwner = "",
     lastStop;
   const query = (q) => root.querySelector(q),
     each = (q, fn) => root.querySelectorAll(q).forEach(fn);
-  const draft = {
-    left: { percent: 50, joint: 1, delta: 0 },
-    right: { percent: 50, joint: 1, delta: 0 },
-  };
+  const emptyDraft = () => ({ percent: "", joint: 1, delta: 0 });
+  const draft = { left: emptyDraft(), right: emptyDraft() };
   const arm = () => s.arms?.[side] || {},
     pose = () => s.pose_details?.end_effector_poses?.[side];
   root.innerHTML = `<div class="mc-access"><span data-authority></span><span data-owner></span></div>
@@ -68,14 +67,14 @@ export function manualWorkspace(root, transport = null, initial = "gripper") {
       const p = d.pose || {};
       return `<div class="mc-line"><h2>Target pose</h2>${btn("copy", "Use measured pose")}</div><p data-frame></p><div class="mc-fields mc-xyz">${["x", "y", "z"].map((k) => input(k, k.toUpperCase() + " (m)", p[k])).join("")}</div><div class="mc-fields mc-quat">${["qw", "qx", "qy", "qz"].map((k) => input(k, k.toUpperCase(), p[k])).join("")}</div>${planControls()}`;
     }
-    return `<h2>Return to start</h2><p data-reset></p>${btn("reset", "Reset only", true)}`;
+    return `<h2>Return to start</h2><p data-reset></p>${s.reset === "fixed" ? input("resetSpeed", "Return speed multiplier", fixedSpeed, 'min="0"') : s.reset === "experiment" && Number.isFinite(s.reset_speed) ? `<p>Experiment return speed · ${esc(s.reset_speed)} ×</p>` : ""}${btn("reset", "Reset only", true)}<p data-last-return></p>`;
   }
   function planControls() {
     return `<details class="mc-options"><summary>Plan settings</summary>${input("speed", "Speed factor (0–1)", draft[side].speed ?? "", 'min="0" max="1" placeholder="Station default"')}</details><div class="mc-actions">${btn("plan", "Plan movement", true)}${btn("execute", "Execute plan")}</div><div data-plan-summary></div>`;
   }
   function paint(rebuild = false) {
     const stop = s.stop?.latched === true,
-      key = [side, tab, stop].join("/");
+      key = [side, tab, stop, s.reset, s.reset_speed].join("/");
     if (key !== mode || rebuild) {
       mode = key;
       query(".mc-form").innerHTML = form();
@@ -94,7 +93,7 @@ export function manualWorkspace(root, transport = null, initial = "gripper") {
         s.stop?.latched === false &&
         !s.paused &&
         !s.faulted &&
-        s.arms?.[side]?.available === true;
+        ["left", "right"].every((k) => s.arms?.[k]?.available === true);
     const row = s.stop?.manual_override?.arms?.[side] || {};
     const stoppedManual =
       real &&
@@ -178,6 +177,21 @@ export function manualWorkspace(root, transport = null, initial = "gripper") {
         ? `Native plan · ${num(plan.duration_s, 2)} s · ${plan.collision_checked === true ? "collision check reported" : "collision check not verified"}`
         : "",
     );
+    const last = s.last_return?.command_completed;
+    write(
+      "[data-last-return]",
+      typeof last === "boolean"
+        ? last
+          ? "Last reset command completed. Check the scene."
+          : "Last reset was not confirmed. Inspect the run record."
+        : "",
+    );
+    const holdButton = query(
+      '[data-man-act="hold"],[data-man-act="stop_hold"]',
+    );
+    if (holdButton)
+      holdButton.textContent =
+        guideData.phase === "countdown" ? "Cancel countdown" : "Hold position";
     const job = s.job,
       msg =
         notice ||
@@ -231,7 +245,11 @@ export function manualWorkspace(root, transport = null, initial = "gripper") {
             Number(draft[side].percent) <= 100,
           guide: clear,
           hold: real && own && active && teach.side === side,
-          reset: clear && !!s.reset,
+          reset:
+            clear &&
+            !!s.reset &&
+            (s.reset !== "fixed" ||
+              (Number.isFinite(Number(fixedSpeed)) && Number(fixedSpeed) > 0)),
           plan: clear && argsForPlan() !== null,
           execute: clear && !!plan,
           stop_open: stoppedManual,
@@ -284,7 +302,8 @@ export function manualWorkspace(root, transport = null, initial = "gripper") {
     const d = draft[side],
       v = ev.target.value;
     clear();
-    if (k === "range" || k === "percent") {
+    if (k === "resetSpeed") fixedSpeed = v;
+    else if (k === "range" || k === "percent") {
       d.editedPercent = true;
       d.percent = v;
       query(
@@ -351,7 +370,10 @@ export function manualWorkspace(root, transport = null, initial = "gripper") {
     }
     if (a === "execute") args = { side, plan: plan?.plan };
     if (a === "reset")
-      args = { target: s.reset === "experiment" ? "experiment" : s.fixed };
+      args =
+        s.reset === "experiment"
+          ? { target: "experiment" }
+          : { target: s.fixed, speed_multiplier: Number(fixedSpeed) };
     pending = true;
     const requestEdit = edit;
     plan = null;
@@ -371,13 +393,12 @@ export function manualWorkspace(root, transport = null, initial = "gripper") {
   return {
     update(next) {
       const id = [next?.session, next?.run, next?.epoch].join("/");
-      if (id !== scope) {
+      const changed = id !== scope;
+      if (changed) {
         scope = id;
         clear();
-        for (const d of Object.values(draft)) {
-          delete d.pose;
-          delete d.frame;
-        }
+        fixedSpeed = "0.3";
+        for (const k of ["left", "right"]) draft[k] = emptyDraft();
       }
       if (
         lastStop !== next?.stop?.latched ||
@@ -399,7 +420,7 @@ export function manualWorkspace(root, transport = null, initial = "gripper") {
       }
       lastStop = next?.stop?.latched;
       s = next || {};
-      paint(seed);
+      paint(seed || changed);
     },
     select(t) {
       if (tabs[t]) {
