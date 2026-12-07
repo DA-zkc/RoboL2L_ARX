@@ -1,6 +1,6 @@
 # RoboL2L_ARX development
 
-This repository is the ARX physical deployment source snapshot, not the workstation's live data directory.
+This checkout maintains the installed ARX console. On this workstation “拉起 ARX 服务” means start the existing user unit `robol2l-arx-studio.service` and use `http://127.0.0.1:8772/panel`. Port 8773 is its Runtime. Port 8782 is a read-only preview and Franka uses 8770/8771. Starting the service does not authorize an experiment or manual motion. See `docs/arx-production-studio.md`.
 
 - Read README.md and the relevant docs before changing runtime behavior.
 - All actuation belongs to the installed StationRuntime and resident ARX owner. Do not introduce another device controller.

@@ -26,7 +26,7 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
     experiment_root = Path(experiment_root) if experiment_root else runtime.directory
     profiles = ModelProfiles(experiment_root/'experiment-model-settings.json', model_config)
     skills = SkillLibrary(experiment_root/'skills')
-    presets = TaskPresets(experiment_root/'task-presets.json')
+    presets = TaskPresets(experiment_root/'task-presets.json', multiplier=runtime.adapter.describe().get('embodiment')=='arx_x5_2023_dual')
     experiment = ExperimentController(runtime, lambda: profiles.model(runtime.adapter.synthetic),
                                       experiment_root/'experiments', skills=skills)
     model_choice_path = runtime.directory / 'cap-model.json'
@@ -126,6 +126,9 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
             response.raise_for_status()
             return response.json()
     from studio_preview.error_guide import next_step
+    if os.environ.get('ROBOL2L_ARX_STUDIO') == '1' and os.environ.get('ROBOL2L_MANAGED_SESSION') and runtime.adapter.describe().get('embodiment') == 'arx_x5_2023_dual':
+        from studio_preview.native_ui import native_surface
+        base = native_surface(base)
     class Handler(base):
         def send(self, code, value, content_type="application/json"):
             if code >= 400 and isinstance(value, dict) and 'error' in value:
@@ -623,9 +626,9 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                             return self.send(200,presets.touch(body['id']))
                         if action=='presets-delete':
                             return self.send(200,presets.delete(body))
-                        if action=='preview' and set(body)<={'phase','goal','criteria'}:
+                        if action=='preview' and set(body)<={'phase','goal','criteria','meta_condition','meta_library'}:
                             return self.send(200,experiment.preview(**body))
-                        if action=='start' and set(body)<={'goal','criteria','confirmed','speed_factor','record_cameras','reset_speed_multiplier'} and {'goal','criteria','confirmed'}<=set(body):
+                        if action=='start' and set(body)<={'goal','criteria','confirmed','speed_factor','record_cameras','reset_speed_multiplier','meta_condition','meta_library','expected_start_pose'} and {'goal','criteria','confirmed'}<=set(body):
                             if runtime.describe()['busy']:raise ValueError('station_busy')
                             return self.send(202,experiment.start(**body))
                         if action=='replay' and set(body)=={'session_id','version','confirmed','expected_attempt','expected_replays','record_global'}:

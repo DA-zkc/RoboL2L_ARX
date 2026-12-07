@@ -10,9 +10,12 @@ import sqlite3
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
-import model
-from error_guide import next_step
-import live
+if __package__:
+    from . import live, model
+    from .error_guide import next_step
+else:
+    import live, model
+    from error_guide import next_step
 
 ROOT=Path(__file__).resolve().parent
 class Store:
@@ -39,9 +42,9 @@ class Store:
                 model.apply(s,body['action'],body['args']);s['rev']+=1;self.write(c,s)
             elif model.tick(s):s['rev']+=1;self.write(c,s)
             return s
-def serve(role,port,peer,path):
+def handler_class(role,port,peer,path, source=None):
     store=Store(path) if role=='engine' else None
-    reader=live.Live() if role=='web' else None
+    reader=live.Live(source) if role=='web' else None
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args): pass
         def send(self,status,data,mime='application/json'):
@@ -124,7 +127,10 @@ def serve(role,port,peer,path):
         def do_GET(self):self.handle_request()
         def do_POST(self):self.handle_request(True)
         do_PUT=do_PATCH=do_DELETE=do_OPTIONS=do_POST
-    ThreadingHTTPServer(('127.0.0.1',port),Handler).serve_forever()
+    return Handler
+
+def serve(role,port,peer,path):
+    ThreadingHTTPServer(('127.0.0.1',port),handler_class(role,port,peer,path)).serve_forever()
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('role',choices=['web','engine']);p.add_argument('--port',type=int);p.add_argument('--peer',type=int,default=8783);p.add_argument('--state-dir',type=Path,default=Path.home()/'.local/state/arx-studio-preview')
     a=p.parse_args();os.umask(0o077);serve(a.role,a.port or (8782 if a.role=='web' else 8783),a.peer,a.state_dir/'preview.sqlite3')

@@ -701,6 +701,14 @@ async function serviceStatus(){
   catch(error) {notice(error);}
   const selectedPanel=Array.from(document.querySelectorAll('[data-panel]')).find(button=>'#'+button.dataset.panel===location.hash);
   if(selectedPanel)selectedPanel.click();
+  // Deep links open an existing form. Never synthesize a click on a command.
+  const name=new URLSearchParams(location.search).get('focus');
+  const target=name&&document.getElementById(name);
+  if(target && selectedPanel && document.getElementById(selectedPanel.dataset.panel)?.contains(target)) {
+    for(let el=target;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
+    target.scrollIntoView({block:'center'});
+    target.focus({preventScroll:true});
+  }
   serviceStatus().catch(error=>notice(error));
   setInterval(()=>refresh().catch(error=>notice(error)),1200);
 })();

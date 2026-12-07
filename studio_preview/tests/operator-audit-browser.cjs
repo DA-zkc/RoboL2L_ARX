@@ -77,7 +77,7 @@ const { chromium } = require("playwright-core"),
       .locator("dialog summary")
       .filter({ hasText: "Agent input" })
       .click();
-    await page.getByText("Reference A", { exact: true }).waitFor();
+    await page.getByRole("dialog").getByText("Reference A", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await go("history");
     await page.locator("#search").fill("blue basket");

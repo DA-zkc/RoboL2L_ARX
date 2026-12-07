@@ -244,9 +244,9 @@ class SkillLibrary:
             staging.rename(folder)
         return self.select(value['name'])
 
-    def prompt_block(self):
+    def prompt_block(self, name=None):
         """The skills section injected into the model context, or None."""
-        slug = self._active_slug()
+        slug = self._folder(name).name if name is not None else self._active_slug()
         if not slug:
             return None
         folder = self.libraries / slug

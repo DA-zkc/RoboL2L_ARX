@@ -5,6 +5,7 @@ the installed Runtime and public API. Loading records never launches anything.
 """
 from contextlib import contextmanager
 import ast
+import hashlib
 import copy
 import json
 import math
@@ -410,8 +411,38 @@ class ExperimentController(ExperimentReplay):
         write_json(self.folder / (name + '.json'), value)
         return observation, value
 
+    @staticmethod
+    def _meta_digest(block):
+        return hashlib.sha256(json.dumps(block, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+    def _select_meta(self, condition, library):
+        if condition is None and library is None:
+            return None, None  # Compatibility for historical / non-Studio clients.
+        if condition == 'without' and not library:
+            return dict(status='absent', names=[], condition='without', source='experiment_setup'), None
+        if condition != 'with' or not self.skills or not isinstance(library, str) or not library.strip():
+            raise ValueError('select_a_meta_library_or_choose_without_meta')
+        block = self.skills.prompt_block(library)
+        if not block or not any(x.get('content', '').strip() for x in block.get('files', [])):
+            raise ValueError('meta_library_has_no_prompt_content')
+        return dict(status='present', names=[block['name']], condition='with', sha256=self._meta_digest(block),
+                    source='experiment_setup'), block
+
+    def _prompt_meta(self):
+        reference = self.state.get('reference_material') or {}
+        if reference.get('condition') == 'without':
+            return None
+        if reference.get('condition') == 'with':
+            block = self.state.get('_preview_meta')
+            if block is None:
+                block = json.loads((self.folder / 'meta-input.json').read_text())
+            if self._meta_digest(block) != reference.get('sha256'):
+                raise ValueError('frozen_meta_input_changed')
+            return block
+        return self.skills.prompt_block() if self.skills else None
+
     def start(self, goal, criteria, confirmed, authorization='', task_metadata=None, speed_factor=None,
-              record_cameras=None, reset_speed_multiplier=0.3):
+              record_cameras=None, reset_speed_multiplier=0.3, meta_condition=None, meta_library=None, expected_start_pose=None):
         with self.lock:
             if self.busy() or self.active(): raise ValueError('experiment_already_active')
             if confirmed is not True: raise ValueError('experiment_confirmation_required')
@@ -426,6 +457,8 @@ class ExperimentController(ExperimentReplay):
                 raise ValueError('positive_finite_speed_factor_required' if self.is_arx
                                  else 'speed_factor_must_be_above_0_and_at_most_1')
             fixed_pose = self.fixed_initial_pose.load()
+            if expected_start_pose is not None and expected_start_pose != (fixed_pose or {}).get('id'):
+                raise ValueError('starting_pose_changed_review_setup')
             if fixed_pose is None and not self.runtime.adapter.synthetic:
                 raise ValueError('fixed_initial_pose_required_before_start')
             model = self.model_factory()  # Validate settings before capturing an experiment.
@@ -453,14 +486,17 @@ class ExperimentController(ExperimentReplay):
                                     reset_speed_factor=float(reset_factor))
             if getattr(model, 'label', '') == 'feedback_fixture_not_llm' and self.runtime.adapter.synthetic:
                 task_metadata = {'target_position_m': [0, 0, .31], 'gripper_position': .5}
+            reference, meta_block = self._select_meta(meta_condition, meta_library)
             # Last, so a rejected model or form leaves the station exactly as it was.
             acknowledged = self._acknowledge('human_started_experiment')
             session = uuid4().hex
             self.folder = self.directory / session
             self.folder.mkdir()
+            if meta_block is not None:
+                write_json(self.folder / 'meta-input.json', meta_block)
             from .record_summary import configured_references
             self.state = dict(session_id=session, status='capturing', goal=goal, criteria=criteria,
-                reference_material=configured_references(self.skills), maximum_attempts=self.maximum_attempts,
+                reference_material=reference or configured_references(self.skills), maximum_attempts=self.maximum_attempts,
                 authorization=authorization or 'Human started and confirmed this experiment: ' + goal,
                 synthetic=self.runtime.adapter.synthetic, physical_task_success=False,
                 attempts=0, versions=[], history=[], events=[], pending=None, steps=[],
@@ -700,7 +736,7 @@ class ExperimentController(ExperimentReplay):
         context['experiment']['attempt_policy'] = self.state.get('attempt_policy', 'legacy_executed_program')
         context['experiment']['same_scene_retry'] = self.state.get('same_scene_retry')
         # Operator-supplied reference library, carried as data next to the API.
-        block = self.skills.prompt_block() if self.skills else None
+        block = self._prompt_meta()
         if block: context['skills'] = block
         if self.state.get('player_protocol') == 'player_pre_v1':
             from . import player_pre
@@ -1180,7 +1216,7 @@ class ExperimentController(ExperimentReplay):
                 self.state, self.folder = None, None
         return {'records': self.records()}
 
-    def preview(self, phase='generate', goal=None, criteria=None):
+    def preview(self, phase='generate', goal=None, criteria=None, meta_condition=None, meta_library=None):
         """Render the payload the agent would receive, without sending it.
 
         Works before an experiment exists: pass the goal and criteria from the
@@ -1200,6 +1236,8 @@ class ExperimentController(ExperimentReplay):
                                       authorization='', attempts=0, versions=[], history=[],
                                       interventions=[], events=[], steps=[], pending=None,
                                       initial=None, task_metadata={})
+                    reference, block = self._select_meta(meta_condition, meta_library)
+                    self.state.update(reference_material=reference, _preview_meta=block)
                     if self.is_arx:
                         from .motion_attempts import POLICY_NAME
                         self.state['attempt_policy'] = POLICY_NAME

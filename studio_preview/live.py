@@ -1,7 +1,10 @@
 """Fixed-origin GET-only reader for the existing dual-arm Runtime. No write transport."""
 import contextlib
-import workspace_data as wd
-import archive_reader
+if __package__:
+    from . import workspace_data as wd, archive_reader
+else:
+    import workspace_data as wd
+    import archive_reader
 import io
 import hashlib
 import http.client
@@ -45,11 +48,13 @@ def vec(v):
 def pick(o,names):
     return {k:o[k] for k in names if k in o and isinstance(o[k],(str,int,float,bool)) and (not isinstance(o[k],str) or len(o[k])<=2000)}
 class ReadPort:
+    def __init__(self, port=8773):
+        self.port = port
     @contextlib.contextmanager
     def _get(self,resource,query=None):
         if resource not in RESOURCES and resource not in ('previews/frame','stream'):raise Unavailable()
         # No cookies, authorization, console write headers, redirects or caller-supplied paths.
-        with contextlib.closing(http.client.HTTPConnection('127.0.0.1',8773,timeout=2.5)) as c:
+        with contextlib.closing(http.client.HTTPConnection('127.0.0.1',self.port,timeout=2.5)) as c:
             c.request('GET','/api/hardware/'+resource+('?' + urlencode(query) if query else ''))
             r=c.getresponse()
             if r.status!=200:raise Unavailable()
@@ -127,7 +132,7 @@ class Live:
         e=self.slow(sid,'experiment/state');hist=self.slow(sid,'experiment/records');cal=self.slow(sid,'calibration/status')
         batch=mapping((cal or {}).get('session'))
         batch_info=None if cal is None else {'id':string(batch.get('id')),'board':pick(mapping(batch.get('board')),('cols','rows','square_mm','marker_mm','dictionary','legacy_pattern')),'samples':len(batch.get('samples',[])) if isinstance(batch.get('samples'),list) else None,'has_report':bool(batch.get('report'))}
-        records=None if hist is None or not isinstance(hist.get('records'),list) else [dict(tags=wd.clean(row.get('tags',[])),**pick(row,('session_id','status','goal','criteria','attempts','versions','updated_s','physical_task_success','outcome','locked','operator_summary'))) for row in hist['records'] if isinstance(row,dict) and row.get('synthetic') is False]
+        records=None if hist is None or not isinstance(hist.get('records'),list) else [dict(meta_status=mapping(mapping(row.get('record_summary')).get('references')).get('status'),tags=wd.clean(row.get('tags',[])),**pick(row,('session_id','status','goal','criteria','attempts','versions','updated_s','physical_task_success','outcome','locked','operator_summary'))) for row in hist['records'] if isinstance(row,dict) and row.get('synthetic') is False]
         reported=wd.experiment(e)
         pos=wd.positioning(self.slow(sid,'manual-positioning/status'),(reported or {}).get('session_id'))
         end=self.src.obj('session')

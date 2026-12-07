@@ -1,3 +1,11 @@
+import { mountNativeManual } from "./manual-host.mjs";
+import {
+  stationCommand,
+  stationButton,
+  initializeStation,
+  operatorMode,
+  metaSetup,
+} from "./station.mjs";
 import { nextStep } from "./manual-errors.mjs";
 import { manualWorkspace } from "./manual.mjs";
 import { activityMonitor } from "./agent-activity.mjs";
@@ -75,6 +83,7 @@ let page = "",
   setupTab = "tasks",
   toolTab = "motion";
 const locked = (g, k, caption, parameters) => {
+  if (operatorMode) return stationButton(g, k, caption, parameters);
   const m = manifest.find((x) => x.path.endsWith("/" + g + "/" + k));
   return `<button class="locked" type="button" disabled ${parameters ? `data-parameters="${E(JSON.stringify(parameters))}"` : ""} data-contract="/api/live/commands/${E(g)}/${E(k)}" title="Physical writes are disabled on this preview">${E(caption || m?.label || title(k))}</button>`;
 };
@@ -109,7 +118,7 @@ function save(k, v) {
 let draft = cached("draft", {
   goal: "",
   criteria: "",
-  speed: "0.05",
+  speed: "1",
   reset: "0.3",
   cameras: [],
 });
@@ -227,6 +236,8 @@ function navigate() {
   const [room, section] = location.hash.slice(1).split("/");
   page = room;
   manualInitial = section || "gripper";
+  if (page === "library" && ["tasks", "models", "refs"].includes(section))
+    setupTab = section;
   if (!Object.hasOwn(rooms, page)) page = "desk";
   $("#shell").classList.remove("show-menu");
   document.title = rooms[page][0] + " · ARX Studio";
@@ -336,8 +347,9 @@ let previousSample = false,
   lastCritical = "",
   manualInitial = "gripper",
   manualDesk = null;
-const consoleLink =
-  '<a class="textlink" href="http://127.0.0.1:8772/panel#experiment-panel" target="_blank" rel="noopener noreferrer">Authorized console →</a>';
+const consoleLink = operatorMode
+  ? '<a class="textlink" href="#safety">Safety &amp; recovery →</a>'
+  : '<a class="textlink" href="http://127.0.0.1:8772/panel#experiment-panel" target="_blank" rel="noopener noreferrer">Authorized console →</a>';
 const steps = {
   attention: [
     "Station needs attention",
@@ -541,7 +553,36 @@ function safetyStep(s, k) {
       : note;
   return `<section class="safety-step" data-guide="${E(k)}"><h2>${name}</h2><p>${E(hint)}</p><div class="actions">${actions}</div></section>`;
 }
+let stationManual = null;
 function manual(s) {
+  if (operatorMode) {
+    if (viewKey !== "manual") {
+      stateBody(
+        "manual",
+        `<div class="manual-layout"><div>${camera()}</div><div id="manual-mount"></div></div>`,
+      );
+      if (!stationManual) {
+        const root = document.createElement("section"),
+          note = document.createElement("p");
+        root.className = "mc-workspace";
+        note.setAttribute("role", "status");
+        stationManual = {
+          root,
+          note,
+          desk: mountNativeManual(
+            root,
+            note,
+            null,
+            document.documentElement.dataset.session,
+          ),
+        };
+      }
+      $("#manual-mount").append(stationManual.root, stationManual.note);
+      stationManual.desk.select(manualInitial);
+    }
+    camInfo();
+    return;
+  }
   if (viewKey !== "manual") {
     stateBody(
       "manual",
@@ -585,9 +626,30 @@ function rail(s) {
     .join("")}<a href="#hardware">Inspect hardware →</a></div>`;
 }
 const authorizedLink = (href, label) =>
-  `<a class="textlink" href="${href}" target="_blank" rel="noopener noreferrer">${E(label)} →</a>`;
+  operatorMode && href.includes("8772/panel")
+    ? '<a class="textlink" href="/hardware#experiment-panel">Station diagnostics →</a>'
+    : `<a class="textlink" href="${operatorMode && href.endsWith("8772/") ? "http://127.0.0.1:8772/station" : href}" target="_blank" rel="noopener noreferrer">${E(label)} →</a>`;
+function experimentSetup() {
+  const sk = aux.setup?.["experiment/skills"];
+  const meta = metaSetup(draft, sk);
+  const picker =
+    meta.condition === "with"
+      ? `<label>Meta reference library<select data-meta-library><option value="">Select a library</option>${[...new Set([...(sk?.libraries || []).map((x) => x.name), meta.library].filter(Boolean))].map((n) => `<option value="${E(n)}" ${meta.library === n ? "selected" : ""}>${E(n)}</option>`).join("")}</select></label>${!meta.library ? '<a href="#library/refs">Manage references →</a>' : ""}`
+      : "";
+  return `<div class="run-setup"><fieldset class="meta-choice"><legend>Meta guidance</legend><div class="switches">${[
+    ["with", "With Meta"],
+    ["without", "Without Meta"],
+  ]
+    .map(
+      ([v, l]) =>
+        `<button type="button" data-meta="${v}" aria-pressed="${meta.known && v === meta.condition}">${l}</button>`,
+    )
+    .join(
+      "",
+    )}</div></fieldset><label>Recommended experiment speed <span class="speed-unit">× station default</span><input data-draft="speed" type="number" min="0" step="any" aria-label="Recommended experiment speed"></label>${picker}</div>`;
+}
 function draftPanel() {
-  return `<div class="workform"><div class="kicker">Experiment preparation</div><h2>New experiment</h2><label>Task goal<textarea data-draft="goal" rows="2" placeholder="What should the robot do?">${E(draft.goal)}</textarea></label><label>Success criteria<textarea data-draft="criteria" rows="2" placeholder="What should the final scene look like?">${E(draft.criteria)}</textarea></label><div id="draft-preflight"></div><div class="formfoot">${action("review", "Review setup →")}<span id="draft-status">Browser draft only</span></div><a class="textlink" href="#library">Load a saved task</a> ${action("scene-controls", "Correct the scene")}</div>`;
+  return `<div class="workform"><div class="kicker">Experiment preparation</div><h2>New experiment</h2><label>Task goal<textarea data-draft="goal" rows="2" placeholder="What should the robot do?">${E(draft.goal)}</textarea></label><label>Success criteria<textarea data-draft="criteria" rows="2" placeholder="What should the final scene look like?">${E(draft.criteria)}</textarea></label><div id="setup-params"></div><div id="draft-preflight"></div><div class="draft-actions">${action("review", "Review setup →")}<a class="action" href="#library/tasks">Load a saved task →</a>${action("scene-controls", "Correct the scene")}</div><small id="draft-status">Saved in this browser only</small></div>`;
 }
 function showSavedDraft() {
   const saved = save("draft", draft);
@@ -599,10 +661,20 @@ function showSavedDraft() {
     );
   else location.hash = "desk";
 }
+let reviewedPose, reviewedMeta;
 function review() {
+  reviewedPose = physical?.experiment?.fixed_initial_pose?.id;
+  reviewedMeta = metaSetup(draft, aux.setup?.["experiment/skills"]);
+  if (operatorMode && (!draft.goal.trim() || !draft.criteria.trim())) {
+    modal(
+      "Complete the task brief",
+      empty("Enter a task goal and success criteria, then review setup."),
+    );
+    return;
+  }
   modal(
     "Review experiment setup",
-    `<p>Start would return both arms and grippers to the saved target before recording the initial scene.</p>${row("Goal", draft.goal || "Missing")}${row("Success criteria", draft.criteria || "Missing")}${row("Fixed pose", physical?.experiment?.fixed_initial_pose?.id || "Not verified")}${row("Physical issues", flags(physical).join(" · ") || "None reported") + fold("Fixed initial pose and grippers", pre(physical?.experiment?.fixed_initial_pose || {})) + fold("Agent input", row("Model mode", aux.setup?.["experiment/settings"]?.mode) + row("Reference library", draft.skills ?? aux.setup?.["experiment/skills"]?.active ?? "None selected") + locked("experiment", "preview-input") + empty("Capturing a new observation for the exact agent prompt requires the authorized console."))}<div class="fields">${field("speed", "Execution speed factor", draft.speed, "number")}${field("reset", "Reset speed multiplier", draft.reset, "number")}</div><fieldset><legend>Record camera video</legend>${Object.entries(
+    `<p>Start would return both arms and grippers to the saved target before recording the initial scene.</p>${row("Goal", draft.goal || "Missing")}${row("Success criteria", draft.criteria || "Missing")}${row("Meta condition", metaSetup(draft, aux.setup?.["experiment/skills"]).condition === "with" ? "With Meta" : "Without Meta")}${row("Fixed pose", physical?.experiment?.fixed_initial_pose?.id || "Not verified")}${row("Physical issues", flags(physical).join(" · ") || "None reported") + fold("Fixed initial pose and grippers", pre(physical?.experiment?.fixed_initial_pose || {})) + fold("Agent input", row("Model mode", aux.setup?.["experiment/settings"]?.mode) + row("Reference library", metaSetup(draft, aux.setup?.["experiment/skills"]).library || "None") + locked("experiment", "preview-input") + (operatorMode ? "" : empty("Capturing a new observation for the exact agent prompt requires the authorized console.")))}${row("Recommended experiment speed", draft.speed + " × station default")}${Number.isFinite(physical?.station?.motion_speed?.default_speed_factor) ? row("Recommended factor", Number((Number(draft.speed) * physical.station.motion_speed.default_speed_factor).toPrecision(5))) : ""}${fold("Return settings", field("reset", "Reset speed multiplier", draft.reset, "number"))}<fieldset><legend>Record camera video</legend>${Object.entries(
       names,
     )
       .map(
@@ -611,7 +683,7 @@ function review() {
       )
       .join(
         "",
-      )}</fieldset>${locked("experiment", "start")}<p class="note">This draft stays in this browser. ${authorizedLink("http://127.0.0.1:8772/panel#experiment-panel", "Open authorized experiment console")}</p>`,
+      )}</fieldset>${locked("experiment", "start")}<p class="note">This draft stays in this browser. ${operatorMode ? "" : authorizedLink("http://127.0.0.1:8772/panel#experiment-panel", "Open authorized experiment console")}</p>`,
   );
 }
 const retryFor = (e) =>
@@ -699,6 +771,14 @@ function refreshRunDialog(e) {
   slot(
     "run-dialog-content",
     row("Run status", title(e.status)) +
+      row(
+        "Meta guidance",
+        e.reference_material?.status === "present"
+          ? "With Meta · " + (e.reference_material.names || []).join(", ")
+          : e.reference_material?.status === "absent"
+            ? "Without Meta"
+            : "Not recorded",
+      ) +
       (reason ? row("Latest decision", humanReason(reason)) : "") +
       many("experiment", "pause end") +
       action("scene-controls", "View correction and recovery steps") +
@@ -741,6 +821,16 @@ function desk(s) {
     camInfo();
   }
   slot("rail", rail(s));
+  if (!run) {
+    slot("setup-params", experimentSetup());
+    const speed = document.querySelector('[data-draft="speed"]');
+    if (
+      speed &&
+      document.activeElement !== speed &&
+      speed.value !== String(draft.speed)
+    )
+      speed.value = draft.speed;
+  }
   if (!run)
     slot(
       "draft-preflight",
@@ -756,13 +846,13 @@ function desk(s) {
         ) +
         "</b></div><div><small>Model mode</small><b>" +
         E(title(aux.setup?.["experiment/settings"]?.mode)) +
-        "</b></div><div><small>Reset speed</small><b>" +
-        E(draft.reset) +
-        " ×</b></div></div>" +
+        "</b></div></div>" +
         ((e && !e.fixed_initial_pose?.id) || e?.fixed_initial_pose_error
-          ? empty(
-              "Check the saved starting pose in the authorized console before starting.",
-            ) + consoleLink
+          ? operatorMode
+            ? '<a class="action" href="#hardware">Set a starting pose in Hardware →</a>'
+            : empty(
+                "Check the saved starting pose in the authorized console before starting.",
+              ) + consoleLink
           : ""),
     );
   if (run) slot("task", timeline(e));
@@ -976,7 +1066,7 @@ function logBody(r) {
             "Replay target (latest revision in this version)",
             ps.at(-1)?.program_id || "Original program",
           ) +
-          '<label><input type="checkbox"> Record global camera</label>' +
+          '<label><input type="checkbox" data-replay-camera> Record global camera</label>' +
           many("experiment", "replay"),
       );
   } else if (tab === "versions")
@@ -1023,6 +1113,14 @@ function logBody(r) {
       row(
         "Independent physical success",
         r.physical_task_success === true ? "Verified" : "Not verified",
+      ) +
+      row(
+        "Meta guidance",
+        r.reference_material?.status === "present"
+          ? "With Meta · " + (r.reference_material.names || []).join(", ")
+          : r.reference_material?.status === "absent"
+            ? "Without Meta"
+            : "Not recorded",
       ) +
       row("Operator summary", r.operator_summary || "No summary saved") +
       fold(
@@ -1297,7 +1395,7 @@ function hardware(s) {
           "Gripper endpoint calibration",
           choices("grip-side", "Gripper", ["Left", "Right"], "Left") +
             choices("endpoint", "Endpoint", ["Open", "Closed"], "Open") +
-            field("gripper-delta", "Native target or jog (rad)", "", "number") +
+            field("gripper-delta", "Relative jog (rad)", "", "number") +
             many(
               "hardware",
               "calibrate-gripper cal-read cal-jog cal-endpoint cal-discard",
@@ -1440,7 +1538,7 @@ function calibration(s) {
     const bd = info.board || {};
     slot(
       "cal-tool",
-      `<div class="columns2"><div><h3>ChArUco board</h3><div class="fields">${field("cols", "Columns", bd.cols ?? 14, "number")}${field("rows", "Rows", bd.rows ?? 9, "number")}${field("sq", "Square (mm)", bd.square_mm ?? 20, "number")}${field("marker", "Marker (mm)", bd.marker_mm ?? 15, "number")}${choices("dict", "Dictionary", info.dictionaries?.length ? info.dictionaries : ["DICT_5X5_100"], bd.dictionary || "DICT_5X5_100")}</div><label><input type="checkbox"${bd.legacy ? " checked" : ""}> Legacy layout</label>${many("calibration", "new-batch")}</div><div><h3>Teach & capture</h3>${choices("side", "Capture side", ["Left", "Right"], "Left")}<div class="fields">${field("window", "Quiet window (s)", 0.5, "number")}${field("jrange", "Joint range (rad)", 0.02, "number")}</div>${many("calibration", "prepare capture auto-capture cancel-capture park recheck-hold")}</div></div>`,
+      `<div class="columns2"><div><h3>ChArUco board</h3><div class="fields">${field("cols", "Columns", bd.cols ?? 14, "number")}${field("rows", "Rows", bd.rows ?? 9, "number")}${field("sq", "Square (mm)", bd.square_mm ?? 20, "number")}${field("marker", "Marker (mm)", bd.marker_mm ?? 15, "number")}${choices("dict", "Dictionary", info.dictionaries?.length ? info.dictionaries : ["DICT_5X5_100"], bd.dictionary || "DICT_5X5_100")}</div><label><input data-board-legacy type="checkbox"${bd.legacy || bd.legacy_pattern ? " checked" : ""}> Legacy layout</label>${many("calibration", "new-batch")}</div><div><h3>Teach & capture</h3>${choices("side", "Capture side", ["Left", "Right"], "Left")}<div class="fields">${field("window", "Quiet window (s)", 0.5, "number")}${field("jrange", "Joint range (rad)", 0.02, "number")}</div>${many("calibration", "prepare capture auto-capture cancel-capture park recheck-hold")}</div></div>`,
     );
     return;
   }
@@ -1469,7 +1567,7 @@ function calibration(s) {
               action("report", "Download report JSON"),
           )
         : ""
-    }${many("calibration", "solve activate restore")}`,
+    }${many("calibration", "solve activate restore") + (operatorMode ? empty("Solving saves a report. Changing the station’s active calibration requires a verified calibration file in station maintenance.") : "")}`,
   );
 }
 let calPane = "status",
@@ -1499,7 +1597,7 @@ function archives(s) {
               ? "No matching runs."
               : "No physical experiments have been recorded.",
           )
-        : `<div class="runs">${rows.map((x) => `<div class="runrow"><input type="checkbox" aria-label="Select ${E(x.session_id)}" data-pick="${E(x.session_id)}" ${selected.has(x.session_id) ? "checked" : ""}><button data-run="${E(x.session_id)}" aria-pressed="${historyChosen === x.session_id}"><b>${E(x.goal || x.session_id)}</b><small>${E(fmt(x.updated_s))} · ${E((x.tags || []).join(", "))}</small></button><span>${E(title(x.status))}</span><span>${x.attempts ?? 0} tries</span></div>`).join("")}</div>`,
+        : `<div class="runs">${rows.map((x) => `<div class="runrow"><input type="checkbox" aria-label="Select ${E(x.session_id)}" data-pick="${E(x.session_id)}" ${selected.has(x.session_id) ? "checked" : ""}><button data-run="${E(x.session_id)}" aria-pressed="${historyChosen === x.session_id}"><b>${E(x.goal || x.session_id)}</b><small>${E(fmt(x.updated_s))} · ${x.meta_status === "present" ? "With Meta" : x.meta_status === "absent" ? "Without Meta" : "Meta not recorded"}${x.tags?.length ? " · " + E(x.tags.join(", ")) : ""}</small></button><span>${E(title(x.status))}</span><span>${x.attempts ?? 0} tries</span></div>`).join("")}</div>`,
   );
   slot(
     "historic",
@@ -1577,7 +1675,9 @@ function library(s) {
       ) +
       fold(
         "Profile editor",
-        `<div class="fields">${field("profile", "Profile name") + field("endpoint", "API endpoint (no credentials)") + field("keyname", "Server key environment variable")}${choices("mode", "Mode", ["Codex", "API"], "Codex")}${field("model", "Model ID")}${choices("effort", "Reasoning", ["Low", "Medium", "High"], "Medium")}${choices("network", "Connection", ["Direct", "Proxy"], "Direct")}</div><p>Credentials stay in the authorized server environment.</p>${many("library", "test-api profile delete-profile")}`,
+        operatorMode
+          ? many("library", "test-api profile delete-profile")
+          : `<div class="fields">${field("profile", "Profile name") + field("endpoint", "API endpoint (no credentials)") + field("keyname", "Server key environment variable")}${choices("mode", "Mode", ["Codex", "API"], "Codex")}${field("model", "Model ID")}${choices("effort", "Reasoning", ["Low", "Medium", "High"], "Medium")}${choices("network", "Connection", ["Direct", "Proxy"], "Direct")}</div><p>Credentials stay in the authorized server environment.</p>${many("library", "test-api profile delete-profile")}`,
       );
   if (setupTab === "refs")
     html =
@@ -1600,7 +1700,16 @@ function library(s) {
       ) +
       group(
         "Import and selection",
-        `<label>Review local Markdown or ZIP filenames<input type="file" id="refs" multiple accept=".md,.zip"></label><p id="file-list" class="note">Selected files stay local.</p>${many("library", "import-skills select-skills remove-skills")}`,
+        `${
+          operatorMode
+            ? choices(
+                "reference-library",
+                "Reference library",
+                (sk?.libraries || []).map((x) => x.name),
+                sk?.active,
+              )
+            : ""
+        }<label>Select Markdown files or a ZIP<input type="file" id="refs" multiple accept=".md,.zip"></label><p id="file-list" class="note">Select Import reference material to add the files.</p>${many("library", "import-skills select-skills remove-skills")}`,
       );
   slot("lib", html);
 }
@@ -1696,6 +1805,23 @@ function tools(s) {
         "Saved result references and overlays",
         pre(op?.references || []) + artifactLinks(ev),
       );
+  if (operatorMode && toolTab === "motion")
+    html =
+      group(
+        "Motion planning",
+        '<div class="actions">' +
+          stationButton("hardware", "move-pose", "Manual pose control") +
+          stationButton("tools", "plan", "Trajectory workbench") +
+          "</div>",
+      ) + fold("Latest execution receipt", pre(d?.last_execution || {}));
+  if (operatorMode && toolTab === "perception")
+    html = group(
+      "Frozen RGB-D observation",
+      frozen(s) +
+        '<div class="actions">' +
+        stationButton("tools", "segment", "Open perception workbench") +
+        "</div>",
+    );
   if (toolTab === "api")
     html = group(
       "Public API workbench",
@@ -1742,6 +1868,25 @@ function tools(s) {
           .join("") +
           fold("Conversation and feedback", pre(cap || {})) +
           (capTurn ? pre(capTurn) : ""),
+      );
+  if (operatorMode && toolTab === "agent")
+    html =
+      group(
+        "Autonomous task",
+        row("Session status", title(cap?.status)) +
+          '<div class="actions">' +
+          stationButton("tools", "cap-start", "Open task workbench") +
+          stationButton("tools", "cap-pause", "Pause task") +
+          "</div>",
+      ) +
+      group(
+        "Task conversation",
+        (cap?.conversation || [])
+          .map(
+            (v, i) =>
+              `<button class="action" data-turn="${E(v.turn ?? i)}">Turn ${E(v.turn ?? i)}</button>`,
+          )
+          .join(" ") || empty("No turns recorded."),
       );
   if (toolTab === "evidence")
     html = group(
@@ -1901,9 +2046,7 @@ async function modalAction(k) {
       row("Selected runs", selected.size) +
         field("tags", "Tags") +
         many("archive", "tag delete") +
-        empty(
-          "Archive changes are locked here. Open the authorized console to manage runs.",
-        ),
+        empty("Select the runs to tag or delete."),
     );
   if (k === "report" && physical?.cal_details?.report) {
     const url = URL.createObjectURL(
@@ -1990,6 +2133,34 @@ document.addEventListener("click", async (e) => {
   const x = b.dataset;
   if (x.cmd === "menu") $("#shell").classList.toggle("show-menu");
   if (x.close !== undefined) $("#details").close();
+  if (x.meta) {
+    draft.metaCondition = x.meta;
+    save("draft", draft);
+    slot("setup-params", experimentSetup());
+    return;
+  }
+  if (x.stationAction) {
+    await stationCommand(b, {
+      profileId: aux.setup?.["experiment/settings"]?.profile_id,
+      reviewedPose,
+      physical,
+      draft,
+      meta: ["experiment/start", "experiment/preview-input"].includes(
+        x.stationAction,
+      )
+        ? reviewedMeta
+        : metaSetup(draft, aux.setup?.["experiment/skills"]),
+      rec,
+      recordId,
+      version,
+      selected,
+      refresh: states,
+      modal,
+      pre,
+      empty,
+    });
+    return;
+  }
   if (x.action) modalAction(x.action);
   if (x.role) {
     role = x.role;
@@ -2037,6 +2208,7 @@ document.addEventListener("click", async (e) => {
         speed: String(p.speed ?? draft.speed),
         reset: String(p.reset_speed_multiplier ?? draft.reset),
         skills: p.skills || "",
+        metaCondition: p.skills ? "with" : "without",
         cameras: (Array.isArray(p.record_cameras)
           ? p.record_cameras
           : String(p.record || "")
@@ -2152,6 +2324,12 @@ document.addEventListener(
 document.addEventListener("change", (e) => {
   const a = e.target;
 
+  if (a.hasAttribute("data-meta-library")) {
+    draft.skills = a.value;
+    draft.metaCondition = "with";
+    save("draft", draft);
+    slot("setup-params", experimentSetup());
+  }
   if (a.id === "kind") {
     kind = a.value;
     dropCam();
@@ -2206,6 +2384,7 @@ document.addEventListener("visibilitychange", () => {
     paint();
   } else states();
 });
+if (operatorMode) initializeStation();
 navigate();
 read("permissions")
   .then((m) => {

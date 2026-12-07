@@ -1,6 +1,26 @@
 {
   "rules": [
     [
+      "select_a_meta_library|skill_library_not_found|meta_library_has_no_prompt_content",
+      "Choose a library with readable reference text in Tasks & models, or select Without Meta in the experiment brief."
+    ],
+    [
+      "frozen_meta_input_changed",
+      "Pause the experiment. Ask the station maintainer to compare the saved Meta input with the digest in the run record before continuing."
+    ],
+    [
+      "starting_pose_changed_review_setup",
+      "Reopen Review setup and check the new saved starting pose before starting."
+    ],
+    [
+      "manual_control_active",
+      "Open Manual control. Coordinate with its owner and return control before starting an automatic operation."
+    ],
+    [
+      "invalid_task_preset|task_preset_name_goal",
+      "Enter the task goal and success criteria on the desk, then give the preset a name in Tasks & models."
+    ],
+    [
       "required_length",
       "Check each required field. The simulated task name allows 120 characters and its goal and success criteria allow 700 each. Board names allow 64 and profiles allow 48."
     ],

@@ -19,7 +19,7 @@ async function refresh(){
   $('active-session').hidden=!state.running;
   $('session-title').textContent=mock?'当前为软件模拟 / Software simulation':(state.session.backend||'')+' · 真机面板 / Physical controls';
   $('session-detail').textContent=mock?'这里的状态和图像是模拟数据。点击上方“连接真机”即可切回机械臂。 / Click Connect robot above to use your real robot.':state.runtime?.closed?'正在断开 / Disconnecting…':state.runtime?.busy?'正在处理 / Working…':'可以打开面板，或直接选择另一个控制库。 / Open controls or select another library.';
-  $('open-session').href=(state.session.url||'')+'/hardware';
+  $('open-session').href='/panel';
   const busy=!!state.runtime?.busy||!!state.runtime?.cap_running;
   const legacyArx=state.session.backend==='arx_x5_2023_dual'&&state.runtime?.hardware_lifecycle?.mode!=='resident_arx_owner_v1';
   if(busy)$('hardware-supported').checked=false;
@@ -38,7 +38,7 @@ async function refresh(){
   if(open)$('session-detail').textContent='真机服务已连接。可直接进入面板；进入页面不会重启设备或继续实验。 / Already connected. Opening controls does not restart devices or resume the experiment.';
   return state;
 }
-async function connect(backend){pending=true;notice(backend==='mock'?'正在打开软件模拟 / Opening simulation…':'正在连接工作站 / Connecting station…');try{const current=await refresh();if(canOpen(current,backend)){window.location.assign(current.session.url+'/hardware');return;}if(current.session.backend==='arx_x5_2023_dual'&&backend!=='arx_x5_2023_dual'&&!current.session.hardware_disconnected)throw Error('hardware_support_confirmation_required');const state=await request('connect',{backend});window.location.assign(state.session.url+'/hardware');}catch(error){notice(errorText(error.message));}finally{pending=false;await refresh();}}
+async function connect(backend){pending=true;notice(backend==='mock'?'正在打开软件模拟 / Opening simulation…':'正在连接工作站 / Connecting station…');try{const current=await refresh();if(canOpen(current,backend)){window.location.assign('/panel');return;}if(current.session.backend==='arx_x5_2023_dual'&&backend!=='arx_x5_2023_dual'&&!current.session.hardware_disconnected)throw Error('hardware_support_confirmation_required');const state=await request('connect',{backend});window.location.assign('/panel');}catch(error){notice(errorText(error.message));}finally{pending=false;await refresh();}}
 $('backend-choice').onchange=()=>refresh().catch(error=>notice(errorText(error.message)));
 $('connect-real').onclick=()=>connect($('backend-choice').value);
 for(const button of document.querySelectorAll('[data-backend]'))button.onclick=()=>connect(button.dataset.backend);

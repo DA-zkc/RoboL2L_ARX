@@ -190,17 +190,24 @@ def launcher_handler(base, manager):
             route = urlparse(self.path).path
             if route == '/api/launcher/state':return self.send(200, manager.snapshot())
             if route == '/api/launcher/recovery':return self.send(200,manager.recovery.snapshot())
-            if route == '/panel':
+            if route == '/panel' or (route == '/' and os.environ.get('ROBOL2L_ARX_STUDIO') == '1'):
                 # One bookmarkable address: straight into a live session, or to the
                 # connect page when none is running. Never connects on its own.
                 state = manager.snapshot()
                 url = (state.get('session') or {}).get('url') if state.get('running') else None
                 self.send_response(302)
-                self.send_header('Location', (url + '/hardware') if url else '/')
+                official = os.environ.get('ROBOL2L_ARX_STUDIO') == '1'
+                physical = state.get('runtime') or {}
+                self.send_header('Location', (url + ('/panel' if official and physical.get('backend') == 'arx_x5_2023_dual' else '/hardware')) if url else ('/station' if official else '/'))
                 self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
                 return
-            assets = {'/':('launcher.html','text/html'), '/launcher.js':('launcher.js','text/javascript'),
+            if os.environ.get('ROBOL2L_ARX_STUDIO') == '1':
+                entry={'/station':('station-entry.html','text/html'),'/station.css':('station.css','text/css'),'/station-entry.mjs':('station-entry.mjs','text/javascript')}.get(route)
+                if entry:
+                    name, kind=entry
+                    return self.send(200,(ROOT/'studio_preview'/'static'/name).read_bytes(),kind)
+            assets = {'/station':('launcher.html','text/html'), '/':('launcher.html','text/html'), '/launcher.js':('launcher.js','text/javascript'),
                 '/hardware.css':('style.css','text/css')}
             if route not in assets:return self.send(404, {'error':'not_found'})
             name, kind = assets[route];return self.send(200, (ASSETS/name).read_bytes(), kind)
