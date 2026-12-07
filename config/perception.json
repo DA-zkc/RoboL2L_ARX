@@ -1,8 +1,8 @@
 {
   "enabled": true,
-  "sam3_url": "http://127.0.0.1:8114",
+  "sam3_url": "http://127.0.0.1:8116",
   "sam3_text_confidence_threshold": 0.5,
-  "graspnet_url": "http://127.0.0.1:8115",
+  "graspnet_url": "http://127.0.0.1:8117",
   "grasp_to_tcp": [
     [
       0,

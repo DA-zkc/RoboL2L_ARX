@@ -198,7 +198,7 @@ def main():
                 STEPS[step]()
             except (ValueError, OSError, EOFError, subprocess.SubprocessError) as exc:
                 parser.exit(1, f'{exc}\n处理后继续：bash scripts/setup-arx.sh --station --from {step}\n')
-    print('运行 bash scripts/start-studio.sh 并打开 http://127.0.0.1:8770/panel 。\n'
+    print('运行 bash scripts/start-studio.sh 并打开 http://127.0.0.1:8772/panel 。\n'
           '选择 ARX X5 (2023) 双臂 → 连接真机，核对双臂状态和三路图像。\n'
           '在实机实验页选择 Codex 额度，保存固定初态并布置物体，确认现场后点击开始实验。')
 

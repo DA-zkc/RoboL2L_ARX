@@ -12,7 +12,7 @@ import uuid
 import requests
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = 'http://127.0.0.1:8771/api/hardware/'
+BASE = 'http://127.0.0.1:8773/api/hardware/'
 
 
 def capture(camera, count):
@@ -21,7 +21,7 @@ def capture(camera, count):
     if state.get('busy') or state.get('cap_running') or state.get('closed'):
         raise RuntimeError('camera trace requires an idle console; no pause or stop will be sent')
     session_id = state['session_id']
-    client.headers.update({'Origin':'http://127.0.0.1:8771','X-Console-Request':'1','X-Session-Id':session_id})
+    client.headers.update({'Origin':'http://127.0.0.1:8773','X-Console-Request':'1','X-Session-Id':session_id})
     job_id = 'depth-trace-observe-'+uuid.uuid4().hex
     response = client.post(BASE+'jobs', json=dict(request_id=job_id, operation='get_observation',
                            arguments={'camera_names':[camera]}), timeout=10)

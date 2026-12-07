@@ -81,7 +81,7 @@ bash scripts/start-studio.sh
 
 出错时向导给出续跑命令，例如 `bash scripts/setup-arx.sh --station --from sam3`。已下载的权重可复用；若已从旧电脑复制 `sam3.pt`，可在运行前设置 `export ROBOL2L_SAM3_CHECKPOINT=/absolute/path/to/sam3.pt`。下载地址和校验值见 [感知锁文件](config/perception-lock.json)，服务日志在 `.franka-player/perception/sam3.log`。
 
-打开 `http://127.0.0.1:8770/panel`，选择 **ARX X5 (2023) 双臂 → 连接真机**，核对关节状态、故障提示及三路图像。保持原底座、腕相机和全局相机安装位置时，可沿用仓库内的标定、Home 和夹爪端点。若安装位置动过，请先按[标定说明](docs/arx-calibration.md)复验。新电脑首次实验需要在控制台保存固定初态，选择 **Codex 额度**、填写任务并摆好物体，再点击 **开始实验**。开始会先返回保存的臂爪姿态。
+打开 `http://127.0.0.1:8772/panel`，选择 **ARX X5 (2023) 双臂 → 连接真机**，核对关节状态、故障提示及三路图像。保持原底座、腕相机和全局相机安装位置时，可沿用仓库内的标定、Home 和夹爪端点。若安装位置动过，请先按[标定说明](docs/arx-calibration.md)复验。新电脑首次实验需要在控制台保存固定初态，选择 **Codex 额度**、填写任务并摆好物体，再点击 **开始实验**。开始会先返回保存的臂爪姿态。
 
 只需安装基础控制台或运行 Mock，可使用原入口 `bash scripts/setup-arx.sh`，再运行启动脚本。系统需有 Git、Python 3.12、`python3.12-venv`、`python3.12-dev`、`build-essential`、`linux-libc-dev`、`libgl1` 和 `libglib2.0-0`。已有锁定版本 SDK 可通过 `export ARX5_SDK_DIR=/absolute/path/to/ARX5_beta` 指定，启动时保留该变量。
 
@@ -120,9 +120,19 @@ SAM3 环境可使用 `.franka-player/venv-sam3`；否则服务使用 `.franka-pl
 .venv/bin/python scripts/perception-service.py sam3
 ```
 
-服务会先核验源码 commit 和权重哈希。`http://127.0.0.1:8114/healthz` 中 `weights_loaded=true` 才表示模型加载完成。ARX 启动器不自动启动 Contact-GraspNet；其代码保留，但默认抓取坐标转换包含 Franka 模型假设，不能直接当作 ARX 抓取标定。
+服务会先核验源码 commit 和权重哈希。`http://127.0.0.1:8116/healthz` 中 `weights_loaded=true` 才表示模型加载完成。ARX 启动器不自动启动 Contact-GraspNet；其代码保留，但默认抓取坐标转换包含 Franka 模型假设，不能直接当作 ARX 抓取标定。
 
 在实验页的 API 配置中选择提供商、模型和接口地址。密钥可保存在工作站的本地配置中，也可指定环境变量，OpenAI 和 Claude 的默认变量名分别为 `ROBOT_MODEL_API_KEY` 和 `ANTHROPIC_API_KEY`。本地模型设置和密钥只保存在工作站上。
+
+## 本机双控制台维护
+
+Franka 使用 8770（控制台）和 8771（Runtime）。ARX 使用 8772（控制台）和 8773（Runtime），专用 SAM3 地址为 `http://127.0.0.1:8116`。8117 预留给可选感知服务。ARX 启动脚本只提供双臂 ARX 和 Mock，网页本身不连接设备。
+
+本机的用户服务是 `robol2l-arx-studio.service`。用 `systemctl --user status robol2l-arx-studio.service` 查看状态，用 `journalctl --user -u robol2l-arx-studio.service` 查看启动日志。启用服务后，用户登录时启动网页。服务已运行时直接打开网页，无需再次运行启动脚本。
+
+开发使用本仓库的 `.venv/bin/python`。包含 SDK 的软件测试可设置 `PYTHONPATH=.:tests:../ARX5_beta`。SAM3 的独立环境、权重、日志和实验记录都在本仓库的 `.franka-player/`。两套程序共用物理 GPU，ARX 在需要时才加载模型。不要用设备配置向导做日常软件检查。
+
+本机给 Decord 0.6.0 的发布轮包校正了 Python 3.12 标签。代码与二进制文件逐一比对一致，已通过合成视频解码。原包和本机轮包保存在 `.franka-player/wheels/decord/`。重建感知环境时，可用该环境的 pip 安装该目录内的 `decord-0.6.0-cp312-none-manylinux2010_x86_64.whl`。
 
 ## 启动
 
@@ -130,7 +140,7 @@ SAM3 环境可使用 `.franka-player/venv-sam3`；否则服务使用 `.franka-pl
 bash scripts/start-studio.sh
 ```
 
-打开 `http://127.0.0.1:8770/panel`，选择 ARX 双臂。实验前保存固定初始姿态并布置夹爪和物体；点击开始会先返回冻结的臂爪目标，再采集本次真实初态并生成首版。后续可仅复位、复位并继续，或独立重跑某一版，通过同一个 Runtime 执行。结束后可填写实验者总结；总结在历史列表直接显示、支持关键词搜索并随记录导出。
+打开 `http://127.0.0.1:8772/panel`，选择 ARX 双臂。实验前保存固定初始姿态并布置夹爪和物体；点击开始会先返回冻结的臂爪目标，再采集本次真实初态并生成首版。后续可仅复位、复位并继续，或独立重跑某一版，通过同一个 Runtime 执行。结束后可填写实验者总结；总结在历史列表直接显示、支持关键词搜索并随记录导出。
 
 普通控制台重载保留常驻硬件 owner；硬件 owner 更新、关闭或更换模型属于另外的维护操作。不要运行第二个控制器接管正在使用的 CAN/相机，也不要把 SDK 参考轨迹结束当成物理到位验收。
 

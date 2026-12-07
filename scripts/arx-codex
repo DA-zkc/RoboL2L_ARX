@@ -1,0 +1,29 @@
+#!/usr/bin/python3
+"""Start the workstation's official CLI with the optional ChatGPT subscription proxy."""
+import os
+from pathlib import Path
+import sys
+
+
+def main():
+    data = Path(__file__).resolve().parents[1] / '.franka-player'
+    cli = data / 'tools/codex/node_modules/@openai/codex/bin/codex.js'
+    args = sys.argv[1:]
+    # The installed entry is also used for API profiles. Respect their separate
+    # provider and direct/proxy settings. Login/version checks pass through.
+    if args[:1] == ['exec'] and ('-c', 'forced_login_method="chatgpt"') in zip(args, args[1:]):
+        path = data / 'panel/openai-proxy-port'
+        try:
+            port = path.read_text(encoding='ascii').strip()
+        except FileNotFoundError:
+            pass
+        else:
+            if not (port.isascii() and port.isdigit() and len(port) <= 5 and 0 < int(port) <= 65535):
+                sys.exit('Invalid ARX OpenAI loopback proxy port')
+            url = f'http://127.0.0.1:{int(port)}'
+            os.environ.update(HTTPS_PROXY=url, https_proxy=url)
+    os.execv(cli, [str(cli), *args])
+
+
+if __name__ == '__main__':
+    main()

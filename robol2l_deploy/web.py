@@ -110,7 +110,7 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
         import requests
         with requests.Session() as client:
             client.trust_env = False
-            url=os.environ.get('ROBOL2L_LAUNCHER_URL','http://127.0.0.1:8770')+'/api/launcher/recovery'
+            url=os.environ.get('ROBOL2L_LAUNCHER_URL','http://127.0.0.1:8772')+'/api/launcher/recovery'
             response=client.request(method,url,json=body,headers={'X-Console-Request':'1'},timeout=5.)
             response.raise_for_status()
             return response.json()
@@ -224,7 +224,7 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                     return self.send(200,dict(perception=services,selected_model=model_choice(),codex=availability(),model=dict(model=cfg.get('model'),base_url=cfg.get('base_url'),reasoning=cfg.get('reasoning'),key_loaded=bool(os.environ.get(cfg.get('api_key_env','ROBOT_MODEL_API_KEY'))))))
                 if route=='/api/hardware/session':return self.send(200,dict(
                     session_id=os.environ.get('ROBOL2L_MANAGED_SESSION'),
-                    launcher_url=os.environ.get('ROBOL2L_LAUNCHER_URL','http://127.0.0.1:8770'),
+                    launcher_url=os.environ.get('ROBOL2L_LAUNCHER_URL','http://127.0.0.1:8772'),
                     backend=runtime.adapter.describe().get('robot_backend','mock'),
                     busy=runtime.describe()['busy'],closed=runtime.closed,
                     hardware_lifecycle=(runtime.adapter.hardware_lifecycle() if hasattr(runtime.adapter,'hardware_lifecycle') else None),

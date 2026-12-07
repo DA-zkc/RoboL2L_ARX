@@ -1,5 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);let pending=false, initialized=false;
+document.querySelectorAll(".panel-url").forEach(el=>{el.textContent=location.origin+"/panel";});
 function canOpen(state,backend){return !!(state.running&&state.runtime&&!state.runtime.closed&&state.session.backend===backend);}
 function errorText(message){
   if(message.includes('launcher_update_required'))return '启动器仍是旧版本，尚未加载断开保护。请勿悬空重载或断开；实验结束、双臂可靠支撑后，再加载新版启动器并维护重启。 / The old launcher is still running. Finish the experiment and support both arms before migration.';
@@ -14,6 +15,7 @@ async function request(path,body){const response=await fetch('/api/launcher/'+pa
 function notice(text){$('notice').hidden=!text;$('notice').textContent=text;}
 async function refresh(){
   const state=await request('state'),mock=state.session.backend==='mock';
+  if(Array.isArray(state.modes))for(const option of document.querySelectorAll('#backend-choice option')){option.disabled=option.hidden=!state.modes.includes(option.value);}
   $('active-session').hidden=!state.running;
   $('session-title').textContent=mock?'当前为软件模拟 / Software simulation':(state.session.backend||'')+' · 真机面板 / Physical controls';
   $('session-detail').textContent=mock?'这里的状态和图像是模拟数据。点击上方“连接真机”即可切回机械臂。 / Click Connect robot above to use your real robot.':state.runtime?.closed?'正在断开 / Disconnecting…':state.runtime?.busy?'正在处理 / Working…':'可以打开面板，或直接选择另一个控制库。 / Open controls or select another library.';
@@ -26,7 +28,8 @@ async function refresh(){
   $('hardware-maintenance').hidden=state.session.backend!=='arx_x5_2023_dual';
   $('maintenance-reload').disabled=pending||busy||!$('hardware-supported').checked||!state.lifecycle_protocol;
   $('maintenance-stop').disabled=pending||busy||!$('hardware-supported').checked||!state.lifecycle_protocol;
-  if(legacyArx&&!pending)notice(state.lifecycle_protocol?'旧服务仍需支撑确认后维护迁移，不能普通重载。 / The old service requires supported maintenance migration.':errorText('launcher_update_required'));
+  if(legacyArx&&!state.runtime&&!pending){if(!$('notice').textContent)notice('未收到 ARX 运行状态，请查看最近一次连接日志。 / No ARX runtime status. Check the latest connection log.');}
+  else if(legacyArx&&!pending)notice(state.lifecycle_protocol?'旧服务仍需支撑确认后维护迁移，不能普通重载。 / The old service requires supported maintenance migration.':errorText('launcher_update_required'));
   if(!initialized&&state.session.backend&&!mock){$('backend-choice').value=state.session.backend;initialized=true;}
   const open=canOpen(state,$('backend-choice').value);
   $('connect-real').textContent=open?'进入已连接面板 / Open connected controls':'连接真机 / Connect robot';

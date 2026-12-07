@@ -44,7 +44,7 @@ PYTHONPATH=.:../ARX5_beta .venv/bin/python tools/verify_arx_localization.py .fra
 
 ## 用 SAM3 对比三个视角
 
-在双臂控制台选择 ARX 后，启动器会检查本地 SAM3 服务。可查看 [SAM3 健康状态](http://127.0.0.1:8114/healthz)。模型进程从本地文件加载权重。启动时对照 `config/perception-lock.json` 校验整个文件的 SHA-256 和模型源码的 Git 版本。本机使用独立的 `.franka-player/venv-sam3` 环境，权重路径和下载版本记录在 `.franka-player/perception/weights.json`。
+在双臂控制台选择 ARX 后，启动器会检查本地 SAM3 服务。可查看 [SAM3 健康状态](http://127.0.0.1:8116/healthz)。模型进程从本地文件加载权重。启动时对照 `config/perception-lock.json` 校验整个文件的 SHA-256 和模型源码的 Git 版本。本机使用独立的 `.franka-player/venv-sam3` 环境，权重路径和下载版本记录在 `.franka-player/perception/weights.json`。
 
 在同一段 CaP 程序内分别调用 `localize_object("black and white checkerboard calibration board", camera_name=name)`，其中 `name` 取 `global`、`left_wrist` 或 `right_wrist`。成功时，`geometry.pose.position` 是选中遮罩内有效深度点云的三维包围盒中心，以米表示，坐标系见 `geometry.pose.frame`。相机只看到目标的一部分时，各视角的包围盒会覆盖目标的不同区域。
 

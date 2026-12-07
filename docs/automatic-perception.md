@@ -48,7 +48,7 @@ python3.12 -m venv .franka-player/venv-perception
 .venv/bin/python scripts/perception-service.py contact_graspnet
 ```
 
-启动器核验权重和源码版本后才加载服务。`http://127.0.0.1:8114/healthz` 与 `http://127.0.0.1:8115/healthz` 只有模型加载完成才报告 `weights_loaded: true`。监听端口或返回 OpenAPI 文档本身不代表就绪。
+启动器核验权重和源码版本后才加载服务。`http://127.0.0.1:8116/healthz` 与 `http://127.0.0.1:8117/healthz` 只有模型加载完成才报告 `weights_loaded: true`。监听端口或返回 OpenAPI 文档本身不代表就绪。
 
 ## 自主只读验证
 
