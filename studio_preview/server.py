@@ -1,0 +1,79 @@
+"""Two loopback services. The UI forwards only the two hard-coded preview API paths."""
+import argparse
+import contextlib
+import http.client
+import json
+import mimetypes
+import os
+from pathlib import Path
+import sqlite3
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+import model
+
+ROOT=Path(__file__).resolve().parent
+class Store:
+    def __init__(self,path):
+        path.parent.mkdir(parents=True,exist_ok=True);self.path=path;self.lock=threading.Lock()
+        with self.db() as c:
+            c.execute('CREATE TABLE IF NOT EXISTS preview (key INTEGER PRIMARY KEY, state TEXT NOT NULL)')
+            s=self.read(c)
+            if s['run'] and s['run']['status']=='running':
+                model.interrupt(s,'Preview service restarted. No automatic resume.');s['rev']+=1
+            self.write(c,s)
+    @contextlib.contextmanager
+    def db(self):
+        with self.lock, contextlib.closing(sqlite3.connect(self.path)) as c, c:yield c
+    def read(self,c):
+        row=c.execute('SELECT state FROM preview WHERE key=1').fetchone()
+        return json.loads(row[0]) if row else model.initial()
+    def write(self,c,s):c.execute('INSERT OR REPLACE INTO preview VALUES (1,?)',(json.dumps(s),))
+    def state(self,body=None):
+        with self.db() as c:
+            s=self.read(c)
+            if body is not None:
+                if body.get('rev')!=s['rev']:raise model.Invalid('The preview changed. Review the latest state and try again.')
+                model.apply(s,body['action'],body['args']);s['rev']+=1;self.write(c,s)
+            elif model.tick(s):s['rev']+=1;self.write(c,s)
+            return s
+def serve(role,port,peer,path):
+    store=Store(path) if role=='engine' else None
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def send(self,status,data,mime='application/json'):
+            if not isinstance(data,bytes): data=json.dumps(data).encode()
+            self.send_response(status);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(data)))
+            self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Content-Security-Policy',"default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            self.end_headers();self.wfile.write(data)
+        def handle_request(self,post=False):
+            hosts=(f'127.0.0.1:{port}',f'localhost:{port}');host=self.headers.get('Host')
+            if host not in hosts or (post and (self.headers.get('Origin','http://'+host)!='http://'+host or self.headers.get('X-Studio-Preview')!='1' or self.headers.get_content_type()!='application/json')):
+                return self.send(403,{'error':'Local preview requests only.'})
+            route=urlsplit(self.path).path
+            if route=='/api/state' and not post or route=='/api/action' and post:
+                try:
+                    body=None
+                    if post:
+                        size=int(self.headers.get('Content-Length','0'))
+                        if not 0<size<=8192:raise ValueError()
+                        body=json.loads(self.rfile.read(size))
+                        if not isinstance(body,dict) or not isinstance(body.get('args'),dict):raise ValueError()
+                    if role=='engine':return self.send(200,store.state(body))
+                    with contextlib.closing(http.client.HTTPConnection('127.0.0.1',peer,timeout=4)) as conn:
+                        conn.request(self.command,route,json.dumps(body) if post else None,{'Content-Type':'application/json','X-Studio-Preview':'1'})
+                        res=conn.getresponse();return self.send(res.status,res.read())
+                except model.Invalid as e:return self.send(409,{'error':str(e)})
+                except (KeyError,ValueError,TypeError):return self.send(400,{'error':'Invalid preview request.'})
+                except OSError:return self.send(503,{'error':'Preview service unavailable.'})
+            if role=='web' and not post:
+                asset=ROOT/'static';f=(asset/('index.html' if route in ('/','/panel') else route.lstrip('/'))).resolve()
+                if f.is_relative_to(asset) and f.is_file():return self.send(200,f.read_bytes(),mimetypes.guess_type(str(f))[0] or 'application/octet-stream')
+            self.send(404,{'error':'Not found.'})
+        def do_GET(self):self.handle_request()
+        def do_POST(self):self.handle_request(True)
+    ThreadingHTTPServer(('127.0.0.1',port),Handler).serve_forever()
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('role',choices=['web','engine']);p.add_argument('--port',type=int);p.add_argument('--peer',type=int,default=8783);p.add_argument('--state-dir',type=Path,default=Path.home()/'.local/state/arx-studio-preview')
+    a=p.parse_args();os.umask(0o077);serve(a.role,a.port or (8782 if a.role=='web' else 8783),a.peer,a.state_dir/'preview.sqlite3')
