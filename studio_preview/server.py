@@ -11,6 +11,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 import model
+import live
 
 ROOT=Path(__file__).resolve().parent
 class Store:
@@ -39,20 +40,37 @@ class Store:
             return s
 def serve(role,port,peer,path):
     store=Store(path) if role=='engine' else None
+    reader=live.Live() if role=='web' else None
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args): pass
         def send(self,status,data,mime='application/json'):
             if not isinstance(data,bytes): data=json.dumps(data).encode()
             self.send_response(status);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(data)))
             self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff')
-            self.send_header('Content-Security-Policy',"default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-            self.end_headers();self.wfile.write(data)
+            self.send_header('Content-Security-Policy',"default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            self.send_header('Referrer-Policy','no-referrer')
+            self.end_headers()
+            try:self.wfile.write(data)
+            except (BrokenPipeError,ConnectionResetError):pass
         def handle_request(self,post=False):
             hosts=(f'127.0.0.1:{port}',f'localhost:{port}');host=self.headers.get('Host')
-            if host not in hosts or (post and (self.headers.get('Origin','http://'+host)!='http://'+host or self.headers.get('X-Studio-Preview')!='1' or self.headers.get_content_type()!='application/json')):
+            if host not in hosts:return self.send(403,{'error':'Local preview requests only.'})
+            parsed=urlsplit(self.path);route=parsed.path
+            if self.command!='GET' and (route.startswith('/api/live/') or route.startswith('/api/hardware/') or route=='/api/action'):
+                return self.send(403,{'error':'live_control_disabled','can_control':False,'message':'This preview has no physical control authority.'})
+            if self.command not in ('GET','POST'):return self.send(405,{'error':'Method not allowed.'})
+            if post and (self.headers.get('Origin','http://'+host)!='http://'+host or self.headers.get('X-Studio-Preview')!='1' or self.headers.get_content_type()!='application/json'):
                 return self.send(403,{'error':'Local preview requests only.'})
-            route=urlsplit(self.path).path
-            if route=='/api/state' and not post or route=='/api/action' and post:
+            if role=='web' and not post and route.startswith('/api/live/'):
+                if parsed.query:return self.send(400,{'error':'Unexpected query.'})
+                if route=='/api/live/permissions':return self.send(200,live.permissions())
+                if route=='/api/live/state':return self.send(200,reader.snapshot())
+                parts=route.split('/')
+                if len(parts)==6 and parts[:4]==['','api','live','frame'] and parts[4] in live.ROLES and parts[5] in ('rgb','depth'):
+                    try:return self.send(200,reader.frame(parts[4],parts[5]),'image/jpeg')
+                    except live.FAILURES:return self.send(503,{'error':'Physical camera frame unavailable.'})
+                return self.send(404,{'error':'Not found.'})
+            if route=='/api/sim/state' and not post or route=='/api/sim/action' and post:
                 try:
                     body=None
                     if post:
@@ -68,11 +86,12 @@ def serve(role,port,peer,path):
                 except (KeyError,ValueError,TypeError):return self.send(400,{'error':'Invalid preview request.'})
                 except OSError:return self.send(503,{'error':'Preview service unavailable.'})
             if role=='web' and not post:
-                asset=ROOT/'static';f=(asset/('index.html' if route in ('/','/panel') else route.lstrip('/'))).resolve()
+                asset=ROOT/'static';f=(asset/('index.html' if route in ('/','/panel') else 'simulation.html' if route=='/simulation' else route.lstrip('/'))).resolve()
                 if f.is_relative_to(asset) and f.is_file():return self.send(200,f.read_bytes(),mimetypes.guess_type(str(f))[0] or 'application/octet-stream')
             self.send(404,{'error':'Not found.'})
         def do_GET(self):self.handle_request()
         def do_POST(self):self.handle_request(True)
+        do_PUT=do_PATCH=do_DELETE=do_OPTIONS=do_POST
     ThreadingHTTPServer(('127.0.0.1',port),Handler).serve_forever()
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('role',choices=['web','engine']);p.add_argument('--port',type=int);p.add_argument('--peer',type=int,default=8783);p.add_argument('--state-dir',type=Path,default=Path.home()/'.local/state/arx-studio-preview')

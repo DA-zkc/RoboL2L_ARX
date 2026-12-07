@@ -330,7 +330,7 @@ function render() {
 async function sync(force = false) {
   const token = ++loadToken;
   try {
-    const res = await fetch("/api/state", { cache: "no-store" });
+    const res = await fetch("/api/sim/state", { cache: "no-store" });
     if (!res.ok) throw Error();
     const s = await res.json();
     if (token !== loadToken) return;
@@ -359,7 +359,7 @@ async function post(action, args = {}, keep = false) {
   busy = true;
   ++loadToken;
   try {
-    const res = await fetch("/api/action", {
+    const res = await fetch("/api/sim/action", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Studio-Preview": "1" },
       body: JSON.stringify({ rev: state.rev, action, args }),

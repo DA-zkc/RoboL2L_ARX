@@ -7,7 +7,8 @@
     <title>Experiment desk · ARX Studio</title>
     <link rel="icon" href="/assets/brand.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/studio.css" />
-    <script src="/studio.js" type="module"></script>
+    <link rel="stylesheet" href="/live.css" />
+    <script src="/live.js" type="module"></script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to workspace</a>
@@ -24,14 +25,8 @@
         </div>
         <nav aria-label="Main navigation" id="nav"></nav>
         <div class="side-bottom">
-          <button data-cmd="controls">
-            <svg class="ic">
-              <use href="/assets/icons.svg#sliders-horizontal"></use></svg
-            >Preview controls
-          </button>
-          <div class="edition">
-            <span class="indicator"></span> Isolated preview
-          </div>
+          <a href="/simulation" class="navitem">Open simulation ↗</a>
+          <div class="edition">Use the authorized console for stops.</div>
         </div>
       </aside>
       <div class="workspace">
@@ -48,8 +43,13 @@
             >Studio <span>/</span> <b id="crumb">Experiment desk</b></span
           >
           <div class="top-actions">
-            <span class="pill sim"><i></i> Simulation</span
-            ><button class="stop" data-cmd="stop">
+            <span class="pill physical"><i></i> Physical · Read only</span
+            ><button
+              class="stop"
+              disabled
+              title="Use the authorized console for stops"
+              data-contract="/api/live/commands/safety/software-stop"
+            >
               <svg class="ic">
                 <use href="/assets/icons.svg#circle-stop"></use></svg
               ><span>Software stop</span>
@@ -58,16 +58,9 @@
         </header>
         <main id="main" tabindex="-1">
           <h1>Experiment desk</h1>
-          <p>Loading the preview…</p>
+          <p>Reading the physical Runtime…</p>
         </main>
       </div>
     </div>
-    <dialog id="dialog" aria-labelledby="dialog-title">
-      <form method="dialog">
-        <button class="icon dismiss" aria-label="Close dialog">×</button>
-      </form>
-      <div id="dialog-body"></div>
-    </dialog>
-    <div id="toast" role="status"></div>
   </body>
 </html>

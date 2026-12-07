@@ -63,12 +63,12 @@ async function port() {
       )
         remote.push(r.url());
     });
-    await page.goto("http://127.0.0.1:8782/panel");
+    await page.goto("http://127.0.0.1:8782/simulation");
     await page.getByRole("heading", { name: "Workcell view" }).waitFor();
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: "desk-desktop.png", fullPage: true });
     console.log("Deployed preview loaded, local assets present.");
-    await page.goto("http://127.0.0.1:" + w + "/panel");
+    await page.goto("http://127.0.0.1:" + w + "/simulation");
     const btn = (name) => page.getByRole("button", { name, exact: true });
     const dialog = page.getByRole("dialog");
     const heading = (name) => page.getByRole("heading", { name, exact: true });

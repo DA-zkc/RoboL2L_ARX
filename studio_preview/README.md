@@ -1,12 +1,19 @@
 # ARX Studio preview
 
-An English-only, offline design review for the ARX X5 experiment console. The reviewed baseline and its physical Runtime remain separate. This preview never imports robot drivers, reads operator credentials, invokes model endpoints or opens devices. Camera tiles are original rendered illustrations. Fixed calibration measurements and timed experiment events demonstrate the interaction only. They confer no physical authorization or evidence.
+The default English workspace at `/panel` reads the existing physical ARX Runtime on loopback port 8773. The preview has no physical control authority. Nothing opens a CAN socket, loads an SDK, reads operator credentials or forwards physical commands. The separate simulation lives at `/simulation` and uses its own preview database.
+
+## Physical workspace
+
+- The web process reads fixed Runtime GET resources for session identity, state, camera bindings, current experiment, archive summaries and calibration. The identity check requires the ARX X5 dual-arm backend, a matching open session and explicitly non-synthetic state. Missing data stays unavailable.
+- Camera views use the existing serial-bound camera owner. Color is a JPEG snapshot. Depth is the first JPEG of the existing depth display, not metric pixel data. The page polls only the selected view while visible. Recent arm health and last recorded joint/gripper positions have separate timestamps.
+- `GET /api/live/state`, `GET /api/live/frame/{global,left_wrist,right_wrist}/{rgb,depth}` and `GET /api/live/permissions` are the only live reads. The manifest lists the reserved command methods, paths and labels. Every physical mutation returns HTTP 403, including software stop and release. There is no unlock flag, control token or upstream write path. Use the authorized operator console for stops.
+- Simulated mutations are separately scoped to `/api/sim/action` and never reach the physical reader. The physical workspace never switches to simulated data on failure.
 
 ## Run locally
 
 Use Python 3.12. Start `python3 server.py engine --port 8783` and `python3 server.py web --port 8782 --peer 8783` from this directory. Open the loopback web port. The review host runs the two included user services. Neither is enabled at login. The simulation engine owns a SQLite file under `~/.local/state/arx-studio-preview`. Use a separate `--state-dir` for tests.
 
-## Review
+## Simulation review
 
 - **Experiment desk** offers illustrated camera views, task presets, an editable goal and criterion, and a review dialog explaining simulated returns and execution.
 - **Preview controls** inject a missing camera or arm. The shared status immediately explains unavailable operations.
