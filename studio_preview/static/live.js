@@ -1,3 +1,6 @@
+import { activityMonitor } from "./agent-activity.mjs";
+const updateAgentActivity = activityMonitor();
+let agentActivity = null;
 const $ = (s) => document.querySelector(s);
 const E = (v) =>
   String(v ?? "—").replace(
@@ -233,7 +236,7 @@ function navigate() {
     })
     .join("");
   $("#main").innerHTML =
-    `<div class="pageintro"><div class="eyebrow">ARX X5 &nbsp; / &nbsp; ${rooms[page][2]}</div><h1>${rooms[page][0]}</h1><span id="connection" role="status"></span></div><div id="alert"></div><div id="body"></div>`;
+    `<div class="pageintro"><div class="eyebrow">ARX X5 &nbsp; / &nbsp; ${rooms[page][2]}</div><h1>${rooms[page][0]}</h1><span id="connection" role="status"></span></div><div id="alert"></div><div id="agent-notice" role="status" aria-live="polite"></div><div id="body"></div>`;
   viewKey = "";
   recTicket++;
   auxPoll = 0;
@@ -290,6 +293,8 @@ async function mosaic() {
 }
 $("#details").addEventListener("close", () => {
   runDialog = null;
+  traceView = null;
+  traceTicket++;
   mosaicTicket++;
   $("#details")
     .querySelectorAll("[data-mosaic]")
@@ -398,9 +403,13 @@ function timeline(e) {
       : e.status === "generating"
         ? "Source appears in the record when the Runtime saves it."
         : "";
+  const a = agentActivity;
+  const activity = a
+    ? `<p class="agent-activity"><strong>Coding agent</strong> · ${E(a.stale ? "Progress unavailable" : a.seen ? a.lastLabel : "Waiting for first activity")}${!a.stale && a.tool ? " · " + E(a.tool) : ""} · ${a.quiet}s since ${a.seen ? "last reported activity" : a.knownStart ? "request start" : "monitoring began"}${a.diagnostic ? " · " + E(a.diagnostic) : ""}</p>`
+    : "";
   return `<div class="runhead"><span class="runlabel">Current experiment</span><span class="attempts">Attempts <b>${E(e.attempts ?? "—")} / ${E(e.maximum_attempts ?? "—")}</b></span></div>
     <h2 class="runstate ${attention ? "attention" : ""}">${E(headline)}</h2>
-    <p class="runhint">${E(note || (reason ? humanReason(reason) : ""))}</p>
+    ${activity || `<p class="runhint">${E(note || (reason ? humanReason(reason) : ""))}</p>`}
     <div class="brief"><div class="brieftop"><span>Task</span>${action("task-brief", "Full brief ↗")}</div><p class="task-excerpt" dir="auto">${E(e.goal || "No goal recorded.")}</p></div>
     <div class="runlinks">${action("versions", "Inspect versions ↓")}${action("run-controls", "Run controls ↗")}${retry ? locked("experiment", retry, retryNames[retry]) : ""}</div>`;
 }
@@ -550,6 +559,117 @@ function media(r, x) {
     )
     .join("");
 }
+let traceView = null,
+  traceTicket = 0;
+function traceEntry(v, p) {
+  const f = p?.feedback,
+    total =
+      f?.call_summary?.total ??
+      (Array.isArray(f?.calls) ? f.calls.length : null);
+  const failed = f?.call_summary?.failed;
+  return `<section class="trace-entry"><div><h3>Code execution</h3><span>${Number.isInteger(total) ? E(total) + " recorded call" + (total === 1 ? "" : "s") : "Call count unavailable"}${Number.isInteger(failed) && failed > 0 ? " · " + E(failed) + " failed" : ""}</span></div><button class="action" data-full-version="${E(v.version)}" data-full-revision="${E(p?.program_id || "")}" data-revision-index="${v.programs?.indexOf(p) ?? -1}">View execution trace</button></section>`;
+}
+async function openTrace(x) {
+  const rid = recordId,
+    ticket = ++traceTicket;
+  traceView = null;
+  modal("Code execution", empty("Loading recorded calls…"));
+  const current = () =>
+    ticket === traceTicket && $("#details").open && rid === recordId;
+  try {
+    const full = await read("record-full/" + encodeURIComponent(rid));
+    if (!current()) return;
+    const v = full.versions?.find((y) => y.version === x.fullVersion),
+      p = x.fullRevision
+        ? v?.programs?.find((y) => y.program_id === x.fullRevision)
+        : Number(x.revisionIndex) >= 0
+          ? v?.programs?.[Number(x.revisionIndex)]
+          : v;
+    if (!v || !p || full.session_id !== rid) throw Error();
+    traceView = {
+      version: v.version,
+      revision: p.program_id,
+      feedback: p.feedback,
+      source: typeof p.source === "string" ? p.source.split("\n") : [],
+      page: 0,
+    };
+    renderTrace();
+  } catch {
+    if (current())
+      modal(
+        "Code execution",
+        empty("Execution record unavailable. Close and reopen to retry."),
+      );
+  }
+}
+function renderTrace() {
+  const t = traceView,
+    f = t.feedback,
+    calls = Array.isArray(f?.calls) ? f.calls : [],
+    size = 25;
+  const pages = Math.max(1, Math.ceil(calls.length / size));
+  t.page = Math.max(0, Math.min(t.page, pages - 1));
+  const offset = t.page * size;
+  const entries = calls
+    .slice(offset, offset + size)
+    .map((c0, i) => {
+      const c = c0 || {},
+        line = Number.isInteger(c.line) && c.line > 0 ? c.line : null;
+      const status =
+        c.ok === true ? "OK" : c.ok === false ? "Failed" : "Unknown";
+      const dt =
+        Number.isFinite(c.finished_s) && Number.isFinite(c.started_s)
+          ? c.finished_s - c.started_s
+          : null;
+      const plan = c.tool === "plan_motion" ? c.output?.diagnostics : null;
+      return `<details class="trace-call"><summary><span>#${offset + i + 1}</span><strong>${E(c.tool || "Unknown call")}</strong><span>${line ? "Line " + line : "Line unavailable"}</span><b data-result="${status}">${status}</b>${dt !== null && dt >= 0 ? `<span>${dt.toFixed(2)} s elapsed</span>` : ""}${Number.isFinite(plan?.speed_factor) ? `<span>Speed ×${E(plan.speed_factor)}</span>` : ""}${Number.isFinite(plan?.duration_s) ? `<span>${plan.duration_s.toFixed(2)} s planned</span>` : ""}</summary><div class="trace-payload" data-call-index="${offset + i}"></div></details>`;
+    })
+    .join("");
+  modal(
+    "Code execution",
+    `<p>${E(t.version)} · ${E(t.revision || "Original program")}${Array.isArray(f?.calls) ? " · " + calls.length + " recorded calls" : ""}</p>` +
+      (entries ||
+        empty(
+          f?.calls?.length === 0
+            ? "No API calls were recorded."
+            : "No call trace recorded yet.",
+        )) +
+      (pages > 1
+        ? `<div class="trace-pager"><button class="action" data-trace-page="-1" ${t.page === 0 ? "disabled" : ""}>Previous calls</button><span>Page ${t.page + 1} of ${pages}</span><button class="action" data-trace-page="1" ${t.page === pages - 1 ? "disabled" : ""}>Next calls</button></div>`
+        : "") +
+      (f?.error ? fold("Program error", pre(f.error)) : "") +
+      (f
+        ? "<details data-raw-trace><summary>Raw execution receipt</summary><div></div></details>"
+        : ""),
+  );
+}
+$("#details").addEventListener(
+  "toggle",
+  (event) => {
+    const d = event.target;
+    if (!traceView || !d.open || d.dataset.loaded) return;
+    const payload = d.querySelector(":scope > .trace-payload");
+    if (payload) {
+      const c =
+          traceView.feedback.calls[Number(payload.dataset.callIndex)] || {},
+        line = c.line,
+        src = Number.isInteger(line) ? traceView.source[line - 1] : null;
+      const failure = c.output?.error || c.error;
+      payload.innerHTML =
+        (src != null ? "<strong>Source line</strong>" + pre(src) : "") +
+        (failure ? "<strong>Reported error</strong>" + pre(failure) : "") +
+        "<strong>Arguments</strong>" +
+        pre(c.inputs ?? "Not recorded") +
+        "<strong>Returned value</strong>" +
+        pre(Object.hasOwn(c, "output") ? c.output : "Not recorded");
+      d.dataset.loaded = "1";
+    } else if (d.hasAttribute("data-raw-trace")) {
+      d.querySelector("div").innerHTML = pre(traceView.feedback);
+      d.dataset.loaded = "1";
+    }
+  },
+  true,
+);
 function logBody(r) {
   if (!r) return empty("Loading experiment evidence…");
   if (r.error) return empty("Experiment evidence is unavailable.");
@@ -567,6 +687,7 @@ function logBody(r) {
         v.version,
       ) +
       `<div class="revision"><div>${row("Version outcome", title(v.outcome || v.status))}${row("Counted attempt", human(v.counted))}</div><label>Program revision <select id="revision">${ps.map((x, i) => `<option value="${E(x.program_id || "")}" ${x === p ? "selected" : ""}>${E(x.program_id || "Original program")} · ${E(title(x.status ?? v.status))}</option>`).join("")}</select></label></div>` +
+      traceEntry(v, p) +
       fold("Program source", pre(p?.source || "Source not recorded yet.")) +
       fold(
         "PRE-A · analysis and PRE-B · prediction",
@@ -574,8 +695,12 @@ function logBody(r) {
       ) +
       fold(
         "Execution feedback and measured motion",
-        pre({ feedback: p?.feedback, motion: p?.motion }) +
-          `<button class="action" data-full-version="${E(v.version)}" data-full-revision="${E(p?.program_id || "")}">Read full execution receipt</button>`,
+        pre({
+          motion: p?.motion,
+          result: p?.feedback?.result,
+          error: p?.feedback?.error,
+          stdout: p?.feedback?.stdout,
+        }),
       ) +
       fold(
         "POST · review",
@@ -729,6 +854,19 @@ function paint() {
       ? `<div role="alert"><a href="#safety" class="warning">${ic("triangle-alert")} ${E(f.join(" · "))} <b>View recovery →</b></a></div>`
       : "",
   );
+  const a = s && agentActivity;
+  const message =
+    !a || a.level === "normal"
+      ? ""
+      : a.level === "initial"
+        ? "No coding activity reported for 30 seconds."
+        : "No new coding activity reported for at least 120 seconds.";
+  slot(
+    "agent-notice",
+    message
+      ? `<div class="agent-notice" data-level="${a.level}">${ic("clock")}<div><b>${message}</b> <span>${a.stale ? "Live progress is unavailable. " : ""}Check the model profile and connection. This reminder does not stop the experiment.</span></div>${page === "library" && setupTab === "models" ? "" : action("agent-models", "View model profile →")}</div>`
+      : "",
+  );
   mainPage()(s);
 }
 async function loadExtras(force = false) {
@@ -786,6 +924,7 @@ async function states() {
     $("#details")?.close();
   }
   physical = s;
+  agentActivity = updateAgentActivity(s);
   paint();
   loadExtras();
 }
@@ -905,7 +1044,7 @@ function safety(s) {
     f = flags(s);
   slot(
     "safety-live",
-    `<div class="safetyline"><div class="kicker">Stop channel</div><h2>${!s || s.stop_latched == null ? "Stop state unknown" : s.stop_latched ? "Software stop latched" : "Software stop clear"}</h2><p>Use the physical E-stop for an emergency. Software stop depends on the workstation, CAN and the controllers.</p>${locked("safety", "software-stop", "Stop and hold both arms")} <a class="textlink" href="http://127.0.0.1:8772/panel" target="_blank" rel="noopener noreferrer">Open authorized console ↗</a></div>` +
+    `<div class="safetyline"><div class="kicker">Stop channel</div><h2>${!s || s.stop_latched == null ? "Stop state unknown" : s.stop_latched ? "Software stop latched" : "Software stop clear"}</h2><p>Use the physical E-stop in an emergency. Check its status on site. This page only reports the software stop.</p>${locked("safety", "software-stop", "Stop and hold both arms")} <a class="textlink" href="http://127.0.0.1:8772/panel" target="_blank" rel="noopener noreferrer">Open authorized console ↗</a></div>` +
       group(
         "Faults & recovery",
         f.length
@@ -952,8 +1091,7 @@ function safety(s) {
       `<p>Recovery leaves the experiment paused. Inspect an interrupted action before choosing the next operation.</p>` +
         fold(
           "Inspect and recover devices",
-          many("safety", "cancel-operation prepare-recovery recover-devices") +
-            `<div class="checklist"><label><input type="checkbox" disabled> Both arms are physically supported</label><label><input type="checkbox" disabled> Interrupted motion and the workcell have been inspected</label></div>`,
+          many("safety", "cancel-operation prepare-recovery recover-devices"),
         ) +
         fold(
           "Manual takeover while stopped",
@@ -1310,6 +1448,12 @@ function tools(s) {
   slot("toolcontent", html);
 }
 async function modalAction(k) {
+  if (k === "agent-models") {
+    setupTab = "models";
+    if (page === "library") paint();
+    else location.hash = "library";
+    return;
+  }
   if (k === "task-brief" || k === "run-controls") {
     const e = physical?.experiment;
     if (!active(e)) return;
@@ -1538,26 +1682,10 @@ document.addEventListener("click", async (e) => {
     paint();
     $("#historic")?.scrollIntoView({ block: "start" });
   }
-  if (x.fullVersion) {
-    const rid = recordId;
-    modal("Execution receipt", empty("Reading full recorded feedback…"));
-    try {
-      const full = await read("record-full/" + encodeURIComponent(rid)),
-        v = full.versions?.find((y) => y.version === x.fullVersion),
-        p = x.fullRevision
-          ? v?.programs?.find((y) => y.program_id === x.fullRevision)
-          : v;
-      if ($("#details").open && rid === recordId)
-        modal(
-          "Execution receipt",
-          row("Version", x.fullVersion) +
-            row("Revision", x.fullRevision || "Original program") +
-            pre(p?.feedback || "No receipt recorded yet."),
-        );
-    } catch {
-      if ($("#details").open)
-        modal("Execution receipt", empty("Full receipt unavailable."));
-    }
+  if (x.fullVersion) await openTrace(x);
+  if (x.tracePage && traceView) {
+    traceView.page += Number(x.tracePage);
+    renderTrace();
   }
   if (x.request) {
     const rid = recordId;

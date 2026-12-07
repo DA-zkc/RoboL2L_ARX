@@ -1038,3 +1038,82 @@ dialog#details:has(.run-dialog-content) .dismiss {
     display: block;
   }
 }
+.agent-activity {
+  font-size: 14px;
+  color: var(--muted);
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.agent-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-inline-start: 3px solid #829b85;
+  background: #edf1e9;
+  color: #314c3b;
+  font-size: 14px;
+}
+.agent-notice[data-level="extended"] {
+  border-color: #ad824f;
+  background: #f4eee2;
+  color: #614e31;
+}
+.agent-notice button {
+  margin-inline-start: auto;
+  white-space: nowrap;
+  font-weight: 650;
+}
+@media (max-width: 650px) {
+  .agent-notice {
+    flex-wrap: wrap;
+  }
+  .agent-notice > div {
+    flex: 1;
+    min-width: 170px;
+  }
+}
+.trace-entry,
+.trace-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.trace-entry h3 {
+  margin: 0;
+}
+.trace-entry span,
+.trace-pager span {
+  color: var(--muted);
+  font-size: 14px;
+}
+.trace-call {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 0;
+}
+.trace-call summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.trace-call summary > * {
+  display: inline-block;
+  margin-inline-end: 10px;
+  font-size: 14px;
+}
+.trace-call [data-result="OK"] {
+  color: #316148;
+}
+.trace-call [data-result="Failed"] {
+  color: #994226;
+}
+.trace-payload {
+  margin: 8px 0 10px 18px;
+}
+.trace-payload pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

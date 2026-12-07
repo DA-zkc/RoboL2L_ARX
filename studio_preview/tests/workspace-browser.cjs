@@ -177,9 +177,8 @@ const { chromium } = require("playwright-core"),
     await page
       .getByText("Execution feedback and measured motion", { exact: true })
       .click();
-    await page
-      .getByRole("button", { name: "Read full execution receipt" })
-      .click();
+    await page.getByRole("button", { name: "View execution trace" }).click();
+    await page.getByText("Raw execution receipt", { exact: true }).click();
     await page
       .locator("#modal-body pre")
       .filter({ hasText: "verified_fixture_receipt" })
