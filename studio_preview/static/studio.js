@@ -138,7 +138,7 @@ function health() {
     (k) => state.devices["cam_" + k],
   ).length;
   const arms = [state.devices.left, state.devices.right].filter(Boolean).length;
-  return `<section class="healthstrip ${issue ? "warn" : ""}"><div class="inline">${ic(issue ? "circle-alert" : "circle-check")}<div><b>${esc(issue || "Workstation ready")}</b> <small> &nbsp; ${arms}/2 arms &nbsp;·&nbsp; ${camsUp}/3 cameras</small></div></div>${btn(issue ? "Review" : "View hardware", issue && state.stopped ? "controls" : issue && state.batch ? "calibration" : "hardware", { style: "textbtn", icon: "arrow-up-right" })}</section>`;
+  return `<section class="healthstrip ${issue ? "warn" : ""}"><div class="inline">${ic(issue ? "circle-alert" : "circle-check")}<div><b>${esc(issue || "Workstation ready")}</b> <small> &nbsp; ${arms}/2 arms &nbsp;·&nbsp; ${camsUp}/3 cameras</small></div></div>${btn(issue ? "Review" : "View hardware", issue && state.stopped ? "controls" : issue && state.batch ? "calibration" : "hardware", { style: "textbtn", icon: "arrow-right" })}</section>`;
 }
 function setup() {
   let d = getDraft();
@@ -186,7 +186,7 @@ function desk() {
       "Recent runs",
       btn("View history", "history", {
         style: "textbtn",
-        icon: "arrow-up-right",
+        icon: "arrow-right",
       }),
     ) +
     records(state.history.slice(0, 3), true)
@@ -324,7 +324,7 @@ function render() {
   nav();
   $("#main").innerHTML =
     (offline
-      ? alertBox("Preview service unavailable. Actions are paused.")
+      ? alertBox("Preview service unavailable. Ask the station maintainer to check the simulation service.")
       : "") + { desk, history, hardware, calibration: cal }[tab]();
 }
 async function sync(force = false) {
@@ -348,7 +348,7 @@ async function sync(force = false) {
       else
         $("#main").innerHTML = page(
           "Preview unavailable",
-          "The simulation service could not be reached. Retrying automatically.",
+          "Check the local simulation service. This page will reconnect automatically.",
           "Workspace",
         );
     }
@@ -365,7 +365,7 @@ async function post(action, args = {}, keep = false) {
       body: JSON.stringify({ rev: state.rev, action, args }),
     });
     const s = await res.json();
-    if (!res.ok) throw Error(s.error || "Request failed.");
+    if (!res.ok) throw Error([s.error || "Simulation request failed.", s.next_step || "Review the current simulated run before repeating the action."].join(" "));
     saveInputs();
     state = s;
     if (!keep && $("#dialog").open) $("#dialog").close();
@@ -373,6 +373,7 @@ async function post(action, args = {}, keep = false) {
     if (keep) controls();
     return true;
   } catch (e) {
+    const message = e instanceof TypeError || e instanceof SyntaxError ? "Simulation reply unavailable. Refresh and check the current run before repeating the action." : e.message;
     if ($("#dialog").open) {
       let warning = $("#form-warning");
       if (!warning) {
@@ -382,9 +383,9 @@ async function post(action, args = {}, keep = false) {
         warning.setAttribute("role", "alert");
         $("#dialog-body").append(warning);
       }
-      warning.textContent = e.message;
+      warning.textContent = message;
       warning.scrollIntoView({ block: "nearest" });
-    } else notice(e.message);
+    } else notice(message);
     await sync(true);
     return false;
   } finally {

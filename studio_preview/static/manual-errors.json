@@ -1,0 +1,293 @@
+{
+  "rules": [
+    [
+      "required_length",
+      "Check each required field. The simulated task name allows 120 characters and its goal and success criteria allow 700 each. Board names allow 64 and profiles allow 48."
+    ],
+    [
+      "numeric_settings",
+      "Check the simulated board settings. Rows and columns must be whole numbers from 3 to 40, board dimensions from 1 to 300 mm, and validation limits from 0.001 to 1000."
+    ],
+    [
+      "resolve_the_workstation_status",
+      "Open Preview controls and check the simulated stop and device feedback. End the current simulated run before starting another."
+    ],
+    [
+      "physical_camera_frame",
+      "Check the selected camera and its live stream in Hardware."
+    ],
+    [
+      "station_faulted|inspection_required",
+      "Open Safety & recovery and inspect the affected device and last command receipt before continuing."
+    ],
+    [
+      "stop_changed|stale_.*refresh|station_or_session_changed|cap_session_changed",
+      "Refresh the panel, check the current session and review the latest receipt before selecting an action."
+    ],
+    [
+      "owner_reply_unknown|step_observation_failed_after_motion|process_restarted_no_replay|grasp_not_confirmed|gripper_target_not_reached",
+      "Inspect the physical pose, object and last command receipt. Do not repeat motion or gripper commands until their outcome is known."
+    ],
+    [
+      "hardware_support_confirmation|requires_supported_maintenance|requires_owner_maintenance",
+      "Ask the station maintainer to support both arms and use the authorized Hardware maintenance procedure."
+    ],
+    [
+      "owner_connection_lost|connection_to_fci_refused|networkexception|net_exception|station_closed",
+      "Keep clear and check the workcell on site. Ask the maintainer to restore the authorized Runtime connection and verify fresh feedback."
+    ],
+    [
+      "runtime_fault_latched|station_faulted_or_paused|recover_devices_first|cartesian_reflex|motion_aborted_by_reflex|requires_software_stop",
+      "Open Safety & recovery and inspect the affected device and last receipt. Follow the reported recovery step before planning motion."
+    ],
+    [
+      "stop_release|manual_override_request|software_stop_request",
+      "Open Safety & recovery in the authorized console and use the action shown for the current stop. Check its receipt on site."
+    ],
+    [
+      "invalid_board_parameters|dictionary_too_small",
+      "Check the printed board's row and column counts, square size, marker size and dictionary in Calibration before starting a new batch."
+    ],
+    [
+      "board_corners_insufficient|invalid_board_pose|no_calibration_samples|invalid_hand_eye_solution",
+      "Check that the selected camera sees the whole board clearly. Collect stable samples from varied poses and validate a new solution in Calibration."
+    ],
+    [
+      "auto_capture|invalid_joint_feedback",
+      "Check current arm feedback in Hardware. Verify standstill and the capture view before taking another calibration sample."
+    ],
+    [
+      "initialization_retry_target_missing|fixed_initial_pose|home_robot_identity_changed|robot_identity_changed",
+      "Check the station identity and the saved start target in the authorized console. Do not return to a target recorded for different hardware."
+    ],
+    [
+      "initialization_retry_unavailable",
+      "Reopen the experiment in the authorized console and check its stage. Use Retry initial capture only when the Runtime offers it."
+    ],
+    [
+      "joint_target_outside|joint_margin|collision_predicted|curve_collision|clearance_violation|gripper_sweep_collision",
+      "Inspect the link and joint limits in the planning receipt. Adjust the target or path for clearance and request a new plan."
+    ],
+    [
+      "ik_did_not_reach|ik_solver_did_not_converge",
+      "Inspect the target frame and arm reach, change the target and create a new plan."
+    ],
+    [
+      "grasp_target|reference_from_previous_observation",
+      "Check the selected object in the latest observation. Pick an unambiguous reference from that observation before planning."
+    ],
+    [
+      "action_must_name_primary|positions_must_name_primary|invalid_arm",
+      "Check the selected arm and the required joint or pose fields for the failed call in the version record."
+    ],
+    [
+      "cap_not_continuable|cap_task_mismatch|configured_turn_budget_exhausted",
+      "Inspect the experiment record and final stage. Start a separate run for a different task or a new attempt budget."
+    ],
+    [
+      "model_endpoint_missing|model_name_missing|invalid_model_endpoint|invalid_codex_model_configuration",
+      "Open Tasks & models, verify the model ID and endpoint in the active profile and test the connection."
+    ],
+    [
+      "speed_factor_out_of_range",
+      "Check the speed factor accepted by the selected operation before making a new plan."
+    ],
+    [
+      "start_state_changed|empty_start_required|stale$|expired$",
+      "Read the current encoders and observation, then create a new plan for the measured state."
+    ],
+    [
+      "station_busy|robot_not_idle",
+      "Wait for the current operation's receipt in Safety & recovery before selecting the next action."
+    ],
+    [
+      "invalid_reference_path",
+      "Reopen the active reference library and select a file in the registered library for this run."
+    ],
+    [
+      "tuple_index_out_of_range",
+      "Inspect the source line, arguments and returned value in the execution trace. Share the version and line number with the maintainer."
+    ],
+    [
+      "^paused$",
+      "Check the current operation and stop state in Safety & recovery before choosing whether to restore dispatch."
+    ],
+    [
+      "^insufficient",
+      "Inspect the failed call's required inputs, recorded observation and returned diagnostics in the version record."
+    ],
+    [
+      "sampling_unavailable|sample_limit_reached",
+      "In simulated Calibration, check the open batch and device status. Solve a completed batch or start a new batch to collect more samples."
+    ],
+    [
+      "version_limit_reached",
+      "End the simulated run and inspect its versions in Run history. Start a separate run if another attempt is needed."
+    ],
+    [
+      "outcome_unknown|outcome_unconfirmed|not_confirmed|hold_unverified|standstill_unverified|uncertain_outcome",
+      "Keep clear and check the arm positions on site. Compare the last command receipt in Safety & recovery before sending another command."
+    ],
+    [
+      "thermal|temperature",
+      "Keep motion paused. Inspect the reported motor temperatures in Hardware and follow the station's cooling procedure."
+    ],
+    [
+      "stop_state_unknown|stop_channel|no_verified_physical_data",
+      "Check both arms and the physical E-stop on site. Open the authorized console to check the stop channel."
+    ],
+    [
+      "stop_latched|safety_interlock|station_interlock|emergency_stop|inspection_required|recovery_required",
+      "Open Safety & recovery. Check standstill and follow the current stop or device inspection step."
+    ],
+    [
+      "can_link|can_down|can_interface|arm_feedback|robot_feedback|arm_unavailable|device_read_fault|data_fault|controller_fault|runtime_or_controller_fault|arm_fault",
+      "Open Hardware and inspect the affected arm's CAN link, power and feedback. Keep motion paused until fresh readings return."
+    ],
+    [
+      "camera|frame_unavailable|initial_capture|initial_observation",
+      "Open Hardware and check the selected camera, its cable and its live image. Retry capture only when the intended view is back."
+    ],
+    [
+      "model_configuration_error_key|api_key_missing|agent_auth_failed|http_40[13]|codex_chatgpt_login_required|request_header",
+      "Open Tasks & models and check the active profile's sign-in or server credential. Run its connection test in the authorized console."
+    ],
+    [
+      "http_429|rate_limited|usage_limit",
+      "Check the active provider's quota and wait for its limit to reset. Test the model profile before retrying."
+    ],
+    [
+      "http_404|endpoint_incompatible|model_missing|model_unavailable|upgrade_required_for_model",
+      "Verify the model ID and endpoint for the active profile in Tasks & models. Select a supported model and test the connection."
+    ],
+    [
+      "not_installed|cli_unavailable",
+      "Ask the station maintainer to check the selected agent executable in the Runtime environment. Run the model connection test."
+    ],
+    [
+      "requests_still_finishing|model_test_busy",
+      "Wait for the outstanding model request to finish, then check its receipt in the authorized console."
+    ],
+    [
+      "(model|agent|codex)_request_timeout|model_transport|model_proxy|model_tls|model_connection|model_stream_incomplete|agent_request_failed|codex_request_failed|model_service|model_request_failed_http",
+      "Test the active profile in Tasks & models. Check the endpoint, proxy and provider status before using the offered retry."
+    ],
+    [
+      "invalid_model_json|decision_not_object|agent_.*(submission|tool|incomplete)|codex_.*(tool|completed)|model_assistance_protocol|model_request_invalid_response|model_protocol",
+      "Inspect the recorded agent input and last response in the experiment record. Check that the profile supports the required response format."
+    ],
+    [
+      "agent_cancelled|cancelled|terminated|truncated|interrupted",
+      "Inspect the last completed call and command receipt in the experiment record. Check the physical scene before choosing the next action."
+    ],
+    [
+      "(model|agent|codex)_",
+      "Check the profile and its connection test in Tasks & models. If the failure persists, share the request ID and error code with the station maintainer."
+    ],
+    [
+      "manual_authority_disabled|live_control_disabled",
+      "Open the authorized ARX console. Physical commands are disabled on this interface."
+    ],
+    [
+      "another_operator_has_control",
+      "Coordinate with the current operator. Use Take control here only after an agreed handover."
+    ],
+    [
+      "manual_control_required|manual_motion_authorization_required",
+      "Open Manual control in the authorized console and take control before issuing a command."
+    ],
+    [
+      "station_or_control_changed|session_changed",
+      "Refresh the authorized panel, verify the current run and control owner, and review the latest command receipt."
+    ],
+    [
+      "wait_for_active_operation|operation_busy|runtime_busy",
+      "Check the active operation in Safety & recovery. Wait for its receipt before selecting another action."
+    ],
+    [
+      "no_guidance_on_selected_arm",
+      "Select the arm shown as guided in Manual control and check its guidance status."
+    ],
+    [
+      "controls_already_restored",
+      "Check the current dispatch and experiment states before choosing the next action."
+    ],
+    [
+      "reset_target_changed",
+      "Reopen Reset and inspect the current run and saved target before authorizing any return."
+    ],
+    [
+      "target_frame_changed|invalid_pose",
+      "Copy the latest measured pose in Manual control. Check the coordinate frame, position and quaternion before planning."
+    ],
+    [
+      "stale_plan|new_plan_required",
+      "Refresh encoder readings and create a new plan from the current pose. Inspect the plan before executing."
+    ],
+    [
+      "invalid_speed_factor",
+      "Enter a speed factor greater than zero and at most one, then plan again."
+    ],
+    [
+      "positive_finite_return_speed_required",
+      "Enter a positive finite return speed and review the saved target."
+    ],
+    [
+      "invalid_joint",
+      "Select a joint from J1 through J6 and review its measured angle."
+    ],
+    [
+      "opening_out_of_range",
+      "Enter a gripper opening between 0 and 100 percent."
+    ],
+    [
+      "select_arm",
+      "Select the intended left or right arm in Manual control."
+    ],
+    [
+      "finite_number_required|invalid_manual_arguments|invalid_request",
+      "Review the selected operation, required fields and units. Replace missing or non-finite values."
+    ],
+    [
+      "unknown_manual_action|unsupported",
+      "Reopen the current panel and select an operation listed for this station."
+    ],
+    [
+      "ik_failed|ik_unreachable|planning_failed",
+      "Check the target frame and reachability from the measured pose. Revise the target and inspect a new plan."
+    ],
+    [
+      "goal_tolerance_not_met|controller_failed|execution_failed|adapter_failed|timeout",
+      "Check the measured final pose and the command receipt in Safety & recovery. Inspect the affected device before any further motion."
+    ],
+    [
+      "perception_failed|no_segmentation|point_cloud_failed|no_grasp|grasp_failed",
+      "Inspect the recorded RGB and depth views for visibility, calibration and occlusion. Check the object on site before continuing."
+    ],
+    [
+      "provider_(unavailable|error)",
+      "Check the provider status in Advanced tools and inspect the failed call in the execution trace."
+    ],
+    [
+      "not_found|physical_evidence_unavailable",
+      "Reopen Run history and select the run again. If the item is still missing, share its run ID and version with the station maintainer."
+    ],
+    [
+      "internal",
+      "Keep the experiment paused if motion was involved. Share the run ID, time and last command receipt with the station maintainer."
+    ],
+    [
+      "local_preview_requests_only|origin_rejected",
+      "Reopen the console at its local address on the station and use its built-in controls."
+    ],
+    [
+      "method_not_allowed|unexpected_query|invalid_preview_request",
+      "Reopen the panel from its local entry point and repeat the read or review the form fields."
+    ],
+    [
+      "preview_service_unavailable",
+      "Ask the station maintainer to check the preview simulation service, then reopen Simulation."
+    ]
+  ],
+  "fallback": "Check the last command receipt and the physical scene before sending another command. If the cause is unclear, give the station maintainer the run ID, time and error code."
+}

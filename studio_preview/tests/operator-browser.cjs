@@ -38,7 +38,7 @@ const base = process.env.STUDIO_TEST_URL || "http://127.0.0.1:8782";
       inputs: { args: [] },
       output:
         i === 25
-          ? { error: { message: "fixture fault" } }
+          ? { error: { code: "outcome_unknown", message: "fixture fault" } }
           : { diagnostics: { speed_factor: 0.6, duration_s: 8.28 } },
     }));
     const late = {
@@ -169,6 +169,7 @@ const base = process.env.STUDIO_TEST_URL || "http://127.0.0.1:8782";
         /#26.*execute_trajectory.*Line 3.*Failed/s,
       );
       await last.locator("summary").click();
+      await last.getByText(/Compare the last command receipt/).waitFor();
       await last.getByText("execute_trajectory()", { exact: true }).waitFor();
       await last
         .getByText(/fixture fault/)
@@ -186,9 +187,7 @@ const base = process.env.STUDIO_TEST_URL || "http://127.0.0.1:8782";
     await verifyTrace();
     stop = true;
     await page.evaluate(() => (location.hash = "safety"));
-    await page
-      .getByRole("heading", { name: "Hold not confirmed" })
-      .waitFor();
+    await page.getByRole("heading", { name: "Hold not confirmed" }).waitFor();
     await page.locator('[data-guide="unconfirmed"]').waitFor();
     assert.equal(
       await page.locator("#operator-guide input[type=checkbox]").count(),

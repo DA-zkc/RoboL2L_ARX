@@ -44,10 +44,16 @@ export function recoveryState(s, requested = false) {
   )
     return "unknown";
   if (deviceProblem(s)) return "fault";
+  const unresolved =
+    ["error", "interrupted", "waiting_operator"].includes(e.status) &&
+    /outcome_unknown|owner_reply_unknown|unconfirmed|execution_failed|observation_failed_after_motion/.test(
+      e.reason || "",
+    );
+  if (unresolved) return "run-error";
   if (s.paused) return "paused";
   if (e.status === "returning") return "returning";
   if (
-    e.status === "error" &&
+    ["error", "interrupted"].includes(e.status) &&
     (e.model_failure_blocks_reset ||
       e.model_failure?.status === "failed" ||
       e.model_retry_supported ||
@@ -56,6 +62,7 @@ export function recoveryState(s, requested = false) {
   )
     return "model";
   if (e.initialization_retry_available) return "initial";
+  if (["error", "interrupted"].includes(e.status)) return "run-error";
   if (s.positioning?.teach?.active) return "guiding";
   if (!requested && !waiting.has(e.status)) return "none";
   if (e.status === "reviewing" && e.review_preparation_available)

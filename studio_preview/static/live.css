@@ -43,7 +43,7 @@ body {
   font-size: 15px;
 }
 #shell {
-  grid-template-columns: 214px minmax(0, 1fr);
+  --nav-width: 214px;
 }
 #side {
   background: #192e29;
@@ -63,9 +63,6 @@ body {
 }
 .side-bottom .navitem {
   font-size: 13px;
-}
-#side {
-  overflow-y: auto;
 }
 #top {
   height: 55px;
@@ -636,7 +633,7 @@ dialog::backdrop {
 }
 @media (max-width: 1150px) {
   #shell {
-    grid-template-columns: 178px minmax(0, 1fr);
+    --nav-width: 178px;
   }
   .rail {
     gap: 20px;

@@ -42,6 +42,25 @@ server.serve('web',int(sys.argv[1]),8783,None)
     def test_preview_available(self):
         self.assertEqual(self.call('GET','/api/live/permissions'),200)
         self.assertEqual(self.call('GET','/api/state'),404)
+    def test_errors_preserve_code_and_provide_a_resolution(self):
+        import json
+        for method, path, code, hint in (
+            ('POST', '/api/hardware/cancel', 403, 'authorized ARX console'),
+            ('GET', '/api/live/state?unexpected=1', 400, 'local entry point'),
+            ('GET', '/missing', 404, '/panel'),
+        ):
+            with self.subTest(path=path):
+                conn=HTTPConnection('127.0.0.1',self.port)
+                try:
+                    conn.request(method,path); response=conn.getresponse()
+                    self.assertEqual(response.status,code)
+                    data=json.load(response)
+                    self.assertIn(hint,data['next_step'])
+                    if code==403:
+                        self.assertEqual(data['error'],'live_control_disabled')
+                        self.assertIs(data['can_control'],False)
+                finally: conn.close()
+
     def test_denied_even_with_headers(self):
         import json
         conn=HTTPConnection('127.0.0.1',self.port);conn.request('GET','/api/live/permissions')

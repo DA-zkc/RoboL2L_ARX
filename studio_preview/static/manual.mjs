@@ -1,3 +1,4 @@
+import { nextStep } from "./manual-errors.mjs";
 // Shared manual workspace. The preview intentionally supplies no write transport.
 const esc = (v) =>
   String(v ?? "—").replace(
@@ -195,6 +196,9 @@ export function manualWorkspace(root, transport = null, initial = "gripper") {
     const job = s.job,
       msg =
         notice ||
+        (["error", "interrupted"].includes(teach.phase) && teach.error
+          ? teach.error + " · " + nextStep(teach.error)
+          : "") ||
         (teach.active && teach.side
           ? "Hand guidance · " + teach.side + " arm"
           : "") ||
@@ -204,6 +208,11 @@ export function manualWorkspace(root, transport = null, initial = "gripper") {
               job.status,
               job.ok === false ? "Unsuccessful" : "",
               job.error,
+              job.error ||
+              job.ok === false ||
+              ["error", "failed", "interrupted"].includes(job.status)
+                ? nextStep(job.error_code || job.error || "outcome_unknown")
+                : "",
             ]
               .filter(Boolean)
               .join(" · ")

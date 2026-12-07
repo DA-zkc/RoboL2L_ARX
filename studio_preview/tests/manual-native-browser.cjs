@@ -95,6 +95,39 @@ with tempfile.TemporaryDirectory() as td:
     await btn("Return control").click();
     await btn("Take control").waitFor();
     assert(await btn("Guide right arm").isDisabled());
+    // Test transport ambiguity without submitting a stop to any station.
+    await page.route("**/api/hardware/emergency-stop", (r) => r.abort());
+    await page.evaluate(() => {
+      // The fixture's adapter may not implement stop. Supply a supported read-only snapshot.
+      window.__reads = 0;
+    });
+    let observedStop = {
+      supported: true,
+      latched: true,
+      receipt: { request_id: "old", targets_accepted: true },
+    };
+    await page.route("**/api/hardware/manual-control", async (r) => {
+      assert.equal(r.request().method(), "GET");
+      const res = await r.fetch(),
+        snap = await res.json();
+      snap.stop = observedStop;
+      await r.fulfill({ json: snap });
+      await page.evaluate(() => ++window.__reads);
+    });
+    await page.waitForFunction(() => window.__reads > 0);
+    await btn("Software stop").click();
+    await page.getByText(/Stop not confirmed.*physical E-stop/).waitFor();
+    const reads = await page.evaluate(() => window.__reads);
+    await page.waitForFunction((n) => window.__reads > n + 1, reads);
+    assert.match(
+      await page.locator("#native-status").textContent(),
+      /Stop not confirmed/,
+    );
+    observedStop = {
+      ...observedStop,
+      receipt: { request_id: "new", targets_accepted: true },
+    };
+    await page.getByText(/Software stop latched. Check standstill/).waitFor();
     assert.deepEqual(errors, []);
     console.log(
       "Native browser → software Runtime passed: takeover, 42% measured opening, guidance and hold, joint/pose plans, single execution, return.",

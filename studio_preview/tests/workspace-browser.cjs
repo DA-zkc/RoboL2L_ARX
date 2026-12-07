@@ -184,7 +184,7 @@ const { chromium } = require("playwright-core"),
     await page.getByRole("button", { name: "Close dialog" }).click();
     await page.getByRole("button", { name: "Timeline", exact: true }).click();
     await page.getByText("Operator gate", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Run controls ↗" }).click();
+    await page.getByRole("button", { name: "Run controls →" }).click();
     await page
       .getByRole("button", { name: "View correction and recovery steps" })
       .click();

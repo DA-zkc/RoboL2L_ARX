@@ -54,6 +54,8 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
     manual_assets = {'/hardware/manual-control':('manual.html','text/html'),
                      '/hardware/manual.mjs':('manual.mjs','text/javascript'),
                      '/hardware/manual-host.mjs':('manual-host.mjs','text/javascript'),
+                     '/hardware/manual-errors.mjs':('manual-errors.mjs','text/javascript'),
+                     '/hardware/manual-errors.json':('manual-errors.json','application/json'),
                      '/hardware/manual.css':('manual.css','text/css')}
     def require_arx():
         if runtime.adapter.describe().get('embodiment') != 'arx_x5_2023_dual':
@@ -123,7 +125,13 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
             response=client.request(method,url,json=body,headers={'X-Console-Request':'1'},timeout=5.)
             response.raise_for_status()
             return response.json()
+    from studio_preview.error_guide import next_step
     class Handler(base):
+        def send(self, code, value, content_type="application/json"):
+            if code >= 400 and isinstance(value, dict) and 'error' in value:
+                value = dict(value, next_step=next_step(value['error'], urlparse(self.path).path, self.command))
+            return super().send(code, value, content_type)
+
         def do_GET(self):
             parsed=urlparse(self.path);route=parsed.path
             if route not in manual_assets and route not in calibration_assets and route not in ('/hardware','/hardware.js','/hardware.css','/cap-chat.js','/experiment.js') and not route.startswith('/api/hardware/'):
@@ -133,7 +141,8 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                 if route in manual_assets:
                     require_arx()
                     name,kind=manual_assets[route]
-                    return self.send(200,(ASSETS.parent.parent/'studio_preview'/'static'/name).read_bytes(),kind)
+                    data = (ASSETS.parent.parent/'studio_preview'/'static'/name).read_bytes()
+                    return self.send(200,json.loads(data) if kind == 'application/json' else data,kind)
                 if route=='/api/hardware/manual-control':
                     require_arx()
                     with control_lock:

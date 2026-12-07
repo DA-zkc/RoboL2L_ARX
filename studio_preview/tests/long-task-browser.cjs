@@ -99,7 +99,7 @@ const path = require("node:path");
         Math.abs(longer.log - start.log) < 28,
         "long text reflows workspace",
       );
-      await page.getByRole("button", { name: "Full brief ↗" }).click();
+      await page.getByRole("button", { name: "Full brief →" }).click();
       await page.getByRole("heading", { name: "Success criteria" }).waitFor();
       assert(
         (await page.locator(".brief-text").first().textContent()) ===
@@ -107,7 +107,7 @@ const path = require("node:path");
       );
       assert(Math.abs((await geometry()).log - longer.log) < 1);
       await page.keyboard.press("Escape");
-      await page.getByRole("button", { name: "Run controls ↗" }).click();
+      await page.getByRole("button", { name: "Run controls →" }).click();
       assert.equal(
         await page
           .getByRole("dialog")

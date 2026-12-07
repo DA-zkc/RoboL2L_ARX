@@ -81,6 +81,7 @@ class ManualControl:
         value=result.get('value',result.get('result',result)) if isinstance(result,dict) else {}
         err=value.get('error') if isinstance(value,dict) else None
         return dict(status=job.get('status'),operation=job.get('operation'),ok=value.get('ok') if isinstance(value,dict) else None,
+                    error_code=err.get('code') if isinstance(err,dict) else None,
                     error=job.get('error') or (err.get('message') if isinstance(err,dict) else err),id=self.last_job)
 
     def dispatch(self, action, args, fn):

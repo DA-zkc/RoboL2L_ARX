@@ -1,3 +1,4 @@
+import { nextStep } from "./manual-errors.mjs";
 import { manualWorkspace } from "./manual.mjs";
 const endpoint = "/api/hardware/manual-control",
   alert = document.querySelector("#native-status"),
@@ -7,22 +8,35 @@ let token = "",
   generation = 0,
   online = false,
   stopSupported = false;
+const uncertainStop =
+  "Stop not confirmed. Keep clear and use the physical E-stop in an emergency. Check the stop receipt in Safety & recovery.";
+let stopWarning = false,
+  stopAttempt = 0,
+  lastReceipt = null,
+  stopBaseline = null;
 async function send(url, body) {
-  const r = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Console-Request": "1",
-      "X-Session-Id": sid,
-      "X-Manual-Control": token,
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(15000),
-  });
-  const value = await r.json();
+  let r, value;
+  try {
+    r = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Console-Request": "1",
+        "X-Session-Id": sid,
+        "X-Manual-Control": token,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
+    });
+    value = await r.json();
+  } catch {
+    throw Error("Command reply unavailable. " + nextStep("outcome_unknown"));
+  }
   if (!r.ok)
     throw Error(
-      String(value.error || "Request not confirmed").replaceAll("_", " "),
+      String(value?.error || "Request not confirmed").replaceAll("_", " ") +
+        ". " +
+        (value?.next_step || nextStep(value?.error)),
     );
   return value;
 }
@@ -30,7 +44,9 @@ const workspace = manualWorkspace(
   document.querySelector("#manual"),
   async (action, args, s) => {
     if (!online || !sid || s.session !== sid)
-      throw Error("Station unavailable");
+      throw Error(
+        "Station unavailable. Check the connection in the authorized console and reopen Manual control.",
+      );
     generation++;
     try {
       if (action.startsWith("stop_")) {
@@ -80,35 +96,60 @@ async function refresh() {
     if (n !== generation) return;
     if (s.session !== sid) token = "";
     sid = s.session;
+    const receiptId = s.stop?.receipt?.request_id || null;
+    // A fresh accepted latch confirms the current station state. An older
+    // receipt, another session or ordinary successful poll cannot clear the warning.
+    if (
+      stopWarning &&
+      stopBaseline?.session === sid &&
+      s.stop?.latched === true &&
+      receiptId &&
+      receiptId !== stopBaseline.receipt &&
+      s.stop.receipt.targets_accepted === true
+    )
+      stopWarning = false;
+    lastReceipt = receiptId;
     online = s.online;
     stopSupported = !!(s.enabled && sid && s.stop?.supported === true);
     stop.disabled = !stopSupported;
     workspace.update(s);
-    alert.textContent = s.stop?.latched
-      ? s.stop.receipt?.targets_accepted === true
-        ? "Software stop latched. Check standstill on site."
-        : "Hold not confirmed. Keep clear and check both arms on site."
-      : s.faulted
-        ? "Station fault. Inspect the affected device in the authorized console."
-        : s.paused
-          ? "Controls paused. Take manual control to restore dispatch."
-          : "";
+    alert.textContent = stopWarning
+      ? uncertainStop
+      : s.stop?.latched
+        ? s.stop.receipt?.targets_accepted === true
+          ? "Software stop latched. Check standstill on site."
+          : "Hold not confirmed. Keep clear and check both arms on site."
+        : s.faulted
+          ? "Station fault. Inspect the affected device in the authorized console."
+          : s.paused
+            ? "Controls paused. Take manual control to restore dispatch."
+            : "";
   } catch {
     if (n !== generation) return;
     online = false;
     stop.disabled = !stopSupported;
     workspace.update({ online: false });
-    alert.textContent =
-      "Station feedback unavailable. Check the workcell on site.";
+    alert.textContent = stopWarning
+      ? uncertainStop
+      : "Station feedback unavailable. Check the workcell on site and the Runtime connection in the authorized console.";
   }
 }
 stop.onclick = async () => {
+  const attempt = ++stopAttempt;
+  stopBaseline = { session: sid, receipt: lastReceipt };
+  stopWarning = true;
+  alert.textContent = uncertainStop;
   try {
-    await send("/api/hardware/emergency-stop", {});
+    const reply = await send("/api/hardware/emergency-stop", {});
+    if (attempt !== stopAttempt) return;
+    stopWarning = !(
+      reply?.latched === true &&
+      reply.receipt?.request_id &&
+      reply.receipt.targets_accepted === true
+    );
     await refresh();
   } catch {
-    alert.textContent =
-      "Stop not confirmed. Use the physical E-stop in an emergency.";
+    if (attempt === stopAttempt) alert.textContent = uncertainStop;
   }
 };
 async function poll() {

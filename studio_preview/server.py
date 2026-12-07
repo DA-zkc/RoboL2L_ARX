@@ -11,6 +11,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 import model
+from error_guide import next_step
 import live
 
 ROOT=Path(__file__).resolve().parent
@@ -44,6 +45,12 @@ def serve(role,port,peer,path):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args): pass
         def send(self,status,data,mime='application/json'):
+            if status >= 400 and mime == 'application/json':
+                if isinstance(data, bytes):
+                    try: data = json.loads(data)
+                    except (UnicodeError, ValueError): data = {'error': 'Preview service unavailable.'}
+                if not isinstance(data, dict): data = {'error': 'Preview service unavailable.'}
+                data.setdefault('next_step', next_step(data.get('error'), urlsplit(self.path).path, self.command))
             if not isinstance(data,bytes): data=json.dumps(data).encode()
             self.send_response(status);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(data)))
             self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff')

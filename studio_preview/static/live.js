@@ -1,3 +1,4 @@
+import { nextStep } from "./manual-errors.mjs";
 import { manualWorkspace } from "./manual.mjs";
 import { activityMonitor } from "./agent-activity.mjs";
 import { recoveryState, critical, deviceProblem } from "./recovery.mjs";
@@ -179,7 +180,7 @@ function camInfo() {
     );
   $("#camMeta").textContent = physical?.cameras?.[role]?.serial || "Unverified";
   if (!physical?.cameras?.[role]?.available)
-    dropCam("Physical camera unavailable");
+    dropCam("Camera unavailable. Check its connection in Hardware.");
 }
 async function frames() {
   if (
@@ -217,7 +218,8 @@ async function frames() {
     $("#empty").hidden = true;
     if (old) URL.revokeObjectURL(old);
   } catch {
-    if (n === gen && j === frameJob) dropCam("Physical frame unavailable");
+    if (n === gen && j === frameJob)
+      dropCam("Frame unavailable. Check this feed in Hardware.");
   }
 }
 function navigate() {
@@ -287,7 +289,7 @@ async function mosaic() {
       } catch {
         img.hidden = true;
         desc.hidden = false;
-        desc.textContent = "Frame unavailable";
+        desc.textContent = "Frame unavailable. Check this feed in Hardware.";
       } finally {
         if (obj) URL.revokeObjectURL(obj);
       }
@@ -335,7 +337,7 @@ let previousSample = false,
   manualInitial = "gripper",
   manualDesk = null;
 const consoleLink =
-  '<a class="textlink" href="http://127.0.0.1:8772/panel#experiment-panel" target="_blank" rel="noopener noreferrer">Authorized console ↗</a>';
+  '<a class="textlink" href="http://127.0.0.1:8772/panel#experiment-panel" target="_blank" rel="noopener noreferrer">Authorized console →</a>';
 const steps = {
   attention: [
     "Station needs attention",
@@ -391,6 +393,10 @@ const steps = {
   scene: [
     "Scene correction",
     "Choose manual adjustment, reset only, or explicit continuation.",
+  ],
+  "run-error": [
+    "Inspect the interrupted run",
+    "Check the last execution receipt before choosing a recovery action.",
   ],
   "review-preparation": [
     "Review preparation available",
@@ -458,6 +464,7 @@ function safetyStep(s, k) {
         : "");
   if (k === "fault")
     actions =
+      '<a class="action" href="#hardware">Inspect hardware →</a>' +
       many("safety", "cancel-operation prepare-recovery recover-devices") +
       (pos?.teach?.can_recheck_hold ? locked("hardware", "recheck-hold") : "") +
       (pos?.teach?.can_acknowledge
@@ -468,6 +475,10 @@ function safetyStep(s, k) {
       s.busy || e.busy
         ? "Waiting for the active operation to finish."
         : locked("safety", "enable-controls", "Restore controls");
+  if (k === "run-error")
+    actions =
+      action("failed-trace", "Inspect experiment record →") +
+      ' <a class="action" href="#hardware">Inspect hardware →</a>';
   if (k === "model")
     actions =
       action("agent-models", "View model profile") +
@@ -516,13 +527,25 @@ function safetyStep(s, k) {
     "Station status",
     "Physical E-stop status must be checked on site.",
   ];
-  return `<section class="safety-step" data-guide="${E(k)}"><h2>${name}</h2><p>${note}</p><div class="actions">${actions}</div></section>`;
+  const hint =
+    k === "model" || k === "run-error"
+      ? nextStep(
+          e.model_failure?.status === "failed"
+            ? e.model_failure.code ||
+                e.model_failure.category ||
+                e.reason ||
+                "model_request_failed"
+            : e.reason ||
+                (k === "model" ? "model_request_failed" : "outcome_unknown"),
+        )
+      : note;
+  return `<section class="safety-step" data-guide="${E(k)}"><h2>${name}</h2><p>${E(hint)}</p><div class="actions">${actions}</div></section>`;
 }
 function manual(s) {
   if (viewKey !== "manual") {
     stateBody(
       "manual",
-      `<div class="manual-layout"><div>${camera()}</div><section class="mc-workspace" id="manual-workspace"></section></div><p><a class="textlink" href="http://127.0.0.1:8772/panel#observe-panel" target="_blank" rel="noopener noreferrer">Authorized control panel ↗</a></p>`,
+      `<div class="manual-layout"><div>${camera()}</div><section class="mc-workspace" id="manual-workspace"></section></div><p><a class="textlink" href="http://127.0.0.1:8772/panel#observe-panel" target="_blank" rel="noopener noreferrer">Authorized control panel →</a></p>`,
     );
     manualDesk = manualWorkspace($("#manual-workspace"), null, manualInitial);
     camInfo();
@@ -559,12 +582,10 @@ function rail(s) {
     ],
   ]
     .map(([l, v]) => `<div><small>${l}</small><b>${E(v)}</b></div>`)
-    .join(
-      "",
-    )}<a href="#hardware">Inspect hardware ${ic("arrow-up-right")}</a></div>`;
+    .join("")}<a href="#hardware">Inspect hardware →</a></div>`;
 }
 const authorizedLink = (href, label) =>
-  `<a class="textlink" href="${href}" target="_blank" rel="noopener noreferrer">${E(label)} ↗</a>`;
+  `<a class="textlink" href="${href}" target="_blank" rel="noopener noreferrer">${E(label)} →</a>`;
 function draftPanel() {
   return `<div class="workform"><div class="kicker">Experiment preparation</div><h2>New experiment</h2><label>Task goal<textarea data-draft="goal" rows="2" placeholder="What should the robot do?">${E(draft.goal)}</textarea></label><label>Success criteria<textarea data-draft="criteria" rows="2" placeholder="What should the final scene look like?">${E(draft.criteria)}</textarea></label><div id="draft-preflight"></div><div class="formfoot">${action("review", "Review setup →")}<span id="draft-status">Browser draft only</span></div><a class="textlink" href="#library">Load a saved task</a> ${action("scene-controls", "Correct the scene")}</div>`;
 }
@@ -613,7 +634,8 @@ const humanReason = (reason) =>
 function timeline(e) {
   const retry = retryFor(e),
     reason =
-      (e.model_failure?.status !== "resolved" && e.model_failure?.category) ||
+      (e.model_failure?.status !== "resolved" &&
+        (e.model_failure?.code || e.model_failure?.category)) ||
       e.reason;
   const attention =
     !!retry ||
@@ -629,13 +651,19 @@ function timeline(e) {
   const headline = e.status === "error" && reason ? humanReason(reason) : state;
   const note = critical(recoveryState(physical))
     ? "Inspect the station before continuing."
-    : retry
-      ? "Waiting for an operator to retry. The experiment has not resumed."
-      : e.status === "waiting_reset"
-        ? "Review the scene before authorizing the next attempt."
-        : e.status === "generating"
-          ? "Source appears in the record when the Runtime saves it."
-          : "";
+    : recoveryState(physical) === "initial"
+      ? steps.initial[1]
+      : retry ||
+          ["error", "interrupted"].includes(e.status) ||
+          recoveryState(physical) === "run-error"
+        ? nextStep(
+            reason || (retry ? "model_request_failed" : "outcome_unknown"),
+          )
+        : e.status === "waiting_reset"
+          ? "Review the scene before authorizing the next attempt."
+          : e.status === "generating"
+            ? "Source appears in the record when the Runtime saves it."
+            : "";
   const a = critical(recoveryState(physical)) ? null : agentActivity;
   const activity = a
     ? `<p class="agent-activity"><strong>Coding agent</strong> · ${E(a.stale ? "Progress unavailable" : a.seen ? a.lastLabel : "Waiting for first activity")}${!a.stale && a.tool ? " · " + E(a.tool) : ""} · ${a.quiet}s since ${a.seen ? "last reported activity" : a.knownStart ? "request start" : "monitoring began"}${a.diagnostic ? " · " + E(a.diagnostic) : ""}</p>`
@@ -643,8 +671,8 @@ function timeline(e) {
   return `<div class="runhead"><span class="runlabel">Current experiment</span><span class="attempts">Attempts <b>${E(e.attempts ?? "—")} / ${E(e.maximum_attempts ?? "—")}</b></span></div>
     <h2 class="runstate ${attention ? "attention" : ""}">${E(headline)}</h2>
     ${activity || `<p class="runhint">${E(note || (reason ? humanReason(reason) : ""))}</p>`}
-    <div class="brief"><div class="brieftop"><span>Task</span>${action("task-brief", "Full brief ↗")}</div><p class="task-excerpt" dir="auto">${E(e.goal || "No goal recorded.")}</p></div>
-    <div class="runlinks">${action("versions", "Inspect versions ↓")}${action("run-controls", "Run controls ↗")}${recoveryState(physical) === "none" ? action("scene-controls", "Correct the scene") : ""}</div>`;
+    <div class="brief"><div class="brieftop"><span>Task</span>${action("task-brief", "Full brief →")}</div><p class="task-excerpt" dir="auto">${E(e.goal || "No goal recorded.")}</p></div>
+    <div class="runlinks">${action("versions", "Inspect versions →")}${action("run-controls", "Run controls →")}${recoveryState(physical) === "none" ? action("scene-controls", "Correct the scene") : ""}</div>`;
 }
 let runDialog = null;
 function refreshRunDialog(e) {
@@ -654,7 +682,8 @@ function refreshRunDialog(e) {
     return;
   }
   const reason =
-    (e.model_failure?.status !== "resolved" && e.model_failure?.category) ||
+    (e.model_failure?.status !== "resolved" &&
+      (e.model_failure?.code || e.model_failure?.category)) ||
     e.reason;
   if (runDialog.kind === "task-brief") {
     slot(
@@ -729,7 +758,12 @@ function desk(s) {
         E(title(aux.setup?.["experiment/settings"]?.mode)) +
         "</b></div><div><small>Reset speed</small><b>" +
         E(draft.reset) +
-        " ×</b></div></div>",
+        " ×</b></div></div>" +
+        ((e && !e.fixed_initial_pose?.id) || e?.fixed_initial_pose_error
+          ? empty(
+              "Check the saved starting pose in the authorized console before starting.",
+            ) + consoleLink
+          : ""),
     );
   if (run) slot("task", timeline(e));
   refreshRunDialog(e);
@@ -770,7 +804,10 @@ function media(r, x) {
     .map(([k, v]) =>
       v?.written && typeof v.file === "string"
         ? `<figure><figcaption>${E(title(k))} · ${E(v.frames ?? "—")} frames</figcaption><video controls preload="none" src="${prefix}video/${encodeURIComponent(v.file)}"></video></figure>`
-        : empty(title(k) + " recording unavailable"),
+        : empty(
+            title(k) +
+              " recording unavailable. Check the recording selection and the run’s evidence ZIP.",
+          ),
     )
     .join("");
 }
@@ -852,7 +889,9 @@ function renderTrace() {
       (pages > 1
         ? `<div class="trace-pager"><button class="action" data-trace-page="-1" ${t.page === 0 ? "disabled" : ""}>Previous calls</button><span>Page ${t.page + 1} of ${pages}</span><button class="action" data-trace-page="1" ${t.page === pages - 1 ? "disabled" : ""}>Next calls</button></div>`
         : "") +
-      (f?.error ? fold("Program error", pre(f.error)) : "") +
+      (f?.error
+        ? fold("Program error", empty(nextStep(f.error)) + pre(f.error))
+        : "") +
       (f
         ? "<details data-raw-trace><summary>Raw execution receipt</summary><div></div></details>"
         : ""),
@@ -872,6 +911,7 @@ $("#details").addEventListener(
       const failure = c.output?.error || c.error;
       payload.innerHTML =
         (src != null ? "<strong>Source line</strong>" + pre(src) : "") +
+        (failure || c.ok === false ? empty(nextStep(failure)) : "") +
         (failure ? "<strong>Reported error</strong>" + pre(failure) : "") +
         "<strong>Arguments</strong>" +
         pre(c.inputs ?? "Not recorded") +
@@ -887,7 +927,10 @@ $("#details").addEventListener(
 );
 function logBody(r) {
   if (!r) return empty("Loading experiment evidence…");
-  if (r.error) return empty("Experiment evidence is unavailable.");
+  if (r.error)
+    return empty(
+      "Experiment evidence is unavailable. Reopen the run in Run history. If it is still missing, give the maintainer the run ID.",
+    );
   const vs = Array.isArray(r.versions) ? r.versions : [],
     v = vs.find((x) => x.version === version) || vs.at(-1),
     ps = v?.programs?.length ? v.programs : v ? [v] : [],
@@ -1311,7 +1354,7 @@ function safety(s) {
       group(
         "Faults & recovery",
         f.length
-          ? `<ul class="issues">${f.map((x) => `<li>${E(x)}</li>`).join("")}</ul>`
+          ? `<ul class="issues">${f.map((x) => `<li><strong>${E(x)}</strong> · ${E(nextStep(x))}</li>`).join("")}</ul>`
           : empty("No current device faults reported."),
       ) +
       row(
@@ -1447,7 +1490,9 @@ function archives(s) {
   slot(
     "records",
     !s || s.records == null
-      ? empty("Run history unavailable.")
+      ? empty(
+          "Run history unavailable. Check the Runtime connection, then reopen Run history.",
+        )
       : !rows.length
         ? empty(
             filter
@@ -1497,7 +1542,11 @@ function library(s) {
                   `<div class="preset"><div><h3>${E(v.name)}</h3><p>${E(v.goal)}</p><small>${E(v.criteria)}</small></div><button class="action" data-preset="${i}">Use in draft</button></div>`,
               )
               .join("")
-          : empty(p ? "No saved task presets." : "Presets unavailable."),
+          : empty(
+              p
+                ? "No saved task presets."
+                : "Presets unavailable. Check the authorized console’s task presets, then reopen Tasks & models.",
+            ),
       ) +
       group(
         "Preset management",
@@ -1522,7 +1571,9 @@ function library(s) {
                   v.connection_mode,
                 ]),
               )
-          : empty("Model settings unavailable."),
+          : empty(
+              "Model settings unavailable. Check the Runtime connection and open model settings in the authorized console.",
+            ),
       ) +
       fold(
         "Profile editor",
@@ -1543,7 +1594,9 @@ function library(s) {
                 ]),
               ) +
               fold("Files in selected library", pre(sk.files || []))
-          : empty("Library list unavailable."),
+          : empty(
+              "Library list unavailable. Check the reference library in the authorized console, then reopen this view.",
+            ),
       ) +
       group(
         "Import and selection",
@@ -1668,7 +1721,9 @@ function tools(s) {
               "Result references and units",
               pre({ references: op.references, units: op.units }),
             )
-        : empty("Operator catalogue unavailable."),
+        : empty(
+            "Operator catalogue unavailable. Check the Runtime connection, then reopen Advanced tools.",
+          ),
     );
   if (toolTab === "agent")
     html =
@@ -1700,12 +1755,33 @@ function tools(s) {
   slot("toolcontent", html);
 }
 async function modalAction(k) {
+  if (k === "failed-trace") {
+    tab = "versions";
+    if (page !== "desk") {
+      window.addEventListener(
+        "hashchange",
+        () => $("#log")?.scrollIntoView({ block: "start" }),
+        { once: true },
+      );
+      location.hash = "desk";
+    } else {
+      paint();
+      $("#log")?.scrollIntoView({ block: "start" });
+    }
+    return;
+  }
   if (k === "scene-controls") {
     $("#details")?.close();
     const state = recoveryState(physical, true);
     location.hash =
       critical(state) ||
-      ["model", "initial", "review-preparation", "paused"].includes(state)
+      [
+        "model",
+        "initial",
+        "review-preparation",
+        "paused",
+        "run-error",
+      ].includes(state)
         ? "safety"
         : "manual";
     return;
@@ -1716,6 +1792,7 @@ async function modalAction(k) {
     return;
   }
   if (k === "agent-models") {
+    $("#details")?.close();
     setupTab = "models";
     if (page === "library") paint();
     else location.hash = "library";
@@ -1755,7 +1832,12 @@ async function modalAction(k) {
       );
     } catch {
       if ($("#details").open)
-        modal("Recorded requests", empty("Request index unavailable."));
+        modal(
+          "Recorded requests",
+          empty(
+            "Request index unavailable. Reopen this run in Run history and check its evidence ZIP.",
+          ),
+        );
     }
     return;
   }
@@ -1784,7 +1866,13 @@ async function modalAction(k) {
   if (k === "expand" && $("#frame")) {
     const el = $(".camera");
     if (document.fullscreenElement) document.exitFullscreen();
-    else el.requestFullscreen?.().catch(() => {});
+    else if (el.requestFullscreen)
+      el.requestFullscreen().catch(() =>
+        modal(
+          "Fullscreen unavailable",
+          empty("Use All views or increase the browser window size."),
+        ),
+      );
     return;
   }
   if (k === "review") return review();
@@ -1813,7 +1901,9 @@ async function modalAction(k) {
       row("Selected runs", selected.size) +
         field("tags", "Tags") +
         many("archive", "tag delete") +
-        empty("Archive changes are locked on this port."),
+        empty(
+          "Archive changes are locked here. Open the authorized console to manage runs.",
+        ),
     );
   if (k === "report" && physical?.cal_details?.report) {
     const url = URL.createObjectURL(
@@ -1866,8 +1956,19 @@ async function modalAction(k) {
     modal(
       "Tolerance comparison",
       result.length
-        ? table(["View", "Metric", "Value", "Limit", "Result"], result)
-        : empty("No validation measurements to compare."),
+        ? table(["View", "Metric", "Value", "Limit", "Result"], result) +
+            (result.some((r) => r[4] === "Outside")
+              ? empty(
+                  "Check the printed board settings and the affected view. Collect new samples and validate before activating a profile.",
+                )
+              : result.some((r) => r[4] === "Not evaluated")
+                ? empty(
+                    "Enter positive limits for each metric and check that the report contains the measurements.",
+                  )
+                : "")
+        : empty(
+            "No validation measurements to compare. Collect samples and solve the batch in the authorized calibration workspace.",
+          ),
     );
   }
   if (k === "check-json") {
@@ -1977,7 +2078,12 @@ document.addEventListener("click", async (e) => {
         );
     } catch {
       if ($("#details").open)
-        modal("Recorded agent input", empty("Request unavailable."));
+        modal(
+          "Recorded agent input",
+          empty(
+            "Request unavailable. Reopen the request list or check the run’s evidence ZIP.",
+          ),
+        );
     }
   }
   if (x.turn !== undefined) {
@@ -1987,7 +2093,8 @@ document.addEventListener("click", async (e) => {
         "turn/" + encodeURIComponent(id) + "/" + encodeURIComponent(x.turn),
       );
     } catch {
-      capTurn = "Turn evidence unavailable.";
+      capTurn =
+        "Turn evidence unavailable. Reopen the selected turn or check its archived request.";
     }
     paint();
   }
@@ -2022,8 +2129,22 @@ document.addEventListener(
   "error",
   (e) => {
     if (e.target?.id === "frozen" && $("#picked")) {
-      $("#picked").textContent = "Recorded frame unavailable.";
+      $("#picked").textContent =
+        "Recorded frame unavailable. Select another recorded view or inspect the observation files in Advanced tools.";
       e.target.hidden = true;
+    } else if (
+      e.target?.matches?.(
+        'figure img[src^="/api/live/evidence/"], figure video[src^="/api/live/evidence/"]',
+      )
+    ) {
+      const figure = e.target.closest("figure");
+      if (!figure.querySelector(".media-error")) {
+        const note = document.createElement("p");
+        note.className = "empty media-error";
+        note.textContent =
+          "Media unavailable. Open Outcome & export and check the run’s evidence ZIP.";
+        figure.append(note);
+      }
     }
   },
   true,
