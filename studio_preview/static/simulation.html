@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#172e2c" />
+    <title>Experiment desk · ARX Studio</title>
+    <link rel="icon" href="/assets/brand.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/studio.css" />
+    <script src="/studio.js" type="module"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to workspace</a>
+    <div id="shell">
+      <aside id="side">
+        <a href="#desk" class="brand" aria-label="ARX Studio home"
+          ><img src="/assets/brand.svg" alt="" /><span
+            >ARX <b>Studio</b></span
+          ></a
+        >
+        <div class="station">
+          <span class="station-glyph">X5</span>
+          <div><strong>Dual-arm cell</strong><small>Workstation 01</small></div>
+        </div>
+        <nav aria-label="Main navigation" id="nav"></nav>
+        <div class="side-bottom">
+          <button data-cmd="controls">
+            <svg class="ic">
+              <use href="/assets/icons.svg#sliders-horizontal"></use></svg
+            >Preview controls
+          </button>
+          <a class="navitem" href="/panel">Physical workspace →</a><div class="edition">
+            <span class="indicator"></span> Simulation only
+          </div>
+        </div>
+      </aside>
+      <div class="workspace">
+        <header id="top">
+          <button
+            class="icon mobile"
+            data-cmd="menu"
+            aria-label="Toggle navigation"
+          >
+            <svg class="ic">
+              <use href="/assets/icons.svg#menu"></use>
+            </svg></button
+          ><span class="crumb"
+            >Studio <span>/</span> <b id="crumb">Experiment desk</b></span
+          >
+          <div class="top-actions">
+            <span class="pill sim"><i></i> Simulation</span
+            ><button class="stop" data-cmd="stop">
+              <svg class="ic">
+                <use href="/assets/icons.svg#circle-stop"></use></svg
+              ><span>Software stop</span>
+            </button>
+          </div>
+        </header>
+        <main id="main" tabindex="-1">
+          <h1>Experiment desk</h1>
+          <p>Loading the preview…</p>
+        </main>
+      </div>
+    </div>
+    <dialog id="dialog" aria-labelledby="dialog-title">
+      <form method="dialog">
+        <button class="icon dismiss" aria-label="Close dialog">×</button>
+      </form>
+      <div id="dialog-body"></div>
+    </dialog>
+    <div id="toast" role="status"></div>
+  </body>
+</html>

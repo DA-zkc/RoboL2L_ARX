@@ -1,0 +1,10 @@
+[Unit]
+Description=ARX Studio English preview
+Requires=arx-preview-engine.service
+After=arx-preview-engine.service
+[Service]
+WorkingDirectory=%h/RoboL2L_ARX-preview/studio_preview
+ExecStart=/usr/bin/python3 -B server.py web --port 8782 --peer 8783
+NoNewPrivileges=yes
+UMask=0077
+Restart=no

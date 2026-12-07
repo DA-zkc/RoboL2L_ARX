@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Manual control · ARX</title>
+    <link rel="stylesheet" href="/hardware/manual.css" />
+    <script type="module" src="/hardware/manual-host.mjs"></script>
+  </head>
+  <body class="mc-native">
+    <header>
+      <a href="/hardware#experiment-panel">Experiment →</a
+      ><button type="button" class="mc-button" data-native-stop disabled>
+        Software stop
+      </button>
+    </header>
+    <main>
+      <h1>Manual control</h1>
+      <p role="alert" id="native-status"></p>
+      <section class="mc-workspace" id="manual"></section>
+    </main>
+  </body>
+</html>

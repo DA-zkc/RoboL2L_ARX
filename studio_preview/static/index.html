@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#172e2c" />
+    <title>Experiment desk · ARX Studio</title>
+    <link rel="icon" href="/assets/brand.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/studio.css" />
+    <link rel="stylesheet" href="/live.css" />
+    <link rel="stylesheet" href="/manual.css" />
+    <script src="/live.js" type="module"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to workspace</a>
+    <div id="shell">
+      <aside id="side">
+        <a href="#desk" class="brand" aria-label="ARX Studio home"
+          ><img src="/assets/brand.svg" alt="" /><span
+            >ARX <b>Studio</b></span
+          ></a
+        >
+        <div class="station">
+          <span class="station-glyph">X5</span>
+          <div>
+            <strong>Dual-arm workstation</strong
+            ><small>Physical · ARX X5</small>
+          </div>
+        </div>
+        <nav aria-label="Main navigation" id="nav"></nav>
+        <div class="side-bottom">
+          <a href="/simulation" class="navitem">Open simulation →</a>
+          <a
+            class="edition"
+            href="http://127.0.0.1:8772/panel"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Authorized console →</a
+          >
+        </div>
+      </aside>
+      <div class="workspace">
+        <header id="top">
+          <button
+            class="icon mobile"
+            data-cmd="menu"
+            aria-label="Toggle navigation"
+          >
+            <svg class="ic">
+              <use href="/assets/icons.svg#menu"></use>
+            </svg></button
+          ><span class="crumb"
+            >Studio <span>/</span> <b id="crumb">Experiment desk</b></span
+          >
+          <div class="top-actions">
+            <a class="statuslink" href="#safety">Safety &amp; recovery</a
+            ><span class="pill physical">Read only</span
+            ><button
+              class="stop"
+              disabled
+              title="Use the authorized console for stops"
+              data-contract="/api/live/commands/safety/software-stop"
+            >
+              <svg class="ic">
+                <use href="/assets/icons.svg#circle-stop"></use></svg
+              ><span>Software stop · locked</span>
+            </button>
+          </div>
+        </header>
+        <main id="main" tabindex="-1">
+          <h1>Experiment desk</h1>
+          <p>Reading the physical Runtime…</p>
+        </main>
+      </div>
+    </div>
+    <dialog id="details" aria-labelledby="detail-heading">
+      <button class="dismiss" data-close aria-label="Close dialog">×</button>
+      <div id="modal-body"></div>
+    </dialog>
+  </body>
+</html>
