@@ -21,9 +21,10 @@ MODES = ('mock', 'panda_py', 'franky', 'arx_x5_2023_dual')
 
 
 class HarnessLauncher:
-    def __init__(self, directory, station, runtime_port=8771, launcher_port=8770):
+    def __init__(self, directory, station, runtime_port=8773, launcher_port=8772):
         self.directory = Path(directory).resolve();self.directory.mkdir(parents=True, exist_ok=True)
         self.station = Path(station).resolve()
+        self.modes = ('mock', 'arx_x5_2023_dual') if os.environ.get('ROBOL2L_ARX_ONLY') == '1' else MODES
         self.runtime_port, self.launcher_port = runtime_port, launcher_port
         self.client = requests.Session();self.client.trust_env = False
         self.lock = threading.RLock();self.process = None
@@ -51,11 +52,11 @@ class HarnessLauncher:
             state = self.probe()
             running = bool(state or (self.process and self.process.poll() is None))
             return dict(running=running, session=self.record, runtime=state,
-                modes=list(MODES), resumes_automatically=False, lifecycle_protocol='resident_arx_owner_v1')
+                modes=list(self.modes), resumes_automatically=False, lifecycle_protocol='resident_arx_owner_v1')
 
     def connect(self, backend, *, hardware_supported=False):
         """Select an idle backend in one user action; repeated connects are idempotent."""
-        if backend not in MODES:raise ValueError('unknown_backend')
+        if backend not in self.modes:raise ValueError('unknown_backend')
         with self.lock:
             current=self.snapshot()
             switching_held_arx=(self.record.get('backend')=='arx_x5_2023_dual' and backend!='arx_x5_2023_dual'
@@ -106,7 +107,7 @@ class HarnessLauncher:
             return self.snapshot()
 
     def start(self, backend, *, history_directory=None):
-        if backend not in MODES:raise ValueError('unknown_backend')
+        if backend not in self.modes:raise ValueError('unknown_backend')
         with self.lock:
             if self.snapshot()['running']:raise ValueError('end_the_current_experiment_first')
             # Never attach to or terminate an unrelated listener at this port.
@@ -232,8 +233,8 @@ def launcher_handler(base, manager):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--port', type=int, default=8770)
-    parser.add_argument('--runtime-port', type=int, default=8771)
+    parser.add_argument('--port', type=int, default=8772)
+    parser.add_argument('--runtime-port', type=int, default=8773)
     parser.add_argument('--station', default=str(ROOT/'config/station.json'))
     parser.add_argument('--data-dir', default=str(ROOT/'.franka-player/panel'))
     args = parser.parse_args()
