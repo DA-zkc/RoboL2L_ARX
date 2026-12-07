@@ -42,84 +42,109 @@ const { chromium } = require("playwright-core"),
     await page.goto(
       (process.env.STUDIO_TEST_URL || "http://127.0.0.1:8782") + "/panel",
     );
-    const guide = (k) => page.locator('[data-guide="' + k + '"]').waitFor(),
-      cmd = (k) =>
-        page.locator('#operator-guide [data-contract$="/' + k + '"]');
+    page.setDefaultTimeout(11000);
+    const expectGuide = (k) =>
+      page
+        .locator('[data-guide="' + k + '"]')
+        .first()
+        .waitFor();
+    const setHash = (h) => page.evaluate((v) => (location.hash = v), h);
     await page.getByRole("button", { name: "Correct the scene" }).click();
-    await guide("running");
-    assert(await cmd("pause").isDisabled());
-    assert.equal(await cmd("open-gripper").count(), 0);
-    s.experiment.status = "reviewing";
-    s.experiment.review_preparation_available = true;
-    await guide("review-preparation");
-    assert.equal(await cmd("review-preparation").count(), 3);
-    assert.equal(await cmd("reset-continue").count(), 0);
-    s.experiment.review_preparation_available = false;
-    s.experiment.status = "waiting_reset";
-    await guide("scene");
-    await page.locator("[data-guide-side]").selectOption("right");
+    await page.locator("#manual-workspace").waitFor();
+    await page.getByRole("button", { name: "Right arm", exact: true }).click();
+    await page.getByLabel("Target (%)").fill("37");
+    assert(
+      await page.getByRole("button", { name: "Apply opening" }).isDisabled(),
+    );
     assert(
       await page
-        .getByRole("button", { name: "Open right gripper" })
+        .getByRole("button", { name: "Take control", exact: true })
         .isDisabled(),
     );
-    assert(await cmd("reset-only").isDisabled());
-    assert(await cmd("reset-continue").isDisabled());
-    s.positioning.teach = { active: true, side: "left", phase: "drag" };
-    await guide("guiding");
-    assert.equal(await page.locator("[data-guide-side]").inputValue(), "left");
-    assert.equal(await cmd("reset-only").count(), 0);
-    s.positioning.teach = { active: false };
-    await page.getByRole("button", { name: /Full brief/ }).click();
+    await page.getByRole("button", { name: "Joint", exact: true }).click();
+    await page.getByLabel("Relative change (°)").fill("3");
+    assert(
+      await page.getByRole("button", { name: "Plan movement" }).isDisabled(),
+    );
+    await page.getByRole("button", { name: "Pose", exact: true }).click();
+    assert.equal(await page.locator(".mc-quat input").count(), 4);
+    await page.getByRole("button", { name: "Gripper", exact: true }).click();
+    assert.equal(await page.getByLabel("Target (%)").inputValue(), "37");
+    await setHash("desk");
+    s.experiment.status = "waiting_reset";
+    await expectGuide("scene");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const strip = page.locator(".guide-strip");
+    const box = await strip.boundingBox();
+    assert(box.height < 66, JSON.stringify(box));
+    assert.equal(await strip.locator("button,input").count(), 0);
+    assert.equal(
+      await strip.evaluate((e) => getComputedStyle(e).backgroundColor),
+      "rgba(0, 0, 0, 0)",
+    );
+    if (process.env.STUDIO_QA_DIR)
+      await page.screenshot({
+        path: process.env.STUDIO_QA_DIR + "/correction.png",
+      });
     s.stop_latched = true;
     s.diagnosis.stop = { supported: true, latched: true };
-    await guide("unconfirmed");
+    await page.waitForURL("**/panel#safety");
+    await expectGuide("unconfirmed");
     await page.getByText("Left hold requests", { exact: true }).waitFor();
-    assert.equal(await page.locator("dialog[open]").count(), 0);
-    assert.equal(await cmd("release-stop").count(), 0);
-    s.diagnosis.stop.receipt = { targets_accepted: true, request_id: "stop-1" };
-    s.diagnosis.stop.manual_override = { version: 1, arms: {} };
-    await guide("latched");
-    assert(await cmd("manual-open").isDisabled());
-    assert(await cmd("release-stop").isDisabled());
-    assert.equal(await cmd("reset-only").count(), 0);
-    s.diagnosis.stop.manual_override.arms.right = { phase: "countdown" };
-    await guide("takeover");
-    await page.locator("[data-guide-side]").selectOption("right");
     assert(
-      await page.getByRole("button", { name: "Cancel countdown" }).isDisabled(),
+      !(await page.locator(".system-diagnostics").evaluate((e) => e.open)),
     );
-    assert.equal(await cmd("release-stop").count(), 0);
+    s.diagnosis.stop.receipt = { request_id: "stop-1", targets_accepted: true };
+    s.diagnosis.stop.manual_override = { version: 1, arms: {} };
+    await expectGuide("latched");
+    await page.getByRole("link", { name: "Manual takeover" }).click();
+    await page.getByLabel("Countdown (s)").fill("6");
+    assert(
+      await page.getByRole("button", { name: "Guide left arm" }).isDisabled(),
+    );
+    s.diagnosis.stop.manual_override.arms.left = { phase: "drag" };
+    await page.getByText("drag", { exact: true }).waitFor();
+    assert(page.url().endsWith("#manual/guide"));
+    await page.getByRole("button", { name: "Gripper", exact: true }).click();
+    assert(
+      await page
+        .getByRole("button", { name: "Open left gripper" })
+        .isDisabled(),
+    );
     s.stop_latched = false;
     s.diagnosis.stop.latched = false;
-    s.paused = true;
     s.faulted = true;
-    await guide("fault");
-    assert.equal(await cmd("enable-controls").count(), 0);
+    await expectGuide("fault");
+    await page.locator("#safety-next").waitFor();
     s.faulted = false;
-    await guide("paused");
-    assert(await cmd("enable-controls").isDisabled());
+    s.paused = true;
+    await expectGuide("paused");
     s.paused = false;
-    await guide("scene");
-    s.experiment.status = "returning";
-    await guide("returning");
-    assert.equal(await cmd("reset-continue").count(), 0);
+    s.experiment.status = "reviewing";
+    s.experiment.review_preparation_available = true;
+    await expectGuide("review-preparation");
+    assert.equal(
+      await page
+        .locator('#safety-next [data-contract$="/review-preparation"]')
+        .count(),
+      3,
+    );
     s.experiment.status = "error";
-    s.experiment.model_failure = { status: "failed", phase: "generate" };
     s.experiment.model_retry_supported = true;
-    await guide("model");
-    assert(await cmd("retry-model").isDisabled());
-    assert.equal(await cmd("reset-only").count(), 0);
-    delete s.experiment.model_failure;
+    await expectGuide("model");
+    assert(
+      await page
+        .locator('#safety-next [data-contract$="/retry-model"]')
+        .isDisabled(),
+    );
     s.experiment.model_retry_supported = false;
     s.experiment.initialization_retry_available = true;
-    await guide("initial");
-    assert(await cmd("retry-initial").isDisabled());
-    s.diagnosis.robot = { stale: true };
-    await guide("fault");
+    await expectGuide("initial");
     s.online = false;
-    await guide("offline");
-    assert.equal(await cmd("manual-guide").count(), 0);
+    await expectGuide("offline");
+    await setHash("manual");
+    await page.locator("#manual-workspace").waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
     assert(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,

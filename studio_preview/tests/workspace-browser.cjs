@@ -77,6 +77,7 @@ const { chromium } = require("playwright-core"),
       .getByRole("link", { name: "Safety & recovery", exact: true })
       .first()
       .click();
+    await page.getByText("Station diagnostics", { exact: true }).click();
     await page.getByText("Stop channel", { exact: true }).waitFor();
     assert(await page.locator(".stop[data-contract]").isDisabled());
     await page.getByRole("link", { name: "Calibration", exact: true }).click();

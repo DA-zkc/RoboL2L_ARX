@@ -187,7 +187,7 @@ const base = process.env.STUDIO_TEST_URL || "http://127.0.0.1:8782";
     stop = true;
     await page.evaluate(() => (location.hash = "safety"));
     await page
-      .getByRole("heading", { name: "Software stop latched" })
+      .getByRole("heading", { name: "Hold not confirmed" })
       .waitFor();
     await page.locator('[data-guide="unconfirmed"]').waitFor();
     assert.equal(

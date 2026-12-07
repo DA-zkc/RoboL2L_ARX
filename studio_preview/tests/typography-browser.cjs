@@ -4,6 +4,7 @@ const assert = require("node:assert/strict"),
 const base = process.env.STUDIO_TEST_URL || "http://127.0.0.1:8782";
 const rooms = {
   desk: "Experiment desk",
+  manual: "Manual control",
   history: "Run history",
   hardware: "Hardware",
   calibration: "Calibration",

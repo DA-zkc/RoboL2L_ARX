@@ -15,9 +15,10 @@ franka-cap = "franka_cap.cli:main"
 robol2l-cap = "robol2l_deploy.cap.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["franka_player*", "franka_cap*", "robol2l_deploy*", "cap_harness*"]
+include = ["franka_player*", "franka_cap*", "robol2l_deploy*", "cap_harness*", "studio_preview"]
 
 [tool.setuptools.package-data]
+studio_preview = ["static/manual*.mjs", "static/manual.css", "static/manual.html"]
 franka_player = ["web/*"]
 franka_cap = ["models/*.urdf", "models/*.srdf", "models/*.json", "models/LICENSE", "models/meshes/*.stl"]
 

@@ -46,6 +46,15 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                           '/arx-calibration.js': ('calibration.js', 'text/javascript'),
                           '/arx-calibration.css': ('calibration.css', 'text/css')}
 
+    from .manual_control import ManualControl
+    manual = ManualControl(runtime, experiment, cap, teach, operator,
+        enabled=os.environ.get('ROBOL2L_MANUAL_CONSOLE')=='1' and bool(os.environ.get('ROBOL2L_MANAGED_SESSION')))
+    # These assets are shared with the read-only studio. Only the native entry point
+    # binds a command transport, on the same station origin and existing owner.
+    manual_assets = {'/hardware/manual-control':('manual.html','text/html'),
+                     '/hardware/manual.mjs':('manual.mjs','text/javascript'),
+                     '/hardware/manual-host.mjs':('manual-host.mjs','text/javascript'),
+                     '/hardware/manual.css':('manual.css','text/css')}
     def require_arx():
         if runtime.adapter.describe().get('embodiment') != 'arx_x5_2023_dual':
             raise ValueError('请选择双臂 ARX Runtime / Dual ARX station required')
@@ -117,10 +126,29 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
     class Handler(base):
         def do_GET(self):
             parsed=urlparse(self.path);route=parsed.path
-            if route not in calibration_assets and route not in ('/hardware','/hardware.js','/hardware.css','/cap-chat.js','/experiment.js') and not route.startswith('/api/hardware/'):
+            if route not in manual_assets and route not in calibration_assets and route not in ('/hardware','/hardware.js','/hardware.css','/cap-chat.js','/experiment.js') and not route.startswith('/api/hardware/'):
                 return super().do_GET()
             if not self.trusted():return self.send(403,{'error':'origin_rejected'})
             try:
+                if route in manual_assets:
+                    require_arx()
+                    name,kind=manual_assets[route]
+                    return self.send(200,(ASSETS.parent.parent/'studio_preview'/'static'/name).read_bytes(),kind)
+                if route=='/api/hardware/manual-control':
+                    require_arx()
+                    with control_lock:
+                        info=manual.status(self.headers.get('X-Manual-Control'))
+                        health=runtime.health_snapshot()
+                        robot=health.get('robot') or {}
+                        rs=(runtime.connection or {}).get('robot_state') or {}
+                        stop=runtime.emergency_status()
+                        return self.send(200,dict(info,session=os.environ.get('ROBOL2L_MANAGED_SESSION'),
+                            arms={side:dict(available=(robot.get('arms') or {}).get(side,{}).get('available') is True and not robot.get('stale'),
+                                positions_rad=(rs.get('joint_positions') or {}).get(side),pose_at=rs.get('timestamp_s'),
+                                gripper=(rs.get('gripper_positions') or {}).get(side)) for side in ('left','right')},
+                            pose_details={'end_effector_poses':rs.get('end_effector_poses') or {}},
+                            stop=stop,paused=(runtime.paused or runtime._execution_abort.is_set()),faulted=runtime.faulted or bool(health.get('data_fault') or health.get('recovery_requires_inspection') or robot.get('native_fault')),
+                            online=not runtime.closed))
                 if route in calibration_assets:
                     name, kind = calibration_assets[route]
                     return self.send(200, (ASSETS / name).read_bytes(), kind)
@@ -278,6 +306,19 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
             session_id=os.environ.get('ROBOL2L_MANAGED_SESSION')
             if session_id and self.headers.get('X-Session-Id')!=session_id:
                 return self.send(409,{'error':'session_changed; reopen the control panel'})
+            entered_version=manual.version
+            if route == '/api/hardware/manual-control':
+                if not manual.enabled:return self.send(403,{'error':'manual_authority_disabled'})
+                try:
+                    require_arx()
+                    size=int(self.headers.get('Content-Length','0'))
+                    if not 0<size<=4096:raise ValueError('invalid_body_size')
+                    data=json.loads(self.rfile.read(size))
+                    with control_lock:
+                        result=manual.command(data,self.headers.get('X-Manual-Control'))
+                    return self.send(200,result)
+                except PermissionError as error:return self.send(403,{'error':str(error)})
+                except Exception as error:return self.send(409,{'error':str(error)})
             if route == '/api/hardware/cancel':
                 try:
                     body=json.loads(self.rfile.read(int(self.headers.get('Content-Length','0'))))
@@ -354,6 +395,7 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                     body = json.loads(self.rfile.read(size))
                     with control_lock:
                         operator.idle()
+                        if manual.owner or entered_version!=manual.version:raise ValueError("manual_control_active")
                         if teach.token or set(body) != {'session_id', 'token', 'action', 'confirmed'}:
                             raise ValueError('review_preparation_unavailable')
                     # The experiment worker stays busy until this action finishes.
@@ -366,6 +408,13 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                 length=int(self.headers.get('Content-Length','0'))
                 if length<=0:raise ValueError('invalid_body_size')
                 body=json.loads(self.rfile.read(length))
+                # A queued automatic/manual request from before a handoff cannot run
+                # after release. Stop/cancel and stopped-arm takeover stay independent.
+                if (manual.owner or entered_version!=manual.version) and route not in (
+                        '/api/hardware/experiment/pause','/api/hardware/experiment/end',
+                        '/api/hardware/recovery/prepare','/api/hardware/recovery','/api/hardware/emergency-stop/release',
+                        '/api/hardware/operator/revoke') and not (route=='/api/hardware/pause' and body=={'paused':True}):
+                    raise ValueError('manual_control_active_or_changed')
                 if route == '/api/hardware/experiment/summary' and set(body) == {'session_id','summary'}:
                     # Archive annotation is independent of robot/control state.
                     return self.send(200, experiment.set_operator_summary(**body))

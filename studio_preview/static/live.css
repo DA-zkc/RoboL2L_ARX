@@ -476,11 +476,13 @@ figure {
 .warning,
 .safetyline {
   display: block;
-  background: #f4e6d8;
-  color: #6e452b;
-  padding: 12px 16px;
-  border-radius: 6px;
-  margin-bottom: 14px;
+  color: var(--ink);
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 10px;
+}
+.warning .ic {
+  color: #82643e;
 }
 .warning .ic {
   vertical-align: middle;
@@ -1120,71 +1122,19 @@ dialog#details:has(.run-dialog-content) .dismiss {
 #operator-guide {
   scroll-margin-top: 64px;
 }
-.recovery-guide {
-  padding: 14px 18px;
-  margin: 0 0 14px;
-  border-inline-start: 3px solid #ab8046;
-  background: #f5efe3;
-  color: #382f22;
+
+.guide-strip .secondary-step {
+  margin-left: 0;
 }
-.recovery-guide[data-guide="latched"],
-.recovery-guide[data-guide="unconfirmed"],
-.recovery-guide[data-guide="takeover"],
-.recovery-guide[data-guide="fault"] {
-  border-color: #aa5a48;
-  background: #f6eee9;
+.system-diagnostics {
+  margin-top: 1rem;
 }
-.guide-head,
-.guide-side {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+.system-diagnostics summary {
+  cursor: pointer;
 }
-.recovery-guide p,
-.tool-purpose {
-  margin: 4px 0 8px;
-  line-height: 1.45;
-}
-.recovery-guide h2 {
+.agent-notice,
+.agent-notice[data-level="extended"] {
+  background: transparent;
   color: var(--ink);
-  margin: 4px 0;
-}
-.guide-link {
-  font-weight: 650;
-}
-.guide-steps {
-  display: flex;
-  gap: 12px 28px;
-  flex-wrap: wrap;
-  margin: 10px 0;
-}
-.guide-step {
-  flex: 1 1 240px;
-  min-width: 0;
-}
-.guide-step > strong {
-  display: block;
-}
-.guide-step .actions {
-  margin: 5px 0;
-}
-.guide-side {
-  justify-content: flex-start;
-}
-.guide-side label {
-  display: inline-flex;
-  gap: 8px;
-  align-items: center;
-}
-.guide-tools details {
-  margin: 0;
-}
-.guide-tools select {
-  width: auto;
-}
-.recovery-guide small {
-  display: block;
-  color: #5d5449;
+  border-color: var(--line);
 }
