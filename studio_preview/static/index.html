@@ -21,12 +21,21 @@
         >
         <div class="station">
           <span class="station-glyph">X5</span>
-          <div><strong>Dual-arm cell</strong><small>Workstation 01</small></div>
+          <div>
+            <strong>Dual-arm workstation</strong
+            ><small>Physical · ARX X5</small>
+          </div>
         </div>
         <nav aria-label="Main navigation" id="nav"></nav>
         <div class="side-bottom">
           <a href="/simulation" class="navitem">Open simulation ↗</a>
-          <div class="edition">Use the authorized console for stops.</div>
+          <a
+            class="edition"
+            href="http://127.0.0.1:8772/panel"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Authorized console ↗</a
+          >
         </div>
       </aside>
       <div class="workspace">
@@ -43,7 +52,8 @@
             >Studio <span>/</span> <b id="crumb">Experiment desk</b></span
           >
           <div class="top-actions">
-            <span class="pill physical"><i></i> Physical · Read only</span
+            <a class="statuslink" href="#safety">Safety &amp; recovery</a
+            ><span class="pill physical">Read only</span
             ><button
               class="stop"
               disabled
@@ -62,5 +72,9 @@
         </main>
       </div>
     </div>
+    <dialog id="details" aria-labelledby="detail-heading">
+      <button class="dismiss" data-close aria-label="Close dialog">×</button>
+      <div id="modal-body"></div>
+    </dialog>
   </body>
 </html>

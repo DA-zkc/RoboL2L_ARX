@@ -1,42 +1,49 @@
-const $ = (s) => document.querySelector(s),
-  esc = (x) =>
-    String(x ?? "Unknown").replace(
-      /[&<>"']/g,
-      (c) =>
-        ({
-          "&": "&amp;",
-          "<": "&lt;",
-          ">": "&gt;",
-          '"': "&quot;",
-          "'": "&#39;",
-        })[c],
-    ),
-  ic = (k) =>
-    `<svg class="ic" aria-hidden="true"><use href="/assets/icons.svg#${k}"></use></svg>`;
-const views = {
-  desk: [
-    "Experiment desk",
-    "flask-conical",
-    "Watch the workcell and follow the current experiment.",
-  ],
-  hardware: [
-    "Hardware",
-    "cable",
-    "Inspect the connections and the last recorded arm pose.",
-  ],
-  calibration: [
-    "Calibration",
-    "scan-line",
-    "Inspect the loaded calibration and current capture batch.",
-  ],
-  history: ["Run history", "history", "Review recorded physical experiments."],
+const $ = (s) => document.querySelector(s);
+const E = (v) =>
+  String(v ?? "—").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const title = (x) =>
+  String(x ?? "Unknown")
+    .replace(/[_-]/g, " ")
+    .replace(/^./, (c) => c.toUpperCase());
+const fmt = (t) =>
+  Number.isFinite(t)
+    ? new Date(t * 1000).toLocaleString("en-GB", { hour12: false })
+    : "Unknown";
+const ic = (n) =>
+  `<svg class="ic" aria-hidden="true"><use href="/assets/icons.svg#${n}"></use></svg>`;
+const row = (a, b) =>
+  `<div class="datum"><span>${E(a)}</span><strong>${E(b)}</strong></div>`;
+const pre = (x) =>
+  `<pre>${E(typeof x === "string" ? x : JSON.stringify(x, null, 2))}</pre>`;
+const fold = (k, html) =>
+  `<details><summary>${E(k)}</summary>${html}</details>`;
+const group = (k, html) =>
+  `<section class="group"><h2>${E(k)}</h2>${html}</section>`;
+const empty = (t) => `<p class="empty">${E(t)}</p>`;
+const human = (v) => (v == null ? "Unknown" : v ? "Yes" : "No");
+const table = (head, rows) =>
+  `<div class="tablewrap"><table><thead><tr>${head.map((x) => `<th>${E(x)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((x) => `<td>${E(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+const rooms = {
+  desk: ["Experiment desk", "flask-conical", "Workspace"],
+  history: ["Run history", "history", "Workspace"],
+  hardware: ["Hardware", "cable", "Station"],
+  calibration: ["Calibration", "aperture", "Station"],
+  safety: ["Safety & recovery", "octagon", "Station"],
+  library: ["Tasks & models", "layers", "Workbench"],
+  tools: ["Advanced tools", "sliders-horizontal", "Workbench"],
 };
 const names = {
   global: "Global",
   left_wrist: "Left wrist",
   right_wrist: "Right wrist",
 };
-let page,
+let page = "",
   physical = null,
   manifest = [],
   role = "global",
@@ -44,44 +51,109 @@ let page,
   gen = 0,
   shown = null,
   frameJob = 0,
-  stateJob = 0;
-const fmt = (x) =>
-  Number.isFinite(x)
-    ? new Date(x * 1000).toLocaleString("en-GB", { hour12: false })
-    : "Unknown";
-const line = (a, b) =>
-    `<div class="datum"><span>${esc(a)}</span><b>${esc(b)}</b></div>`,
-  panel = (a, b) => `<section class="sheet"><h2>${esc(a)}</h2>${b}</section>`;
-const pretty = (x) =>
-  typeof x === "string"
-    ? x.replace(/[_-]/g, " ").replace(/^./, (c) => c.toUpperCase())
-    : "Unknown";
-const tri = (v, y, n) => (v === true ? y : v === false ? n : "Unknown");
-function controlPanel() {
-  return page === "history"
-    ? ""
-    : commands(page === "desk" ? "experiment" : page) +
-        (page === "hardware" ? commands("access") + commands("safety") : "");
+  stateJob = 0,
+  viewKey = "",
+  tab = "versions",
+  rev = "",
+  version = "",
+  recordId = "",
+  rec = null,
+  recTime = 0,
+  recTicket = 0,
+  aux = {},
+  auxPoll = 0,
+  historyChosen = "",
+  watch = "",
+  capTurn = null,
+  setupTab = "tasks",
+  toolTab = "motion";
+const locked = (g, k, caption) => {
+  const m = manifest.find((x) => x.path.endsWith("/" + g + "/" + k));
+  return `<button class="locked" type="button" disabled data-contract="/api/live/commands/${E(g)}/${E(k)}" title="Physical writes are disabled on this preview">${E(caption || m?.label || title(k))}</button>`;
+};
+const many = (g, keys) =>
+  `<div class="actions">${keys
+    .split(" ")
+    .map((k) => locked(g, k))
+    .join("")}</div>`;
+const action = (id, caption) =>
+  `<button class="action" type="button" data-action="${id}">${E(caption)}</button>`;
+const field = (key, label, v = "", type = "text") =>
+  `<label>${E(label)}<input data-field="${key}" type="${type}" ${type === "number" ? 'step="any"' : ""} value="${E(v)}"></label>`;
+const choices = (key, label, values, value) =>
+  `<label>${E(label)}<select data-field="${key}">${values.map((x) => `<option${x === value ? " selected" : ""}>${E(x)}</option>`).join("")}</select></label>`;
+const seg = (key, items, now) =>
+  `<div class="switches" role="group" aria-label="${E(key)}">${items.map(([id, l]) => `<button data-${key}="${E(id)}" aria-pressed="${id === now}">${E(l)}</button>`).join("")}</div>`;
+function cached(k, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem("arx.desk.v2." + k)) ?? fallback;
+  } catch {
+    return fallback;
+  }
 }
-function commands(g) {
-  const rows = manifest.filter((x) => x.group === g);
-  const btn = (x) =>
-    `<button type="button" disabled class="locked" data-contract="${esc(x.path)}" title="${esc(x.method + " " + x.path)}">${esc(x.label)}</button>`;
-  return panel(
-    g === "safety"
-      ? "Software stop controls"
-      : g === "access"
-        ? "Control authority"
-        : "Operator controls",
-    `<p class="sub">Control access is disabled on this port.</p><div class="commandset">${rows.slice(0, 3).map(btn).join("")}</div>${rows.length > 3 ? `<details><summary>More controls</summary><div class="commandset">${rows.slice(3).map(btn).join("")}</div></details>` : ""}`,
+function save(k, v) {
+  try {
+    localStorage.setItem("arx.desk.v2." + k, JSON.stringify(v));
+    return true;
+  } catch {
+    return false;
+  }
+}
+let draft = cached("draft", {
+  goal: "",
+  criteria: "",
+  speed: "0.05",
+  reset: "0.3",
+  cameras: [],
+});
+function slot(id, html) {
+  const el = document.getElementById(id);
+  if (!el || el._markup === html) return;
+  const fieldsBefore = new Map(
+    [...el.querySelectorAll("[data-field]")]
+      .filter((n) => n.dataset.changed)
+      .map((n) => [n.dataset.field, n.value]),
   );
+  const focused = el.contains(document.activeElement)
+    ? document.activeElement?.dataset?.field
+    : null;
+  const opens = [...el.querySelectorAll("details[open]")].map(
+    (d) => d.querySelector("summary")?.textContent,
+  );
+  el.innerHTML = html;
+  el._markup = html;
+  el.querySelectorAll("[data-field]").forEach((n) => {
+    if (fieldsBefore.has(n.dataset.field)) {
+      n.value = fieldsBefore.get(n.dataset.field);
+      n.dataset.changed = "1";
+    }
+    if (focused === n.dataset.field) n.focus({ preventScroll: true });
+  });
+  el.querySelectorAll("details").forEach((d) => {
+    if (opens.includes(d.querySelector("summary")?.textContent)) d.open = true;
+  });
 }
-function clearImage(msg = "Waiting for a physical frame") {
+async function read(path) {
+  const r = await fetch("/api/live/" + path, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!r.ok) throw Error("Read unavailable");
+  return r.json();
+}
+function camera() {
+  return `<section class="camera"><div class="camtools"><h2>Workcell view</h2><button class="viewall" type="button" data-action="mosaic" aria-label="View all cameras">${ic("grid-2x2")} All views</button><label>Channel <select id="kind"><option value="rgb">Color</option><option value="depth">Depth</option></select></label></div><div class="screen"><img id="frame" alt="" hidden><span id="empty">Waiting for a physical frame</span><button class="expand" data-action="expand" aria-label="Enlarge camera view">${ic("focus")}</button></div><div class="camfoot"><div id="roles">${Object.entries(
+    names,
+  )
+    .map(([k, v]) => `<button data-role="${k}">${v}</button>`)
+    .join("")}</div><small id="camMeta"></small></div></section>`;
+}
+function dropCam(msg = "Waiting for a physical frame") {
   gen++;
-  const img = $("#frame");
-  if (img) {
-    img.hidden = true;
-    img.removeAttribute("src");
+  const el = $("#frame");
+  if (el) {
+    el.hidden = true;
+    el.removeAttribute("src");
     $("#empty").hidden = false;
     $("#empty").textContent = msg;
   }
@@ -90,245 +162,45 @@ function clearImage(msg = "Waiting for a physical frame") {
     shown = null;
   }
 }
-function camera() {
-  return `<section class="sheet viewcard"><div class="viewhead"><h2>Workcell view</h2><label>Channel <select id="kind"><option value="rgb">Color</option><option value="depth">Depth</option></select></label></div><div class="screen"><img id="frame" hidden alt=""><span id="empty">Waiting for a physical frame</span></div><div class="camfoot"><div id="roles">${Object.entries(
-    names,
-  )
-    .map(([k, v]) => `<button data-role="${k}">${v}</button>`)
-    .join("")}</div><p id="camMeta" class="sub"></p></div></section>`;
-}
-function selectCam() {
+function camInfo() {
   if (!$("#frame")) return;
   $("#kind").value = kind;
-  $("#frame").alt =
-    names[role] + " camera · " + (kind === "rgb" ? "color" : "depth");
+  $("#frame").alt = names[role] + " " + kind + " camera";
   document
     .querySelectorAll("[data-role]")
     .forEach((x) =>
       x.setAttribute("aria-pressed", String(x.dataset.role === role)),
     );
-  const cam = physical?.cameras?.[role];
-  $("#camMeta").textContent = cam?.available
-    ? "Physical camera · " + cam.serial
-    : "No verified camera feedback";
+  $("#camMeta").textContent = physical?.cameras?.[role]?.serial || "Unverified";
+  if (!physical?.cameras?.[role]?.available)
+    dropCam("Physical camera unavailable");
 }
-function navigate() {
-  clearImage();
-  page = location.hash.slice(1);
-  if (!(page in views) || !Object.hasOwn(views, page)) page = "desk";
-  $("#shell").classList.remove("show-menu");
-  $("#crumb").textContent = views[page][0];
-  document.title = views[page][0] + " · ARX Studio";
-  $("#nav").innerHTML =
-    '<div class="nav-group">Workspace</div>' +
-    Object.entries(views)
-      .map(
-        ([k, v]) =>
-          `<a class="navitem" ${page === k ? 'aria-current="page"' : ""} href="#${k}">${ic(v[1])}${v[0]}</a>`,
-      )
-      .join("");
-  $("#main").innerHTML =
-    `<div class="lead"><h1>${views[page][0]}</h1><p>${views[page][2]}</p></div><p id="connection" role="status"></p><div class="livegrid">${page === "desk" ? camera() : ""}<div id="readings" class="stack"></div></div><div id="commands"></div>`;
-  if ($("#kind"))
-    $("#kind").onchange = (e) => {
-      kind = e.target.value;
-      clearImage();
-      selectCam();
-      refreshFrame();
-    };
-  $("#commands").innerHTML = controlPanel();
-  selectCam();
-  paint();
-  refreshFrame();
-}
-function readings(s) {
-  const e = s.experiment,
-    a = s.arms,
-    c = s.calibration;
-  if (page === "desk")
-    return (
-      panel(
-        "Current experiment",
-        line("Status", pretty(e?.status)) +
-          line(
-            "Attempts",
-            e
-              ? `${e.attempts ?? "—"} / ${e.maximum_attempts ?? "—"}`
-              : "Unknown",
-          ) +
-          (e?.goal ? line("Goal", e.goal) : ""),
-      ) +
-      panel(
-        "Hardware status",
-        line("Left arm", a.left.available ? "Reporting" : "No fresh feedback") +
-          line(
-            "Right arm",
-            a.right.available ? "Reporting" : "No fresh feedback",
-          ) +
-          line(
-            "Cameras",
-            `${Object.values(s.cameras).filter((x) => x.available).length} / 3 reporting`,
-          ) +
-          line("Software stop", tri(s.stop_latched, "Latched", "Clear")) +
-          `<a class="more" href="#hardware">View hardware →</a>`,
-      )
-    );
-  if (page === "hardware")
-    return (
-      ["left", "right"]
-        .map((k) => {
-          const r = a[k];
-          return panel(
-            pretty(k) + " arm",
-            line("Feedback", r.available ? "Reporting" : "No fresh feedback") +
-              line("CAN interface", r.port) +
-              line("Last reported mode", r.mode) +
-              line(
-                "Peak motor temperature",
-                Number.isFinite(r.peak_temperature_c)
-                  ? r.peak_temperature_c.toFixed(1) + " °C"
-                  : "Unknown",
-              ) +
-              line("Health checked", fmt(r.measured_at)) +
-              line("Recorded pose time", fmt(r.pose_at)) +
-              line(
-                "Recorded joints (rad)",
-                r.positions_rad?.map((n) => n.toFixed(3)).join("  ·  "),
-              ) +
-              line("Recorded gripper (normalized)", r.gripper),
-          );
-        })
-        .join("") +
-      panel(
-        "Camera connections",
-        Object.entries(s.cameras)
-          .map(([k, r]) =>
-            line(
-              names[k],
-              (r.serial ?? "Unbound") +
-                " · " +
-                (r.available ? "Reporting" : "Unavailable"),
-            ),
-          )
-          .join(""),
-      )
-    );
-  if (page === "calibration")
-    return (
-      panel(
-        "Active calibration",
-        line("Camera extrinsics", tri(c.loaded, "Loaded", "Not loaded")) +
-          line("Calibration ID", c.session),
-      ) +
-      panel(
-        "Capture batch",
-        line(
-          "Status",
-          c.batch
-            ? c.batch.id
-              ? "Batch open"
-              : "No open batch"
-            : "Unavailable",
-        ) +
-          (c.batch?.id
-            ? line("Batch ID", c.batch.id) +
-              line("Samples", c.batch.samples) +
-              line(
-                "Board",
-                Object.entries(c.batch.board)
-                  .map(([k, v]) => `${k} ${v}`)
-                  .join(" · ") || "Unknown",
-              )
-            : ""),
-      )
-    );
-  return panel(
-    "Physical runs",
-    s.records === null
-      ? "<p>Run history unavailable.</p>"
-      : s.records.length
-        ? s.records
-            .map((r) => line(r.goal || "Untitled experiment", pretty(r.status)))
-            .join("")
-        : "<p>No physical experiments have been recorded.</p>",
-  );
-}
-function paint() {
-  if (!$("#connection")) return;
-  const live = physical?.online,
-    badge = $("#connection");
-  const txt = live
-    ? "Physical Runtime connected"
-    : physical === null
-      ? "Connecting to physical Runtime…"
-      : "Physical Runtime unavailable";
-  if (badge.textContent !== txt) badge.textContent = txt;
-  badge.className = live ? "connected" : "waiting";
-  const target = $("#readings"),
-    markup = live
-      ? readings(physical)
-      : panel(
-          "Waiting for data",
-          "<p>Readings appear when the physical Runtime is available.</p>",
-        );
-  if (target.dataset.last !== markup) {
-    target.innerHTML = markup;
-    target.dataset.last = markup;
-  }
-  selectCam();
-  if ($("#frame") && (!live || !physical.cameras[role].available))
-    clearImage("Physical camera unavailable");
-}
-async function refreshState() {
-  const ticket = ++stateJob;
-  if (document.hidden) return;
-  try {
-    const r = await fetch("/api/live/state", {
-      cache: "no-store",
-      signal: AbortSignal.timeout(6500),
-    });
-    if (!r.ok) throw Error();
-    const s = await r.json();
-    if (ticket !== stateJob) return;
-    if (s.session !== physical?.session) clearImage();
-    physical = s;
-  } catch {
-    if (ticket !== stateJob) return;
-    physical = { online: false };
-    clearImage();
-  }
-  paint();
-}
-async function refreshFrame() {
+async function frames() {
   if (
-    page !== "desk" ||
     document.hidden ||
+    !$("#frame") ||
     !physical?.online ||
     !physical.cameras[role]?.available
   )
     return;
-  const ticket = gen,
-    job = ++frameJob;
+  const n = gen,
+    j = ++frameJob;
   try {
     const r = await fetch(`/api/live/frame/${role}/${kind}`, {
+      signal: AbortSignal.timeout(5000),
       cache: "no-store",
-      signal: AbortSignal.timeout(4600),
     });
     if (!r.ok) throw Error();
     const url = URL.createObjectURL(await r.blob());
-    if (ticket !== gen || job !== frameJob) {
-      URL.revokeObjectURL(url);
-      return;
-    }
-    const next = new Image();
-    next.src = url;
+    const img = new Image();
+    img.src = url;
     try {
-      await next.decode();
-    } catch (e) {
+      await img.decode();
+    } catch (err) {
       URL.revokeObjectURL(url);
-      throw e;
+      throw err;
     }
-    if (ticket !== gen || job !== frameJob) {
+    if (n !== gen || j !== frameJob) {
       URL.revokeObjectURL(url);
       return;
     }
@@ -339,45 +211,1444 @@ async function refreshFrame() {
     $("#empty").hidden = true;
     if (old) URL.revokeObjectURL(old);
   } catch {
-    if (ticket === gen && job === frameJob)
-      clearImage("Physical frame unavailable");
+    if (n === gen && j === frameJob) dropCam("Physical frame unavailable");
   }
 }
-document.addEventListener("click", (e) => {
-  if (e.target.closest('[data-cmd="menu"]'))
-    $("#shell").classList.toggle("show-menu");
-  const b = e.target.closest("[data-role]");
-  if (b) {
-    role = b.dataset.role;
-    clearImage();
-    selectCam();
-    refreshFrame();
+function navigate() {
+  dropCam();
+  page = location.hash.slice(1);
+  if (!Object.hasOwn(rooms, page)) page = "desk";
+  $("#shell").classList.remove("show-menu");
+  document.title = rooms[page][0] + " · ARX Studio";
+  $("#crumb").textContent = rooms[page][0];
+  let label = "";
+  $("#nav").innerHTML = Object.entries(rooms)
+    .map(([k, [l, i, g]]) => {
+      const h = g !== label ? `<div class="nav-group">${g}</div>` : "";
+      label = g;
+      return (
+        h +
+        `<a class="navitem" href="#${k}" ${page === k ? 'aria-current="page"' : ""}>${ic(i)}${l}</a>`
+      );
+    })
+    .join("");
+  $("#main").innerHTML =
+    `<div class="pageintro"><div class="eyebrow">ARX X5 &nbsp; / &nbsp; ${rooms[page][2]}</div><h1>${rooms[page][0]}</h1><span id="connection" role="status"></span></div><div id="alert"></div><div id="body"></div>`;
+  viewKey = "";
+  recTicket++;
+  auxPoll = 0;
+  paint();
+  loadExtras(true);
+}
+let mosaicTicket = 0;
+async function mosaic() {
+  const node = $("#mosaic"),
+    dialog = $("#details");
+  if (!node || !dialog.open || document.hidden) return;
+  const ticket = ++mosaicTicket;
+  await Promise.all(
+    [...node.querySelectorAll("[data-mosaic]")].map(async (img) => {
+      const cam = img.dataset.mosaic,
+        desc = img.nextElementSibling;
+      let obj;
+      try {
+        if (!physical?.online || !physical.cameras[cam]?.available)
+          throw Error();
+        const r = await fetch("/api/live/frame/" + cam + "/" + kind, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(4500),
+        });
+        if (!r.ok) throw Error();
+        obj = URL.createObjectURL(await r.blob());
+        const temp = new Image();
+        temp.src = obj;
+        await temp.decode();
+        if (
+          !node.isConnected ||
+          !dialog.open ||
+          ticket !== mosaicTicket ||
+          !physical?.cameras?.[cam]?.available
+        )
+          return;
+        if (img._url) URL.revokeObjectURL(img._url);
+        img._url = obj;
+        obj = null;
+        img.src = img._url;
+        img.hidden = false;
+        desc.hidden = true;
+      } catch {
+        img.hidden = true;
+        desc.hidden = false;
+        desc.textContent = "Frame unavailable";
+      } finally {
+        if (obj) URL.revokeObjectURL(obj);
+      }
+    }),
+  );
+  if (node.isConnected && dialog.open && ticket === mosaicTicket)
+    setTimeout(mosaic, 1250);
+}
+$("#details").addEventListener("close", () => {
+  mosaicTicket++;
+  $("#details")
+    .querySelectorAll("[data-mosaic]")
+    .forEach((img) => {
+      if (img._url) URL.revokeObjectURL(img._url);
+    });
+  $("#modal-body").replaceChildren();
+});
+function flags(s) {
+  if (!s?.online) return ["No verified physical data"];
+  const d = s.diagnosis || {},
+    a = [];
+  if (s.stop_latched) a.push("Software stop latched");
+  if (s.faulted || d.robot?.native_fault) a.push("Runtime or controller fault");
+  if (d.health?.recovery_requires_inspection) a.push("Inspection required");
+  if (d.health?.data_fault) a.push("Device read fault");
+  if (Object.values(d.robot?.can || {}).some((x) => x.up === false))
+    a.push("CAN link down");
+  if (s.stop_latched == null) a.push("Stop state unknown");
+  if (d.robot?.client_lost || d.robot?.stale)
+    a.push("Robot feedback unavailable");
+  for (const [k, r] of Object.entries(s.arms))
+    if (!r.available) a.push(title(k) + " arm unavailable");
+  for (const [k, r] of Object.entries(s.cameras))
+    if (!r.available) a.push(names[k] + " camera unavailable");
+  if (d.robot?.thermal_alerts?.length) a.push("Motor temperature warning");
+  return a;
+}
+function rail(s) {
+  if (!s?.online) return "";
+  return `<div class="rail">${[
+    ["Left arm", s.arms.left.available ? "Reporting" : "Unavailable"],
+    ["Right arm", s.arms.right.available ? "Reporting" : "Unavailable"],
+    [
+      "Cameras",
+      Object.values(s.cameras).filter((x) => x.available).length + " / 3",
+    ],
+    [
+      "Software stop",
+      s.stop_latched === false
+        ? "Clear"
+        : s.stop_latched
+          ? "Latched"
+          : "Unknown",
+    ],
+  ]
+    .map(([l, v]) => `<div><small>${l}</small><b>${E(v)}</b></div>`)
+    .join(
+      "",
+    )}<a href="#hardware">Inspect hardware ${ic("arrow-up-right")}</a></div>`;
+}
+function draftPanel() {
+  return `<div class="workform"><div class="kicker">Experiment preparation</div><h2>New experiment</h2><label>Task goal<textarea data-draft="goal" rows="2" placeholder="What should the robot do?">${E(draft.goal)}</textarea></label><label>Success criteria<textarea data-draft="criteria" rows="2" placeholder="What should the final scene look like?">${E(draft.criteria)}</textarea></label><div id="draft-preflight"></div><div class="formfoot">${action("review", "Review setup →")}<span id="draft-status">Browser draft only</span></div><a class="textlink" href="#library">Load a saved task</a></div>`;
+}
+function review() {
+  modal(
+    "Review experiment setup",
+    `<p>Start would return both arms and grippers to the saved target before recording the initial scene.</p>${row("Goal", draft.goal || "Missing")}${row("Success criteria", draft.criteria || "Missing")}${row("Fixed pose", physical?.experiment?.fixed_initial_pose?.id || "Not verified")}${row("Physical issues", flags(physical).join(" · ") || "None reported") + fold("Fixed initial pose and grippers", pre(physical?.experiment?.fixed_initial_pose || {})) + fold("Agent input", row("Model mode", aux.setup?.["experiment/settings"]?.mode) + row("Reference library", aux.setup?.["experiment/skills"]?.active || "None selected") + locked("experiment", "preview-input") + empty("Capturing a new observation for the exact agent prompt requires the authorized console."))}<div class="fields">${field("speed", "Execution speed factor", draft.speed, "number")}${field("reset", "Reset speed multiplier", draft.reset, "number")}</div><fieldset><legend>Record camera video</legend>${Object.entries(
+      names,
+    )
+      .map(
+        ([k, v]) =>
+          `<label><input type="checkbox" data-recordcam="${k}" ${draft.cameras?.includes(k) ? "checked" : ""}> ${v}</label>`,
+      )
+      .join(
+        "",
+      )}</fieldset>${locked("experiment", "start")}<p class="note">Start is locked. Changes stay in this browser.</p>`,
+  );
+}
+function runGate(e) {
+  const retry = e.initialization_retry_available
+    ? "retry-initial"
+    : e.model_retry_supported
+      ? "retry-model"
+      : e.review_retry_supported
+        ? "retry-review"
+        : "";
+  const waiting = [
+    "waiting_reset",
+    "waiting_operator",
+    "error",
+    "paused",
+    "interrupted",
+  ].includes(e.status);
+  return (
+    (retry
+      ? group(
+          "Pending retry",
+          row("Reason", e.model_failure?.category || e.reason) +
+            locked("experiment", retry),
+        )
+      : "") +
+    (waiting
+      ? group(
+          "Operator decision",
+          field("operator-note", "Scene or reset note") +
+            many(
+              "experiment",
+              "reset-continue reset-only confirm-reset unlock",
+            ),
+        )
+      : "") +
+    fold(
+      "Run controls",
+      many(
+        "experiment",
+        "review-preparation reset-only reset-continue retry-initial retry-model retry-review",
+      ) +
+        row(
+          "Review-phase preparation",
+          "Uses the recorded scene and frozen reset target",
+        ),
+    )
+  );
+}
+function timeline(e) {
+  if (!e) return empty("No experiment state available.");
+  return (
+    `<div class="kicker">Current experiment</div><h2>${E(e.goal || title(e.status))}</h2>${row("Status", title(e.status))}${row("Counted attempts", `${e.attempts ?? 0} / ${e.maximum_attempts ?? 8}`)}${row("Success criteria", e.criteria)}${e.reason ? row("Latest decision", e.reason) : ""}${e.model_progress ? row("Model stage", e.model_progress.phase || e.model_progress.status) : ""}<div class="actions">${action("versions", "Inspect versions ↓")}${locked("experiment", "pause")}${locked("experiment", "end")}</div>` +
+    (e.model_progress
+      ? fold(
+          "Model request progress",
+          row("Elapsed (s)", e.model_progress.elapsed_s) +
+            row("Timeout (s)", e.model_progress.timeout_s) +
+            row("Quiet (s)", e.model_progress.quiet_s) +
+            row("Stale telemetry", human(e.model_progress.telemetry_stale)),
+        )
+      : "") +
+    (e.active_replay ? fold("Active replay", pre(e.active_replay)) : "") +
+    runGate(e)
+  );
+}
+function active(e) {
+  return !!(
+    e?.session_id &&
+    ![
+      "idle",
+      "completed",
+      "ended",
+      "exhausted",
+      "terminated",
+      "stopped",
+    ].includes(e.status)
+  );
+}
+function desk(s) {
+  const e = s?.experiment,
+    run = active(e),
+    key = "desk" + run;
+  if (viewKey !== key) {
+    viewKey = key;
+    dropCam();
+    $("#body").innerHTML =
+      `<div id="rail"></div><div class="deskline">${camera()}<section class="taskarea" id="task">${run ? "" : draftPanel()}</section></div><section class="logarea"><div class="sectionhead"><div class="kicker">Run log</div><h2>Experiment record</h2></div><div id="log"></div></section>`;
+    camInfo();
+  }
+  slot("rail", rail(s));
+  if (!run)
+    slot(
+      "draft-preflight",
+      '<div class="prepstrip"><div><small>Starting pose</small><b>' +
+        E(
+          e?.fixed_initial_pose?.id
+            ? "Saved"
+            : s
+              ? "Not configured"
+              : "Unknown",
+        ) +
+        "</b></div><div><small>Model mode</small><b>" +
+        E(title(aux.setup?.["experiment/settings"]?.mode)) +
+        "</b></div><div><small>Reset speed</small><b>" +
+        E(draft.reset) +
+        " ×</b></div></div>",
+    );
+  if (run) slot("task", timeline(e));
+  drawLog(e);
+  camInfo();
+}
+function resetRecord() {
+  rec = null;
+  recTime = 0;
+  recTicket++;
+  rev = "";
+  version = "";
+  recordId = "";
+}
+async function loadRecord(id, force = false) {
+  if (!id || !physical?.online) return;
+  if (recordId !== id) {
+    resetRecord();
+    recordId = id;
+  }
+  if (!force && Date.now() - recTime < 3200) return;
+  recTime = Date.now();
+  const ticket = ++recTicket;
+  try {
+    const val = await read("record/" + encodeURIComponent(id));
+    if (ticket !== recTicket || recordId !== id) return;
+    rec = val;
+  } catch {
+    if (ticket !== recTicket) return;
+    rec = { error: true };
+  }
+  if (page === "desk") drawLog(physical?.experiment);
+  if (page === "history") archives(physical);
+}
+function media(r, x) {
+  const prefix = "/api/live/evidence/" + encodeURIComponent(r.session_id) + "/";
+  return Object.entries(x?.videos || {})
+    .map(([k, v]) =>
+      v?.written && typeof v.file === "string"
+        ? `<figure><figcaption>${E(title(k))} · ${E(v.frames ?? "—")} frames</figcaption><video controls preload="none" src="${prefix}video/${encodeURIComponent(v.file)}"></video></figure>`
+        : empty(title(k) + " recording unavailable"),
+    )
+    .join("");
+}
+function logBody(r) {
+  if (!r) return empty("Loading experiment evidence…");
+  if (r.error) return empty("Experiment evidence is unavailable.");
+  const vs = Array.isArray(r.versions) ? r.versions : [],
+    v = vs.find((x) => x.version === version) || vs.at(-1),
+    ps = v?.programs?.length ? v.programs : v ? [v] : [],
+    p = ps.find((x) => x.program_id === rev) || ps.at(-1),
+    base = "/api/live/evidence/" + encodeURIComponent(r.session_id) + "/";
+  let content = "";
+  if (tab === "versions" && v) {
+    content =
+      seg(
+        "version",
+        vs.map((x) => [x.version, x.version]),
+        v.version,
+      ) +
+      `<div class="revision"><div>${row("Version outcome", title(v.outcome || v.status))}${row("Counted attempt", human(v.counted))}</div><label>Program revision <select id="revision">${ps.map((x, i) => `<option value="${E(x.program_id || "")}" ${x === p ? "selected" : ""}>${E(x.program_id || "Original program")} · ${E(title(x.status ?? v.status))}</option>`).join("")}</select></label></div>` +
+      fold("Program source", pre(p?.source || "Source not recorded yet.")) +
+      fold(
+        "PRE-A · analysis and PRE-B · prediction",
+        pre(p?.player_pre || { analysis: p?.pre_a, prediction: p?.pre_b }),
+      ) +
+      fold(
+        "Execution feedback and measured motion",
+        pre({ feedback: p?.feedback, motion: p?.motion }) +
+          `<button class="action" data-full-version="${E(v.version)}" data-full-revision="${E(p?.program_id || "")}">Read full execution receipt</button>`,
+      ) +
+      fold(
+        "POST · review",
+        pre(p?.player_post || p?.post || v?.post || "Awaiting review"),
+      ) +
+      fold(
+        "Observation references",
+        pre({ before: p?.before || v.before, after: p?.after || v.after }),
+      ) +
+      media(r, p) +
+      fold(
+        "Independent replay",
+        row("Version", v.version) +
+          row(
+            "Recorded revision",
+            ps.at(-1)?.program_id || "Original program",
+          ) +
+          '<label><input type="checkbox"> Record global camera</label>' +
+          many("experiment", "replay"),
+      );
+  } else if (tab === "versions")
+    content =
+      r.status === "generating"
+        ? '<div class="idlelog">' +
+          ic("activity") +
+          "<div><b>Generating " +
+          E("v" + String(r.attempts ?? 0).padStart(2, "0")) +
+          "</b><p>Source and execution feedback appear as the Runtime records them. The current request is available under Agent input.</p></div></div>"
+        : empty("No program versions recorded yet.");
+  if (tab === "inputs")
+    content = group(
+      "Archived agent input",
+      empty(
+        "Inspect the exact recorded request. Images in the model payload are represented by their archive references.",
+      ) + action("requests", "Browse recorded requests"),
+    );
+  if (tab === "events")
+    content =
+      group("Stage history", events(r.events)) +
+      fold("Pipeline steps", pre(r.steps || [])) +
+      group("Human interventions", events(r.interventions)) +
+      fold(
+        "Model progress and failures",
+        pre(r.model_failures || r.model_failure || r.model_progress || {}),
+      ) +
+      fold("Independent replays", pre(r.replays || [])) +
+      (r.replays || []).map((x) => media(r, x)).join("");
+  if (tab === "initial")
+    content =
+      (r.initial
+        ? row("Initial observation", r.initial.observation_id) +
+          row("Captured", fmt(r.initial.time)) +
+          (r.initial.images?.length
+            ? `<div class="thumbs">${(r.initial.images || []).map((x) => `<figure><img loading="lazy" alt="${E(title(x.camera))} initial frame" src="${base}image/${encodeURIComponent(x.file)}"><figcaption>${E(title(x.camera))}</figcaption></figure>`).join("")}</div>`
+            : "<p>No initial frames registered.</p>") +
+          fold("Initial observation and device binding", pre(r.initial))
+        : empty("Initial observation not recorded.")) +
+      fold("Frozen reset target", pre(r.reset_target || {}));
+  if (tab === "result")
+    content =
+      row("Model outcome", title(r.outcome)) +
+      row(
+        "Independent physical success",
+        r.physical_task_success === true ? "Verified" : "Not verified",
+      ) +
+      row("Operator summary", r.operator_summary || "No summary saved") +
+      fold(
+        "Agent context and reference material",
+        pre({
+          task: r.task_metadata,
+          model: r.model,
+          references: r.reference_material,
+          goal: r.goal,
+          criteria: r.criteria,
+        }),
+      ) +
+      `<div class="actions"><a class="action" download href="${base}export">${ic("download")} Export evidence ZIP</a>${locked("archive", "summary")}</div>`;
+  return (
+    seg(
+      "tab",
+      [
+        ["versions", "Versions & code"],
+        ["events", "Timeline"],
+        ["initial", "Initial scene"],
+        ["inputs", "Agent input"],
+        ["result", "Outcome & export"],
+      ],
+      tab,
+    ) + content
+  );
+}
+function events(arr) {
+  return !Array.isArray(arr) || !arr.length
+    ? empty("No entries recorded.")
+    : `<ol class="events">${arr
+        .slice()
+        .reverse()
+        .map(
+          (x) =>
+            `<li><b>${E(title(x.node || x.stage || x.kind || x.event || x.status || "Event"))}</b><small>${E(fmt(x.time ?? x.time_s))}</small>${fold("Details", pre(x))}</li>`,
+        )
+        .join("")}</ol>`;
+}
+function drawLog(e) {
+  if (!$("#log")) return;
+  if (!physical?.online || !e?.session_id) {
+    slot(
+      "log",
+      `<div class="idlelog">${ic("list-video")}<div><b>${physical?.online ? "No current run" : "No verified run data"}</b><p>${physical?.online ? "Versions, revisions and execution feedback appear here during an experiment." : "Reconnect the physical Runtime to see its record."}</p></div><a href="#history">Run history →</a></div>`,
+    );
+    return;
+  }
+  slot("log", logBody(recordId === e.session_id ? rec : null));
+}
+function modal(name, html) {
+  const d = $("#details");
+  $("#modal-body").innerHTML =
+    `<div class="kicker">ARX Studio</div><h2 id="detail-heading">${E(name)}</h2>${html}`;
+  if (!d.open) d.showModal();
+}
+function stateBody(k, html) {
+  if (viewKey === k) return;
+  viewKey = k;
+  $("#body").innerHTML = html;
+}
+function mainPage() {
+  return {
+    desk,
+    hardware,
+    safety,
+    calibration,
+    history: archives,
+    library,
+    tools,
+  }[page];
+}
+function paint() {
+  const s = physical?.online ? physical : null;
+  const b = $("#connection");
+  if (!b) return;
+  b.textContent = s
+    ? "Physical Runtime connected"
+    : physical === null
+      ? "Connecting to physical Runtime…"
+      : "Physical Runtime unavailable";
+  b.className = s ? "online" : "offline";
+  let f = flags(s);
+  slot(
+    "alert",
+    s && f.length && page !== "safety"
+      ? `<div role="alert"><a href="#safety" class="warning">${ic("triangle-alert")} ${E(f.join(" · "))} <b>View recovery →</b></a></div>`
+      : "",
+  );
+  mainPage()(s);
+}
+async function loadExtras(force = false) {
+  if (!physical?.online || document.hidden) return;
+  const key = {
+    desk: "setup",
+    history: null,
+    hardware: null,
+    calibration: null,
+    library: "setup",
+    safety: "recovery",
+    tools: "diagnostics",
+  }[page];
+  const sid = physical.session;
+  if (
+    key &&
+    (force ||
+      Date.now() - auxPoll >
+        { setup: 20000, recovery: 3500, diagnostics: 5500 }[key])
+  ) {
+    auxPoll = Date.now();
+    try {
+      const d = await read("workspace/" + key);
+      if (sid === physical?.session) aux[key] = d;
+    } catch {
+      delete aux[key];
+    }
+    paint();
+  }
+  const id =
+    page === "desk"
+      ? physical?.experiment?.session_id
+      : page === "history"
+        ? historyChosen
+        : null;
+  if (id) await loadRecord(id, force);
+}
+async function states() {
+  if (document.hidden) return;
+  const n = ++stateJob;
+  let s;
+  try {
+    s = await read("state");
+  } catch {
+    s = { online: false };
+  }
+  if (n !== stateJob) return;
+  if (s.session !== physical?.session) {
+    dropCam();
+    resetRecord();
+    aux = {};
+    auxPoll = 0;
+    historyChosen = "";
+    capTurn = null;
+    $("#details")?.close();
+  }
+  physical = s;
+  paint();
+  loadExtras();
+}
+function deviceCard(k, r, d) {
+  const m = d?.arms?.[k]?.motors || {};
+  return group(
+    title(k) + " arm",
+    row("Feedback", r.available ? "Reporting" : "Unavailable") +
+      row("CAN interface", r.port) +
+      row("Last reported mode", r.mode) +
+      row("Health checked", fmt(r.measured_at)) +
+      row("Recorded pose time", fmt(r.pose_at)) +
+      row(
+        "Recorded joints (rad)",
+        r.positions_rad?.map((n) => n.toFixed(3)).join(" · "),
+      ) +
+      row("Recorded gripper", r.gripper) +
+      fold(
+        "Motor feedback",
+        table(
+          ["Motor", "Temperature °C", "Current A", "Torque Nm", "Fault code"],
+          Object.entries(m).map(([n, x]) => [
+            n,
+            x.temperature,
+            x.current_A == null ? "—" : Number(x.current_A).toFixed(2),
+            x.torque_Nm == null ? "—" : Number(x.torque_Nm).toFixed(2),
+            x.error,
+          ]),
+        ),
+      ),
+  );
+}
+function hardware(s) {
+  stateBody(
+    "hardware",
+    `<div id="devices"></div><div id="hardware-kit"></div>`,
+  );
+  slot(
+    "devices",
+    s
+      ? `<div class="columns2">${Object.entries(s.arms)
+          .map(([k, r]) => deviceCard(k, r, s.diagnosis))
+          .join("")}</div>` +
+          group(
+            "Camera connections",
+            table(
+              ["View", "Device serial", "Binding", "Feedback"],
+              Object.entries(s.cameras).map(([k, v]) => [
+                names[k],
+                v.serial,
+                v.binding_ok ? "Verified" : "Unverified",
+                v.available ? "Reporting" : "Unavailable",
+              ]),
+            ),
+          )
+      : empty("Device readings unavailable."),
+  );
+  slot(
+    "hardware-kit",
+    group(
+      "Station setup",
+      fold(
+        "Connection and maintenance",
+        many(
+          "hardware",
+          "connect bind-camera reload restart-owner disconnect support-stop",
+        ) +
+          many("access", "request release") +
+          many("hardware", "arm disarm resume recover"),
+      ) +
+        fold(
+          "Fixed pose and manual positioning",
+          many(
+            "hardware",
+            "save-pose return-pose guide hold open-gripper close-gripper move-pose move-joints",
+          ) + `<a href="#tools">Open motion workbench →</a>`,
+        ) +
+        fold(
+          "Gripper endpoint calibration",
+          choices("grip-side", "Gripper", ["Left", "Right"], "Left") +
+            choices("endpoint", "Endpoint", ["Open", "Closed"], "Open") +
+            field("gripper-delta", "Native target or jog (rad)", "", "number") +
+            many(
+              "hardware",
+              "calibrate-gripper cal-read cal-jog cal-endpoint cal-discard",
+            ) +
+            pre(s?.station?.gripper_closed_validation || {}),
+        ) +
+        fold(
+          "Recorded TCP, joint velocities and grippers",
+          pre(s?.pose_details || {}),
+        ) +
+        fold(
+          "Camera binding and payload maintenance",
+          choices(
+            "binding-role",
+            "Camera role",
+            Object.values(names),
+            "Global",
+          ) +
+            field("serial", "Source serial") +
+            many("hardware", "bind-camera restart-owner") +
+            pre(s?.station?.hardware_lifecycle || {}),
+        ),
+    ),
+  );
+}
+function safety(s) {
+  stateBody(
+    "safety",
+    `<div id="safety-live"></div><div id="safety-actions"></div>`,
+  );
+  const d = s?.diagnosis || {},
+    h = d.health || {},
+    pack = aux.recovery || {},
+    stop = pack["emergency-stop"] || d.stop || {},
+    f = flags(s);
+  slot(
+    "safety-live",
+    `<div class="safetyline"><div class="kicker">Stop channel</div><h2>${!s || s.stop_latched == null ? "Stop state unknown" : s.stop_latched ? "Software stop latched" : "Software stop clear"}</h2><p>Use the physical E-stop for an emergency. Software stop depends on the workstation, CAN and the controllers.</p>${locked("safety", "software-stop", "Stop and hold both arms")} <a class="textlink" href="http://127.0.0.1:8772/panel" target="_blank" rel="noopener noreferrer">Open authorized console ↗</a></div>` +
+      group(
+        "Faults & recovery",
+        f.length
+          ? `<ul class="issues">${f.map((x) => `<li>${E(x)}</li>`).join("")}</ul>`
+          : empty("No current device faults reported."),
+      ) +
+      row(
+        "Active operation",
+        h.active_operation?.kind ||
+          h.active_operation?.name ||
+          (s ? "None reported" : "Unknown"),
+      ) +
+      row("Inspection required", human(h.recovery_requires_inspection)) +
+      row("Experiment dispatch paused", human(s?.paused)) +
+      row("Runtime motion enabled", human(s?.motion_enabled)) +
+      ((d.robot?.thermal_alerts || []).length
+        ? table(
+            ["Arm", "Motor", "Temperature °C", "Level"],
+            d.robot.thermal_alerts.map((v) => [
+              v.arm,
+              v.motor,
+              v.temperature,
+              v.level,
+            ]),
+          )
+        : "") +
+      row(
+        "Recovery coordinator",
+        pack.recovery
+          ? title(pack.recovery.status || pack.recovery.phase || "Reporting")
+          : "Unavailable",
+      ) +
+      `<div class="columns2">${["left", "right"].map((k) => group(title(k) + " arm", row("Reported state", d.arms?.[k]?.state) + row("Hold verified", human(d.arms?.[k]?.holding_verified)) + row("Native fault", d.arms?.[k]?.fault || (s ? "None reported" : "Unknown")))).join("")}</div>` +
+      fold("Stop receipt and manual override status", pre(stop)) +
+      fold(
+        "Affected devices, operations and recovery receipts",
+        pre({ health: h, controller: d.robot, recovery: pack.recovery }),
+      ),
+  );
+  slot(
+    "safety-actions",
+    group(
+      "Operator recovery",
+      `<p>Recovery leaves the experiment paused. Inspect an interrupted action before choosing the next operation.</p>` +
+        fold(
+          "Inspect and recover devices",
+          many("safety", "cancel-operation prepare-recovery recover-devices") +
+            `<div class="checklist"><label><input type="checkbox" disabled> Both arms are physically supported</label><label><input type="checkbox" disabled> Interrupted motion and the workcell have been inspected</label></div>`,
+        ) +
+        fold(
+          "Manual takeover while stopped",
+          choices("takeover-side", "Arm", ["Left", "Right"], "Left") +
+            field("hold-delay", "Guide countdown (s)", "", "number") +
+            many("safety", "manual-guide manual-hold manual-open"),
+        ) +
+        fold(
+          "Release the stop and restore controls",
+          many("safety", "release-stop enable-controls") +
+            empty("Releasing the latch does not resume the experiment."),
+        ),
+    ),
+  );
+}
+function calibration(s) {
+  const info = s?.cal_details || {},
+    b = s?.calibration?.batch,
+    report = info.report;
+  stateBody(
+    "calibration",
+    `<div id="cal-state"></div><section class="group"><h2>Calibration workspace</h2>${seg(
+      "calpane",
+      [
+        ["status", "Samples & results"],
+        ["board", "Board & capture"],
+        ["view", "Camera view"],
+      ],
+      calPane,
+    )}<div id="cal-tool"></div></section>`,
+  );
+  slot(
+    "cal-state",
+    group(
+      "Active calibration",
+      row(
+        "Camera extrinsics",
+        s?.calibration?.loaded === true
+          ? "Loaded"
+          : s?.calibration?.loaded === false
+            ? "Not loaded"
+            : "Unknown",
+      ) +
+        row("Calibration ID", s?.calibration?.session) +
+        row("Capture batch", b?.id || (s && b ? "No open batch" : "Unknown")),
+    ),
+  );
+  if (calPane === "view") {
+    slot("cal-tool", camera());
+    camInfo();
+    return;
+  }
+  if (calPane === "board") {
+    const bd = info.board || {};
+    slot(
+      "cal-tool",
+      `<div class="columns2"><div><h3>ChArUco board</h3><div class="fields">${field("cols", "Columns", bd.cols ?? 14, "number")}${field("rows", "Rows", bd.rows ?? 9, "number")}${field("sq", "Square (mm)", bd.square_mm ?? 20, "number")}${field("marker", "Marker (mm)", bd.marker_mm ?? 15, "number")}${choices("dict", "Dictionary", info.dictionaries?.length ? info.dictionaries : ["DICT_5X5_100"], bd.dictionary || "DICT_5X5_100")}</div><label><input type="checkbox"${bd.legacy ? " checked" : ""}> Legacy layout</label>${many("calibration", "new-batch")}</div><div><h3>Teach & capture</h3>${choices("side", "Capture side", ["Left", "Right"], "Left")}<div class="fields">${field("window", "Quiet window (s)", 0.5, "number")}${field("jrange", "Joint range (rad)", 0.02, "number")}</div>${many("calibration", "prepare capture auto-capture cancel-capture park recheck-hold")}</div></div>`,
+    );
+    return;
+  }
+  slot(
+    "cal-tool",
+    `<div class="columns2"><div>${row("Left arm samples", (info.samples || []).filter((x) => x.side === "left").length)}${row("Right arm samples", (info.samples || []).filter((x) => x.side === "right").length)}${fold("Sample list and teach status", pre({ samples: info.samples, teach: info.teach }))}</div><div>${row("Validation report", report ? "Available" : s ? "No report recorded" : "Unknown")}${fold("Validation tolerances for this review", `<div class="fields">${field("px", "Max reprojection (px)", limits.px, "number")}${field("mm", "Max translation (mm)", limits.mm, "number")}${field("deg", "Max rotation (°)", limits.deg, "number")}</div><p class="note">Local review only. These limits do not change the Runtime.</p>${action("limits", "Compare with report")}`)}</div></div>${
+      report
+        ? group(
+            "Held-out errors",
+            table(
+              ["View", "Worst detection px", "Max mm", "Max °"],
+              Object.entries(report.errors || {}).map(([k, v]) => [
+                title(k),
+                v.worst_detection_px,
+                v.max_mm,
+                v.max_deg,
+              ]),
+            ) +
+              fold(
+                "Cross-view residuals and transforms",
+                pre({
+                  cross_view: report.cross_view,
+                  transforms: report.transforms,
+                }),
+              ) +
+              action("report", "Download report JSON"),
+          )
+        : ""
+    }${many("calibration", "solve activate restore")}`,
+  );
+}
+let calPane = "status",
+  limits = cached("limits", { px: "", mm: "", deg: "" }),
+  filter = "",
+  selected = new Set();
+function archives(s) {
+  stateBody(
+    "history",
+    `<div class="toolbar"><label>Find runs<input id="search" type="search" placeholder="Goal, status, ID or tag" value="${E(filter)}"></label>${action("select-runs", "Select visible")}<button class="action" data-action="archive-tools">Manage selection</button></div><section class="group"><h2>Physical runs</h2><div id="records"></div></section><section id="historic"></section>`,
+  );
+  const rows = (s?.records || []).filter((x) =>
+    [x.goal, x.status, x.session_id, ...(x.tags || [])]
+      .join(" ")
+      .toLowerCase()
+      .includes(filter.toLowerCase()),
+  );
+  slot(
+    "records",
+    !s || s.records == null
+      ? empty("Run history unavailable.")
+      : !rows.length
+        ? empty(
+            filter
+              ? "No matching runs."
+              : "No physical experiments have been recorded.",
+          )
+        : `<div class="runs">${rows.map((x) => `<div class="runrow"><input type="checkbox" aria-label="Select ${E(x.session_id)}" data-pick="${E(x.session_id)}" ${selected.has(x.session_id) ? "checked" : ""}><button data-run="${E(x.session_id)}" aria-pressed="${historyChosen === x.session_id}"><b>${E(x.goal || x.session_id)}</b><small>${E(fmt(x.updated_s))} · ${E((x.tags || []).join(", "))}</small></button><span>${E(title(x.status))}</span><span>${x.attempts ?? 0} tries</span></div>`).join("")}</div>`,
+  );
+  slot(
+    "historic",
+    s && historyChosen
+      ? group(
+          "Selected run",
+          logBody(recordId === historyChosen ? rec : null) +
+            action("reuse", "Use task in a new draft"),
+        )
+      : "",
+  );
+}
+function library(s) {
+  stateBody("library", `<div id="libnav"></div><div id="lib"></div>`);
+  slot(
+    "libnav",
+    seg(
+      "libtab",
+      [
+        ["tasks", "Task presets"],
+        ["models", "Model profiles"],
+        ["refs", "Reference material"],
+      ],
+      setupTab,
+    ),
+  );
+  const data = aux.setup || {},
+    d = data["experiment/settings"],
+    p = data["experiment/presets"]?.presets,
+    sk = data["experiment/skills"];
+  let html;
+  if (setupTab === "tasks") {
+    html =
+      group(
+        "Saved tasks",
+        p?.length
+          ? p
+              .map(
+                (v, i) =>
+                  `<div class="preset"><div><h3>${E(v.name)}</h3><p>${E(v.goal)}</p><small>${E(v.criteria)}</small></div><button class="action" data-preset="${i}">Use in draft</button></div>`,
+              )
+              .join("")
+          : empty(p ? "No saved task presets." : "Presets unavailable."),
+      ) +
+      group(
+        "Preset management",
+        field("preset-name", "Preset name") +
+          many("library", "save-preset delete-preset"),
+      );
+  }
+  if (setupTab === "models")
+    html =
+      group(
+        "Model profiles",
+        d
+          ? row("Selected mode", d.mode) +
+              row("Active profile", d.profile_id) +
+              row("Reasoning level", d.reasoning) +
+              table(
+                ["Profile", "Provider", "Model", "Connection"],
+                Object.entries(d.profiles || {}).map(([k, v]) => [
+                  v.name || k,
+                  v.provider,
+                  v.model || "Default",
+                  v.connection_mode,
+                ]),
+              )
+          : empty("Model settings unavailable."),
+      ) +
+      fold(
+        "Profile editor",
+        `<div class="fields">${field("profile", "Profile name") + field("endpoint", "API endpoint (no credentials)") + field("keyname", "Server key environment variable")}${choices("mode", "Mode", ["Codex", "API"], "Codex")}${field("model", "Model ID")}${choices("effort", "Reasoning", ["Low", "Medium", "High"], "Medium")}${choices("network", "Connection", ["Direct", "Proxy"], "Direct")}</div><p>Credentials stay in the authorized server environment.</p>${many("library", "test-api profile delete-profile")}`,
+      );
+  if (setupTab === "refs")
+    html =
+      group(
+        "Reference libraries",
+        sk
+          ? row("Selected library", sk.active || "None") +
+              table(
+                ["Library", "Files", "Size (bytes)"],
+                (sk.libraries || []).map((v) => [
+                  v.name,
+                  v.file_count,
+                  v.bytes,
+                ]),
+              ) +
+              fold("Files in selected library", pre(sk.files || []))
+          : empty("Library list unavailable."),
+      ) +
+      group(
+        "Import and selection",
+        `<label>Review local Markdown or ZIP filenames<input type="file" id="refs" multiple accept=".md,.zip"></label><p id="file-list" class="note">Selected files stay local.</p>${many("library", "import-skills select-skills remove-skills")}`,
+      );
+  slot("lib", html);
+}
+function artifactLinks(ev) {
+  return ev?.files?.length
+    ? ev.files
+        .map(
+          (f) =>
+            '<p><a class="textlink" download href="/api/live/artifact/' +
+            E(f.id) +
+            '">' +
+            E(f.name) +
+            " ↓</a></p>",
+        )
+        .join("")
+    : empty("No registered artifacts available.");
+}
+let frozenRole = "global",
+  frozenKind = "rgb",
+  picked = [];
+function frozen(s) {
+  const oid = s?.observation_id;
+  return group(
+    "Last recorded frame",
+    !oid
+      ? empty(
+          "No registered observation. Capturing a new one requires control access.",
+        )
+      : seg("frole", Object.entries(names), frozenRole) +
+          seg(
+            "fkind",
+            [
+              ["rgb", "Color"],
+              ["depth", "Depth"],
+            ],
+            frozenKind,
+          ) +
+          '<div class="frozen"><img id="frozen" alt="Recorded ' +
+          E(title(frozenRole)) +
+          ' observation" src="/api/live/observation/' +
+          encodeURIComponent(oid) +
+          "/" +
+          frozenRole +
+          "/" +
+          frozenKind +
+          '"></div><p id="picked" class="note">Select one pixel or two opposite corners. Measurements use a frozen observation.</p>',
+  );
+}
+function tools(s) {
+  stateBody("tools", `<div id="toolnav"></div><div id="toolcontent"></div>`);
+  const pack = aux.diagnostics || {},
+    op = pack.operator,
+    cap = pack["cap/state"],
+    ev = pack.evidence,
+    d = s?.diagnosis;
+  const tabs = [
+    ["motion", "Motion"],
+    ["perception", "Perception"],
+    ["api", "Public API"],
+    ["agent", "CaP session"],
+    ["evidence", "Evidence"],
+  ];
+  slot("toolnav", seg("tooltab", tabs, toolTab));
+  let html;
+  if (toolTab === "motion")
+    html =
+      group(
+        "Pose & trajectory",
+        `<div class="fields">${choices("arm", "Arm", ["Left", "Right"], "Left")}${choices("frame", "Target frame", ["Base", "Relative offset"], "Base")}${["X (m)", "Y (m)", "Z (m)", "Qw", "Qx", "Qy", "Qz"].map((v, i) => field("pose" + i, v, "", "number")).join("")}</div>${many("tools", "offset ik plan execute")}`,
+      ) +
+      fold(
+        "Single joint and gripper settings",
+        `<div class="fields">${choices("joint", "Joint", ["1", "2", "3", "4", "5", "6"], "1")}${field("jointpos", "Target (rad)", "", "number")}${field("width", "Gripper width (m)", "", "number")}</div>${many("hardware", "move-joints open-gripper close-gripper")}${many("tools", "gripper")}`,
+      ) +
+      fold(
+        "Endpoint deviation and owner feedback",
+        pre({
+          execution: d?.last_execution,
+          manual: pack["manual-positioning/status"],
+        }),
+      );
+  if (toolTab === "perception")
+    html =
+      group(
+        "Frozen RGB-D observation",
+        `<div class="fields">${choices("camera", "View", Object.values(names), "Global")}${field("query", "Object description")}${field("pixel", "Pixel or rectangular region")}${field("candidates", "Grasp candidate count", "", "number")}</div>${many("tools", "observe measure segment localize project geometry grasps select-grasp")}`,
+      ) +
+      frozen(s) +
+      fold(
+        "Saved result references and overlays",
+        pre(op?.references || []) + artifactLinks(ev),
+      );
+  if (toolTab === "api")
+    html = group(
+      "Public API workbench",
+      op
+        ? `<div class="fields">${choices(
+            "method",
+            "Operation",
+            (op.tools || []).map((x) => x.name),
+          )}<label>Arguments (JSON)<textarea id="arguments" rows="2">{}</textarea></label></div>${action("check-json", "Check arguments")}${many("tools", "call")}` +
+            fold(
+              "Capability catalogue",
+              table(
+                ["Tool", "Signature", "Supported", "Motion"],
+                (op.tools || []).map((x) => [
+                  x.name,
+                  x.signature,
+                  human(x.supported),
+                  human(x.motion),
+                ]),
+              ),
+            ) +
+            fold(
+              "Result references and units",
+              pre({ references: op.references, units: op.units }),
+            )
+        : empty("Operator catalogue unavailable."),
+    );
+  if (toolTab === "agent")
+    html =
+      group(
+        "Autonomous task",
+        row("Session status", title(cap?.status)) +
+          `<div class="fields">${choices("task", "Task", ["Probe", "Pick and place", "Joint"], "Probe")}${field("message", "Operator message")}${field("distance", "Probe distance (m)", "", "number")}</div>${many("tools", "cap-model cap-start cap-continue cap-pause cap-prepare")}`,
+      ) +
+      group(
+        "Task conversation",
+        (cap?.conversation || [])
+          .map(
+            (v, i) =>
+              `<button class="action" data-turn="${E(v.turn ?? i)}">Turn ${E(v.turn ?? i)}</button>`,
+          )
+          .join("") +
+          fold("Conversation and feedback", pre(cap || {})) +
+          (capTurn ? pre(capTurn) : ""),
+      );
+  if (toolTab === "evidence")
+    html = group(
+      "Calls, receipts & evidence",
+      fold("Runtime jobs", pre(d?.jobs || {})) +
+        fold("Runtime events", events(ev?.events)) +
+        fold("Artifact index", artifactLinks(ev)) +
+        fold("Last execution", pre(d?.last_execution || {})) +
+        many("tools", "end-session"),
+    );
+  slot("toolcontent", html);
+}
+async function modalAction(k) {
+  if (k === "requests" && recordId) {
+    const rid = recordId;
+    modal("Recorded requests", empty("Loading request index…"));
+    try {
+      const x = await read("requests/" + encodeURIComponent(rid));
+      if (!$("#details").open || recordId !== rid) return;
+      modal(
+        "Recorded requests",
+        x.requests.length
+          ? x.requests
+              .map(
+                (id) =>
+                  '<button class="action" data-request="' +
+                  E(id) +
+                  '">' +
+                  E(id) +
+                  "</button>",
+              )
+              .join(" ")
+          : empty("No archived model requests."),
+      );
+    } catch {
+      if ($("#details").open)
+        modal("Recorded requests", empty("Request index unavailable."));
+    }
+    return;
+  }
+
+  if (k === "mosaic") {
+    modal(
+      "All camera views",
+      '<div id="mosaic">' +
+        Object.entries(names)
+          .map(
+            ([k, n]) =>
+              "<figure><figcaption>" +
+              E(n) +
+              '</figcaption><img data-mosaic="' +
+              k +
+              '" alt="' +
+              E(n) +
+              ' camera" hidden><small>Waiting for feedback</small></figure>',
+          )
+          .join("") +
+        "</div>",
+    );
+    mosaic();
+    return;
+  }
+  if (k === "expand" && $("#frame")) {
+    const el = $(".camera");
+    if (document.fullscreenElement) document.exitFullscreen();
+    else el.requestFullscreen?.().catch(() => {});
+    return;
+  }
+  if (k === "review") return review();
+  if (k === "versions") {
+    tab = "versions";
+    paint();
+    $("#log")?.scrollIntoView({ block: "start" });
+    return;
+  }
+  if (k === "reuse" && rec?.goal) {
+    draft.goal = rec.goal;
+    draft.criteria = rec.criteria || "";
+    save("draft", draft);
+    location.hash = "desk";
+  }
+  if (k === "select-runs") {
+    const boxes = [...document.querySelectorAll("[data-pick]")],
+      all = boxes.length && boxes.every((x) => x.checked);
+    boxes.forEach((x) =>
+      all ? selected.delete(x.dataset.pick) : selected.add(x.dataset.pick),
+    );
+    paint();
+  }
+  if (k === "archive-tools")
+    modal(
+      "Manage selected runs",
+      row("Selected runs", selected.size) +
+        field("tags", "Tags") +
+        many("archive", "tag delete") +
+        empty("Archive changes are locked on this port."),
+    );
+  if (k === "report" && physical?.cal_details?.report) {
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(physical.cal_details.report, null, 2)], {
+        type: "application/json",
+      }),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "arx-calibration-report.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  if (k === "limits") {
+    const lm = Object.fromEntries(
+      ["mm", "deg", "px"].map((k) => [
+        k,
+        document.querySelector(`[data-field="${k}"]`)?.value || "",
+      ]),
+    );
+    limits = lm;
+    save("limits", lm);
+    const rp = physical?.cal_details?.report;
+    const result = [];
+    for (const [g, o] of Object.entries({
+      views: rp?.errors,
+      cross: rp?.cross_view,
+    }))
+      for (const [n, vals] of Object.entries(o || {}))
+        for (const [k, t] of Object.entries({
+          px: "worst_detection_px",
+          mm: "max_mm",
+          deg: "max_deg",
+        })) {
+          if (!(t in vals)) continue;
+          const v = vals[t],
+            lim = Number(lm[k]);
+          result.push([
+            g + " / " + n,
+            t,
+            v,
+            lm[k] || "Unset",
+            Number.isFinite(v) && lim > 0
+              ? v <= lim
+                ? "Within"
+                : "Outside"
+              : "Not evaluated",
+          ]);
+        }
+    modal(
+      "Tolerance comparison",
+      result.length
+        ? table(["View", "Metric", "Value", "Limit", "Result"], result)
+        : empty("No validation measurements to compare."),
+    );
+  }
+  if (k === "check-json") {
+    try {
+      const x = JSON.parse($("#arguments").value);
+      if (!x || Array.isArray(x) || typeof x !== "object") throw Error();
+      modal(
+        "Argument check",
+        empty("Valid JSON object. No API call was sent.") + pre(x),
+      );
+    } catch {
+      modal("Argument check", empty("Enter a valid JSON object."));
+    }
+  }
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (!b || b.disabled) return;
+  const x = b.dataset;
+  if (x.cmd === "menu") $("#shell").classList.toggle("show-menu");
+  if (x.close !== undefined) $("#details").close();
+  if (x.action) modalAction(x.action);
+  if (x.role) {
+    role = x.role;
+    dropCam();
+    camInfo();
+    frames();
+  }
+  if (x.tab) {
+    tab = x.tab;
+    paint();
+  }
+  if (x.version) {
+    version = x.version;
+    rev = "";
+    paint();
+  }
+  if (x.calpane) {
+    dropCam();
+    calPane = x.calpane;
+    viewKey = "";
+    paint();
+    frames();
+  }
+  if (x.libtab) {
+    setupTab = x.libtab;
+    paint();
+  }
+  if (x.tooltab) {
+    toolTab = x.tooltab;
+    paint();
+  }
+  if (x.frole || x.fkind) {
+    if (x.frole) frozenRole = x.frole;
+    if (x.fkind) frozenKind = x.fkind;
+    picked = [];
+    paint();
+  }
+  if (x.preset !== undefined) {
+    const p = aux.setup?.["experiment/presets"]?.presets?.[Number(x.preset)];
+    if (p) {
+      draft = {
+        ...draft,
+        goal: p.goal || "",
+        criteria: p.criteria || "",
+        speed: String(p.speed ?? draft.speed),
+        reset: String(p.reset_speed_multiplier ?? draft.reset),
+        cameras: p.record_cameras || [],
+      };
+      save("draft", draft);
+      location.hash = "desk";
+    }
+  }
+  if (x.run) {
+    historyChosen = x.run;
+    tab = "versions";
+    await loadRecord(x.run, true);
+    paint();
+    $("#historic")?.scrollIntoView({ block: "start" });
+  }
+  if (x.fullVersion) {
+    const rid = recordId;
+    modal("Execution receipt", empty("Reading full recorded feedback…"));
+    try {
+      const full = await read("record-full/" + encodeURIComponent(rid)),
+        v = full.versions?.find((y) => y.version === x.fullVersion),
+        p = x.fullRevision
+          ? v?.programs?.find((y) => y.program_id === x.fullRevision)
+          : v;
+      if ($("#details").open && rid === recordId)
+        modal(
+          "Execution receipt",
+          row("Version", x.fullVersion) +
+            row("Revision", x.fullRevision || "Original program") +
+            pre(p?.feedback || "No receipt recorded yet."),
+        );
+    } catch {
+      if ($("#details").open)
+        modal("Execution receipt", empty("Full receipt unavailable."));
+    }
+  }
+  if (x.request) {
+    const rid = recordId;
+    try {
+      const d = await read(
+        "requests/" +
+          encodeURIComponent(rid) +
+          "/" +
+          encodeURIComponent(x.request),
+      );
+      if ($("#details").open && rid === recordId)
+        modal(
+          "Recorded agent input",
+          row("Phase", d.phase) +
+            row("Status", d.status) +
+            row("Captured", fmt(d.started_s)) +
+            pre(d.messages),
+        );
+    } catch {
+      if ($("#details").open)
+        modal("Recorded agent input", empty("Request unavailable."));
+    }
+  }
+  if (x.turn !== undefined) {
+    const id = aux.diagnostics?.["cap/state"]?.id;
+    try {
+      capTurn = await read(
+        "turn/" + encodeURIComponent(id) + "/" + encodeURIComponent(x.turn),
+      );
+    } catch {
+      capTurn = "Turn evidence unavailable.";
+    }
+    paint();
   }
 });
+document.addEventListener("click", (e) => {
+  const im = e.target;
+  if (im.id !== "frozen" || !im.naturalWidth) return;
+  const r = im.getBoundingClientRect(),
+    x = Math.max(
+      0,
+      Math.min(
+        im.naturalWidth - 1,
+        Math.floor(((e.clientX - r.left) * im.naturalWidth) / r.width),
+      ),
+    ),
+    y = Math.max(
+      0,
+      Math.min(
+        im.naturalHeight - 1,
+        Math.floor(((e.clientY - r.top) * im.naturalHeight) / r.height),
+      ),
+    );
+  if (picked.length >= 2) picked = [];
+  picked.push([x, y]);
+  $("#picked").textContent =
+    "Recorded pixel coordinates · " +
+    picked.map((p) => p.join(", ")).join(" → ");
+  const input = document.querySelector('[data-field="pixel"]');
+  if (input) input.value = picked.map((p) => p.join(",")).join(" / ");
+});
+document.addEventListener(
+  "error",
+  (e) => {
+    if (e.target?.id === "frozen" && $("#picked")) {
+      $("#picked").textContent = "Recorded frame unavailable.";
+      e.target.hidden = true;
+    }
+  },
+  true,
+);
+document.addEventListener("change", (e) => {
+  const a = e.target;
+  if (a.id === "kind") {
+    kind = a.value;
+    dropCam();
+    camInfo();
+    frames();
+  }
+  if (a.id === "revision") {
+    rev = a.value;
+    paint();
+  }
+  if (a.dataset.recordcam) {
+    draft.cameras = [
+      ...document.querySelectorAll("[data-recordcam]:checked"),
+    ].map((x) => x.dataset.recordcam);
+    save("draft", draft);
+  }
+  if (a.dataset.pick) {
+    a.checked ? selected.add(a.dataset.pick) : selected.delete(a.dataset.pick);
+  }
+  if (a.id === "refs")
+    $("#file-list").textContent =
+      [...a.files].map((f) => f.name).join(" · ") || "No files selected.";
+});
+document.addEventListener("input", (e) => {
+  const a = e.target;
+  if (a.dataset.field) a.dataset.changed = "1";
+  if (a.dataset.draft) {
+    draft[a.dataset.draft] = a.value;
+    $("#draft-status").textContent = save("draft", draft)
+      ? "Saved in this browser"
+      : "Draft in this tab only";
+  }
+  if (["speed", "reset"].includes(a.dataset.field)) {
+    draft[a.dataset.field] = a.value;
+    save("draft", draft);
+  }
+  if (a.id === "search") {
+    filter = a.value;
+    archives(physical);
+  }
+});
+window.addEventListener("hashchange", navigate);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     stateJob++;
-    clearImage();
+    recTicket++;
+    dropCam();
     physical = null;
+    aux = {};
+    rec = null;
+    $("#details").close();
     paint();
-  } else refreshState().then(refreshFrame);
+  } else states();
 });
-window.addEventListener("hashchange", navigate);
 navigate();
-fetch("/api/live/permissions")
-  .then((r) => r.json())
-  .then((p) => {
-    manifest = p.commands || [];
-    $("#commands").innerHTML = controlPanel();
+read("permissions")
+  .then((m) => {
+    manifest = m.commands || [];
+    paint();
   })
   .catch(() => {});
-async function states() {
-  await refreshState();
-  setTimeout(states, 1400);
+async function tick() {
+  try {
+    await states();
+  } finally {
+    setTimeout(tick, 1500);
+  }
 }
-async function frames() {
-  await refreshFrame();
-  setTimeout(frames, 600);
+async function pictures() {
+  try {
+    await frames();
+  } finally {
+    setTimeout(pictures, 650);
+  }
 }
-states();
-frames();
+tick();
+pictures();

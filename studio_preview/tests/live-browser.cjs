@@ -16,7 +16,7 @@ const assert = require("node:assert/strict");
       if (!r.url().startsWith("blob:")) requests.push([r.method(), r.url()]);
     });
     page.on("pageerror", (x) => errors.push(String(x)));
-    const base = "http://127.0.0.1:8782";
+    const base = process.env.STUDIO_TEST_URL || "http://127.0.0.1:8782";
     await page.goto(base + "/panel");
     await page.getByText("Physical Runtime connected").waitFor();
     assert(
@@ -53,8 +53,11 @@ const assert = require("node:assert/strict");
     }
     await page.getByRole("link", { name: "Hardware", exact: true }).click();
     await page.getByText("Recorded pose time").first().waitFor();
+    await page.getByText("Connection and maintenance", { exact: true }).click();
     assert(
-      await page.getByRole("button", { name: "Connect hardware" }).isDisabled(),
+      await page
+        .getByRole("button", { name: "Connect hardware", exact: true })
+        .isDisabled(),
     );
     await page.getByRole("link", { name: "Calibration", exact: true }).click();
     await page.getByRole("heading", { name: "Active calibration" }).waitFor();

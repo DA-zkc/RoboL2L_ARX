@@ -24,3 +24,20 @@ Use Python 3.12. Start `python3 server.py engine --port 8783` and `python3 serve
 - Run `python3 -m unittest discover -s tests`. The illustration generator is optional and uses PyBullet in DIRECT mode and Pillow. No external software is needed to serve the generated assets.
 
 For browser regression coverage use Node 22 with Playwright Core available to Node and a compatible Chromium executable in `CHROMIUM_BIN`. With the review page already running, execute `node /path/to/studio_preview/tests/browser.cjs` from an empty output directory. The suite reads the review URL for its first screenshot, then runs actions only in two temporary loopback services with a disposable database.
+
+## Operator workspaces
+
+| Workspace | Reads and local interactions | Commands that stay locked |
+| --- | --- | --- |
+| Experiment desk | Selected or simultaneous physical cameras, fullscreen, color/depth, fresh device status, browser-local goal and criterion, local speed and recording choices, fixed pose, running stage and human decision | Start, pause, end, prepare during review, reset only or continue, retry initialization/model/review |
+| Experiment record | Live v00–v07, per-version revision picker, PRE-A/B, source, feedback, motion accounting, POST, initial observations, model requests, events, interventions and replay receipts | Physical replay, capturing a new prompt observation, operator notes |
+| Run history | Search, multi-select, inspect versions, recorded videos, initial images, reuse goal and criteria in a draft, download the original run ZIP | Save summary, apply tags, delete, replay |
+| Safety & recovery | Global fault alert, software stop latch, per-arm hold evidence, affected devices, operations, recovery status and receipts | Stop and hold, takeover, cancel, recover, release latch, restore controls |
+| Hardware | Arm/CAN and per-motor feedback, recorded TCP and joints, camera bindings, gripper and fixed-pose information | Connect/reload/disconnect, guide/hold/open, saved pose, gripper endpoints and payload maintenance |
+| Calibration | Camera views, board parameters, dictionary, batches, samples per arm, quality limits for local comparison, cross-view validation, JSON report download | Teach, hold, capture, hands-free capture/cancel, solve and change active calibration |
+| Tasks & models | Saved tasks, use a preset locally, reference inventory, file selection, model profiles without credentials | Save/delete presets and profiles, import/select libraries, test model connectivity |
+| Advanced tools | Frozen RGB-D frame and pixel/region selection, public tool signatures and references, JSON argument validation, CaP turns and feedback, Runtime events, jobs and registered artifacts | New observation, pose/IK/trajectory, gripper, perception/grasp pipeline, API and CaP calls |
+
+The physical write boundary covers every non-GET under the live and legacy hardware API namespaces. The command manifest specifies UI contracts only. The preview never reads model keys. The evidence reader can also open registered run images and saved logical model requests under the station's physical experiment archive; file and directory symlinks are rejected. Active run detail comes from Runtime state; older detail comes from the Runtime archive. A missing or unverified source stays unavailable. A blank report or empty record list is not a successful validation or experiment. Comparing custom calibration tolerances is a browser review and never changes station acceptance criteria.
+
+Use `tests/live-browser.cjs` to validate the physical feeds without writes. `tests/workspace-browser.cjs` also intercepts selected browser reads to exercise active versions, stop and fault states when the real station is idle. It does not create an experiment or write evidence into the physical archive. Set `STUDIO_TEST_URL` to use a temporary preview instance. User-authored goals, code, receipts and archives retain their original language.
