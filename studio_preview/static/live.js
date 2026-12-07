@@ -289,6 +289,7 @@ async function mosaic() {
     setTimeout(mosaic, 1250);
 }
 $("#details").addEventListener("close", () => {
+  runDialog = null;
   mosaicTicket++;
   $("#details")
     .querySelectorAll("[data-mosaic]")
@@ -358,67 +359,110 @@ function review() {
       )}</fieldset>${locked("experiment", "start")}<p class="note">Start is locked. Changes stay in this browser.</p>`,
   );
 }
-function runGate(e) {
-  const retry = e.initialization_retry_available
+const retryFor = (e) =>
+  e.initialization_retry_available
     ? "retry-initial"
     : e.model_retry_supported
       ? "retry-model"
       : e.review_retry_supported
         ? "retry-review"
         : "";
-  const waiting = [
-    "waiting_reset",
-    "waiting_operator",
-    "error",
-    "paused",
-    "interrupted",
-  ].includes(e.status);
-  return (
-    (retry
-      ? group(
-          "Pending retry",
-          row("Reason", e.model_failure?.category || e.reason) +
-            locked("experiment", retry),
-        )
-      : "") +
-    (waiting
-      ? group(
-          "Operator decision",
-          field("operator-note", "Scene or reset note") +
-            many(
-              "experiment",
-              "reset-continue reset-only confirm-reset unlock",
-            ),
-        )
-      : "") +
-    fold(
-      "Run controls",
-      many(
-        "experiment",
-        "review-preparation reset-only reset-continue retry-initial retry-model retry-review",
-      ) +
-        row(
-          "Review-phase preparation",
-          "Uses the recorded scene and frozen reset target",
-        ),
-    )
-  );
-}
+const retryNames = {
+  "retry-initial": "Retry initial capture",
+  "retry-model": "Retry model request",
+  "retry-review": "Retry review",
+};
+const humanReason = (reason) =>
+  reason === "model_request_timeout"
+    ? "Model request timed out"
+    : title(reason);
 function timeline(e) {
-  if (!e) return empty("No experiment state available.");
-  return (
-    `<div class="kicker">Current experiment</div><h2>${E(e.goal || title(e.status))}</h2>${row("Status", title(e.status))}${row("Counted attempts", `${e.attempts ?? 0} / ${e.maximum_attempts ?? 8}`)}${row("Success criteria", e.criteria)}${e.reason ? row("Latest decision", e.reason) : ""}${e.model_progress ? row("Model stage", e.model_progress.phase || e.model_progress.status) : ""}<div class="actions">${action("versions", "Inspect versions ↓")}${locked("experiment", "pause")}${locked("experiment", "end")}</div>` +
-    (e.model_progress
-      ? fold(
-          "Model request progress",
-          row("Elapsed (s)", e.model_progress.elapsed_s) +
-            row("Timeout (s)", e.model_progress.timeout_s) +
-            row("Quiet (s)", e.model_progress.quiet_s) +
-            row("Stale telemetry", human(e.model_progress.telemetry_stale)),
-        )
-      : "") +
-    (e.active_replay ? fold("Active replay", pre(e.active_replay)) : "") +
-    runGate(e)
+  const retry = retryFor(e),
+    reason = e.model_failure?.category || e.reason;
+  const attention =
+    !!retry ||
+    ["error", "interrupted", "waiting_operator", "waiting_reset"].includes(
+      e.status,
+    );
+  const state =
+    {
+      waiting_reset: "Awaiting reset",
+      waiting_operator: "Operator attention needed",
+      error: "Run error",
+    }[e.status] || title(e.status);
+  const headline = e.status === "error" && reason ? humanReason(reason) : state;
+  const note = retry
+    ? "Waiting for an operator to retry. The experiment has not resumed."
+    : e.status === "waiting_reset"
+      ? "Review the scene before authorizing the next attempt."
+      : e.status === "generating"
+        ? "Source appears in the record when the Runtime saves it."
+        : "";
+  return `<div class="runhead"><span class="runlabel">Current experiment</span><span class="attempts">Attempts <b>${E(e.attempts ?? "—")} / ${E(e.maximum_attempts ?? "—")}</b></span></div>
+    <h2 class="runstate ${attention ? "attention" : ""}">${E(headline)}</h2>
+    <p class="runhint">${E(note || (reason ? humanReason(reason) : ""))}</p>
+    <div class="brief"><div class="brieftop"><span>Task</span>${action("task-brief", "Full brief ↗")}</div><p class="task-excerpt" dir="auto">${E(e.goal || "No goal recorded.")}</p></div>
+    <div class="runlinks">${action("versions", "Inspect versions ↓")}${action("run-controls", "Run controls ↗")}${retry ? locked("experiment", retry, retryNames[retry]) : ""}</div>`;
+}
+let runDialog = null;
+function refreshRunDialog(e) {
+  if (!runDialog || !$("#details").open) return;
+  if (!active(e) || e.session_id !== runDialog.id) {
+    $("#details").close();
+    return;
+  }
+  const reason = e.model_failure?.category || e.reason;
+  if (runDialog.kind === "task-brief") {
+    slot(
+      "run-dialog-content",
+      '<h3>Task goal</h3><p class="brief-text" dir="auto">' +
+        E(e.goal) +
+        '</p><h3>Success criteria</h3><p class="brief-text" dir="auto">' +
+        E(e.criteria) +
+        "</p>",
+    );
+    return;
+  }
+  const retry = retryFor(e),
+    commands = (keys) =>
+      many("experiment", keys.filter((k) => k !== retry).join(" "));
+  slot(
+    "run-dialog-content",
+    '<p class="run-lock">' +
+      ic("circle-dot") +
+      " Physical controls are locked on this preview.</p>" +
+      row("Run status", title(e.status)) +
+      (reason ? row("Latest decision", humanReason(reason)) : "") +
+      (retry
+        ? '<div class="next-action"><h3>Pending retry</h3>' +
+          locked("experiment", retry, retryNames[retry]) +
+          "</div>"
+        : "") +
+      "<h3>Experiment</h3>" +
+      commands(["pause", "end"]) +
+      "<h3>Scene &amp; reset</h3>" +
+      field("operator-note", "Scene or reset note") +
+      commands([
+        "reset-only",
+        "reset-continue",
+        "confirm-reset",
+        "review-preparation",
+        "unlock",
+      ]) +
+      fold(
+        "Other retries",
+        commands(["retry-initial", "retry-model", "retry-review"]),
+      ) +
+      (e.model_progress
+        ? fold(
+            "Model request progress",
+            row("Elapsed (s)", e.model_progress.elapsed_s) +
+              row("Timeout (s)", e.model_progress.timeout_s) +
+              row("Quiet (s)", e.model_progress.quiet_s) +
+              row("Stale telemetry", human(e.model_progress.telemetry_stale)),
+          )
+        : "") +
+      (e.active_replay ? fold("Active replay", pre(e.active_replay)) : ""),
   );
 }
 function active(e) {
@@ -442,7 +486,7 @@ function desk(s) {
     viewKey = key;
     dropCam();
     $("#body").innerHTML =
-      `<div id="rail"></div><div class="deskline">${camera()}<section class="taskarea" id="task">${run ? "" : draftPanel()}</section></div><section class="logarea"><div class="sectionhead"><div class="kicker">Run log</div><h2>Experiment record</h2></div><div id="log"></div></section>`;
+      `<div id="rail"></div><div class="deskline ${run ? "running-desk" : ""}">${camera()}<section class="taskarea" id="task">${run ? "" : draftPanel()}</section></div><section class="logarea"><div class="sectionhead"><h2>Experiment record</h2></div><div id="log"></div></section>`;
     camInfo();
   }
   slot("rail", rail(s));
@@ -464,6 +508,7 @@ function desk(s) {
         " ×</b></div></div>",
     );
   if (run) slot("task", timeline(e));
+  refreshRunDialog(e);
   drawLog(e);
   camInfo();
 }
@@ -1265,6 +1310,17 @@ function tools(s) {
   slot("toolcontent", html);
 }
 async function modalAction(k) {
+  if (k === "task-brief" || k === "run-controls") {
+    const e = physical?.experiment;
+    if (!active(e)) return;
+    modal(
+      k === "task-brief" ? "Task brief" : "Run controls",
+      '<section class="run-dialog-content" id="run-dialog-content"></section>',
+    );
+    runDialog = { id: e.session_id, kind: k };
+    refreshRunDialog(e);
+    return;
+  }
   if (k === "requests" && recordId) {
     const rid = recordId;
     modal("Recorded requests", empty("Loading request index…"));

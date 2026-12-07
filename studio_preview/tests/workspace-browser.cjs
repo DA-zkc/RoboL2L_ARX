@@ -160,7 +160,10 @@ const { chromium } = require("playwright-core"),
     await page.route("**/api/live/record/" + id, (r) =>
       r.fulfill({ json: rec }),
     );
-    await page.getByRole("heading", { name: "Fixture goal" }).waitFor();
+    await page
+      .locator(".task-excerpt")
+      .filter({ hasText: "Fixture goal" })
+      .waitFor();
     await page.locator("#revision").waitFor();
     await page.getByRole("button", { name: "v00", exact: true }).click();
     await page.locator("#revision").selectOption("c001");
@@ -184,12 +187,14 @@ const { chromium } = require("playwright-core"),
     await page.getByRole("button", { name: "Close dialog" }).click();
     await page.getByRole("button", { name: "Timeline", exact: true }).click();
     await page.getByText("Operator gate", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Run controls ↗" }).click();
     assert(
       await page
         .getByRole("button", { name: "Reset and continue", exact: true })
         .first()
         .isDisabled(),
     );
+    await page.getByRole("button", { name: "Close dialog" }).click();
     await page.getByRole("link", { name: /Software stop latched/ }).click();
     await page
       .getByRole("heading", { name: "Software stop latched" })
