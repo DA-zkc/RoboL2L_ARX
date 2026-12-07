@@ -721,7 +721,7 @@ function paint() {
     : physical === null
       ? "Connecting to physical Runtime…"
       : "Physical Runtime unavailable";
-  b.className = s ? "online" : "offline";
+  b.dataset.connection = s ? "online" : "offline";
   let f = flags(s);
   slot(
     "alert",
