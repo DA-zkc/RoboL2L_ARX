@@ -10,11 +10,13 @@
 2. **认清画面。** 在 **Experiment desk → Workcell view** 依次点 **Global / Left wrist / Right wrist**，用 **Channel** 切换彩色与深度。打开 **Hardware** 核对双臂反馈、相机序列号和角色。三路都应有对应画面。若显示等待画面、绑定未知或停止通道未验证，先处理提示。
 3. **核对标定。** **Calibration → Active calibration** 显示已加载的标定及批次。与已验收安装相同且状态正确时可以沿用。换相机、松动支架、移动基座或改变安装后，先[重新标定](#calibration)。
 4. **保存起始姿态。** 在安全条件下用 [Manual control](#manual) 整理双臂和夹爪，将两臂停稳并保持。回到 **Hardware → Fixed pose and manual positioning → Save pose**。保存的是当下**两臂的关节位置和两个夹爪的开度**，不记录道具的位置。回到实验台，应看到 **Starting pose · Saved**。已经有合适目标时无需覆盖。
-5. **准备模型和 Meta。** 打开 **Tasks & models → Model profiles → Profile editor** 核对模型模式。在 API 模式下可用 **Test api** 测连接，这会发出一次模型请求。选择 With Meta 的实验先到 **Reference material → Import and selection**，选择 Markdown 文件或 ZIP，再用 **Import skills** 导入。可从仓库的 [Meta 示例](meta/README.md) 开始。
+5. **准备模型和 Meta。** 打开 **Tasks & models → Model profiles → Profile editor** 在页内核对模型模式，点 **Save settings** 保存。可用 **Test saved API profile** 测试所选已保存配置的连接，这会发出一次模型请求。选择 With Meta 的实验先到 **Reference material → Import and selection**，选择 Markdown 文件或 ZIP，再用 **Import skills** 导入。可从仓库的 [Meta 示例](meta/README.md) 开始。
 
 ## 日常做一次实验
 
 ### 1. 填任务，选实验条件
+
+实验任务区的 **Reset** 只复位双臂和夹爪。新建实验时，它在 **Start experiment** 旁边，使用站点保存的初始位置。复盘的待分析画面固定后，可在同一任务区点 **Reset** 提前复位。复盘继续分析原画面。同一区域也可以独立松开左爪或右爪。日常摆位点 **Correct the scene**，在任务区接管、调整并交还控制权。**Safety & recovery** 保留给急停、异常与故障恢复。复盘结束且实验等待下一次尝试时，任务区会显示 **Reset and continue**，可以填写本次继续的备注。该按钮按既有流程再次复位、重新观测并继续。无论选择哪种复位，都要先确认路径和夹爪净空。单独点 **Reset** 不会启动实验或派发下一次尝试。
 
 在 **Experiment desk → New experiment** 填写目标和验收标准。写出最后能看到的结果，便于实验者与模型对照同一件事。
 
@@ -23,7 +25,7 @@
 | **Task goal** | 把蓝色方块放入托盘。 |
 | **Success criteria** | 方块完全落在托盘内并静止，两个夹爪均已放开，托盘没有移位。 |
 | **Meta guidance** | 对照组点 **Without Meta**。使用经验资料时点 **With Meta**，并在 **Meta reference library** 选择具体资料库。 |
-| **Recommended experiment speed** | `1` 表示本站默认速度的 1 倍。它是给生成程序的运行速度建议，单个动作的实际速度可从执行记录查看。 |
+| **Recommended experiment speed**（0 < s ≤ 1） | `1` 表示本站默认速度的 1 倍。它是给生成程序的运行速度建议，单个动作的实际速度可从执行记录查看。 |
 
 ![新版实验准备表单，包含任务、验收标准、Meta 开关和推荐速度](docs/images/experiment-setup.png)
 
@@ -33,17 +35,19 @@
 
 ### 2. 核对并开始
 
-- 点 **Review setup**。确认任务、Meta 条件、固定姿态、物体摆放和可动范围。设置摄像记录时选需要的视角。首页草稿只在当前浏览器保存，此时尚未下发实验。
+- 实验台首页直接显示 **Start experiment**。需要查看详细参数时点 **Review setup**，核对任务、Meta 条件、固定姿态、物体摆放和可动范围。设置摄像记录时选需要的视角。首页草稿只在当前浏览器保存，此时尚未下发实验。
 - 偶尔需要改复位速度时，展开 **Return settings → Reset speed multiplier**。默认是本站基准的 `0.3` 倍。它独立于实验推荐速度，并随本次实验冻结。
-- **点 Start experiment 会产生真机动作。** 双臂和夹爪先返回已保存的目标，再采集初始场景、请求模型、检查程序并执行。确保人员已离开工作区，夹爪开合和双臂返回路径上没有道具或线缆。目标刚被改过时重新打开 **Review setup**。
+- **在首页点 Start experiment，核对弹窗中的目标并确认后会产生真机动作。** 双臂和夹爪先返回已保存的目标，再采集初始场景、请求模型、检查程序并执行。确保人员已离开工作区，夹爪开合和双臂返回路径上没有道具或线缆。如果弹窗中的目标与预期不符，取消启动并检查已保存的姿态。运行状态会在同一实验台更新，相机视图保持原尺寸。
 
 ### 3. 看模型和机械臂正在做什么
 
 生成阶段在实验台看 agent 活动，**Run controls → Model request progress** 可看请求耗时和遥测。首次 30 秒没有可见活动时会提醒。连续 120 秒没有可见活动时会再次提醒。两者都不会报错或终止实验。可检查模型配置、网络或代理。若仅遥测过期，无法据此断言模型已经停工。
 
+开始前可在 **Review setup → Record camera video** 为每台相机分别勾选 **Color**、**Depth** 或两者。相机预览的通道不影响录像选择。深度视频可回看，逐帧距离数据随实验 ZIP 导出。
+
 程序开始执行后，点 **Inspect versions** 或打开 **Experiment record → Versions & code**，先选版本，再选 **Program revision**。点 **View execution trace**，从第一条失败的工具调用开始，展开看源码行、输入、返回值和错误。耗时、规划速度等取决于该次回执是否记录。未记录的行号或到位结果不能当作成功。**Timeline** 看执行顺序和人工干预，**Initial scene** 看冻结的初态，**Agent input** 看当时发送的请求。
 
-每次实验最多八个计次版本（v00–v07）。同一版本可有多份程序修订，未达到实测运动计次条件时可以在本版修改程序。进入下一计次版本需实验者重新授权复位。**Pause experiment** 阻止后续派发，正在进行的动作可能仍在执行。若有迫近危险，使用现场实体急停。
+每次实验最多八个计次版本（v00–v07）。同一版本可有多份程序修订，未达到实测运动计次条件时可以在本版修改程序。进入下一计次版本需实验者重新授权复位。实验台运行状态下的 **Stop next dispatch** 阻止后续派发，正在进行的动作可能仍在执行。若有迫近危险，使用现场实体急停。
 
 ### 4. 选择结束、修正或继续
 
@@ -52,7 +56,7 @@
 | 道具放错，需松爪或摆臂 | 等待或错误页的 **Manual control**。新实验表单也可点 **Correct the scene** | 选择手臂和动作。物体需人工整理，见下一节 |
 | 只想回到初始姿态检查现场 | **Manual control → Reset → Reset only** | 返回本次冻结的臂爪目标，或页面标明的站点目标。不会写下一版 |
 | 场景已备好，需要下一计次版本 | 在允许继续时点 **Reset options → Reset and continue** 并核对提示 | 授权复位并继续当前实验。已到预算边界时按页面进行最终评估 |
-| 结束当前实验并保留结果 | **Run controls → End experiment** | 保留已有记录。不要用结束实验代替急停 |
+| 结束当前实验并保留结果 | 实验台运行状态下的 **End experiment** | 保留已有记录。不要用结束实验代替急停 |
 
 <a id="manual"></a>
 ## 手动操作
@@ -96,9 +100,11 @@
 ## 更换标定板、相机或精度要求
 
 1. 在 **Calibration → Board & capture** 按实物填写 **Columns / Rows**（格数）、**Square / Marker**（毫米）、**Dictionary** 和 **Legacy layout**，再点 **New batch**。换板或改变安装关系应开新批次。当前界面支持 ChArUco。
-2. 固定板、底座和相机安装座。全局相机与所选腕相机应同时看到同一块板。选择 **Capture side**。需要摆臂可点 **Open supported-arm teaching**，托住手臂、依页面使能示教，停稳并保持后采样。
-3. 用 **Capture** 单次采样，或设置 **Quiet window (s)** 和 **Joint range (rad)** 后用 **Auto capture** 等待稳定样本。两侧都要采。本站建议每侧至少准备 12 个多样姿态，改变位置并绕不同轴倾斜。看样本计数，失败的采样应重新布置，不能当作已记录。
-4. 到 **Samples & results → Solve**。查看留出样本的像素、平移（mm）、旋转（°）误差。每侧每第四个样本留出。按本次任务要求在 **Validation tolerances for this review** 比较并下载 **Download report JSON**。页面阈值只用于本地比较，不会改写 Runtime 或授予上线资格。
+2. 固定板、底座和相机安装座。全局相机与所选腕相机应同时看到同一块板。在右侧 **Teach & capture → Supported arm** 选择手臂。如果提示手动控制权已被占用，在持有控制权的标签页点 **Manual control → Return control**。退出手动页面本身不会交还控制权。交还后托住手臂、依页面使能示教，停稳后松开按钮或空格，继续托稳手臂。回执正常后检查实际姿态，点击同一区域的 **Capture** 才记录一组。右侧同时显示每侧组数、下一组编号，以及最近一组腕部与全局相机的重投影 RMS（px）。切页或失焦只请求保持。毫米和角度的留出误差在求解后查看。
+3. 两侧都要采。本站建议每侧至少准备 12 个多样姿态，改变位置并绕不同轴倾斜。看样本计数，失败的采样应重新布置，不能当作已记录。
+需要让双臂和夹爪回到已保存的站点初始姿态时，结束示教或采样，在 **Calibration workspace** 点 **Auto reset**。确认两侧路径及夹爪净空后再提交。速度为站点默认倍率的 0.3 倍，复位不记录样本或改变标定。
+
+4. 到 **Samples & results → Solve**。查看留出样本的像素、平移（mm）、旋转（°）误差。每侧每第四个样本留出。按本次任务要求在 **Validation tolerances for this review** 比较误差。满意后点击 **Save calibration result** 保存当前批次的结果，再用 **Download report JSON** 下载副本。只点 Solve 不写入报告。页面阈值只用于本地比较，不会改写 Runtime 或授予上线资格。
 5. 求解只保存报告。要更换生产外参，由维护者按[标定说明](docs/arx-calibration.md)核验独立参照、设备绑定、工作站配置及关联负载，安排支持双臂的维护窗口，再确认 **Active calibration** 的 ID。未通过时保留旧标定，另开批次补采。
 
 ## 回看、导出与交班

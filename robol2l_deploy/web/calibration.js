@@ -3,7 +3,6 @@ const el = id => document.getElementById(id);
 const api = '/api/hardware/calibration/';
 let stationId = '', session = {}, key = null, token = null, heartbeat = null;
 let phase = 'idle', busy = false, preparing = false, polling = false;
-let automatic = null;
 const labels = {idle:'尚未示教 / Idle', armed:'等待使能键 / Waiting for key', pressed:'正在检查关节反馈，等显示重力补偿后再拖动 / Checking feedback, wait for gravity compensation',
   countdown:'控制面板正在倒计时摆位，请返回控制面板操作 / Positioning countdown; return to Controls',
   drag:'重力补偿中，继续扶臂 / Gravity compensation', locking:'正在锁位，继续扶臂 / Checking hold',
@@ -19,22 +18,22 @@ async function request(url, body) {
   return value;
 }
 function update() {
-  const locked = key !== null || preparing || automatic?.active || ['armed','pressed','countdown','drag','locking','capturing'].includes(phase);
+  const locked = key !== null || preparing || ['armed','pressed','countdown','drag','locking','capturing'].includes(phase);
   const count = side => (session.samples || []).filter(s => s.side === side).length;
   el('progress').textContent = '已记录 / Samples · 左 L ' + count('left') + '　右 R ' + count('right');
   el('side').disabled = busy || locked;
   // Do not disable a pressed HTML button; that can swallow its pointerup event.
   el('teach').disabled = !key && (busy || locked || !session.id || !el('support').checked);
   el('capture').disabled = busy || locked || !session.id || phase === 'error';
-  el('solve').disabled = busy || locked;
+  el('solve').disabled = busy || locked || !session.id;
+  el('save-report').hidden = !session.draft_id;
+  el('save-report').disabled = busy || locked || !session.draft_id;
   el('board').querySelector('button').disabled = busy || locked;
-  el('auto-capture-start').disabled = busy || locked || !session.id;
-  el('auto-capture-cancel').hidden = !(automatic?.active && automatic.mode === 'auto_capture');
-  el('auto-window').disabled = el('auto-range').disabled = busy || locked;
+
 }
 function report() {
   const box = el('report'), r = session.report;
-  box.replaceChildren(); el('download').hidden = !r;
+  box.replaceChildren(); el('download').hidden = !r || !!session.draft_id;
   if (!r) return;
   el('download').href = api + 'report?id=' + encodeURIComponent(session.id);
   const table = document.createElement('table');
@@ -48,7 +47,9 @@ function report() {
     row([names[k] || (k==='leftCross'?'左腕 ↔ 全局':'右腕 ↔ 全局'), ...['rms_mm','max_mm','rms_deg','max_deg','worst_detection_px'].map(f =>
       v[f] === undefined ? '—' : v[f].toFixed(2))]);
   }
-  box.append(table);
+  const status = document.createElement('p');
+  status.textContent = session.draft_id ? '未保存，请查看误差后手动保存 / Unsaved. Review the errors before saving.' : '已保存 / Saved';
+  box.append(status, table);
   const matrices=document.createElement('details'), title=document.createElement('summary'), text=document.createElement('pre');
   title.textContent='查看变换矩阵 / View transforms (m)';
   text.textContent=Object.entries(r.transforms).map(([name,rows])=>
@@ -59,7 +60,7 @@ function report() {
   box.append(p);
 }
 function showSession(value) {
-  const changed=session.report?.session!==value.report?.session || session.report?.sample_ids?.length!==value.report?.sample_ids?.length;
+  const changed=session.draft_id!==value.draft_id || session.report?.session!==value.report?.session || session.report?.sample_ids?.length!==value.report?.sample_ids?.length;
   if(session.id !== value.id)el('capture-result').textContent='';
   session=value;
   el('batch').textContent = session.id ? '当前批次 / Session '+session.id.slice(0,8)+' · '+
@@ -124,25 +125,14 @@ el('capture').onclick=()=>action(async()=>{
     result.textContent=label+' · 采集未确认 / Capture unconfirmed · '+error.message;
   }
 });
-el('auto-capture-start').onclick=()=>action(async()=>{
-  const window_s = el('auto-window').valueAsNumber;
-  const joint_range_rad = el('auto-range').valueAsNumber;
-  if (![window_s, joint_range_rad].every(v => Number.isFinite(v) && v > 0)) throw Error('静止判据必须是有限正数 / Enter positive finite settings');
-  await request(api+'auto-start', {id:session.id, side:el('side').value, window_s, joint_range_rad});
-  await refresh();
-});
-// Remains available while the server owns the positioning/capture operation.
-el('auto-capture-cancel').onclick=async()=>{
-  try { await request(api+'auto-cancel', {id:session.id}); await refresh(); }
-  catch(error) { message(error.message); }
-};
 el('ack-parked').onclick=()=>action(async()=>{
   if (!confirm('两臂均已稳妥支撑？将读取编码器确认本次示教故障。恢复后由你手动开始示教。 / Both arms supported? Verify feedback and acknowledge this teaching fault.')) return;
   await request(api+'acknowledge-parked',{id:session.id,side:el('ack-parked').dataset.side,confirmed:true});
   el('support').checked=false;
   message('已确认本次软件故障。下次示教前请重新确认支撑。 / Software fault acknowledged.');
 });
-el('solve').onclick=()=>action(async()=>showSession(await request(api+'solve',{id:session.id})));
+el('solve').onclick=()=>action(async()=>showSession(await request(api+'preview-solve',{id:session.id})));
+el('save-report').onclick=()=>action(async()=>showSession(await request(api+'save-report',{id:session.id,draft_id:session.draft_id})));
 el('recheck-hold').onclick=()=>action(async()=>{
   const side=el('recheck-hold').dataset.side;
   const label=side==='left'?'左臂 / Left arm':'右臂 / Right arm';
@@ -191,7 +181,6 @@ async function refresh() {
   polling=true;
   try {
     const s=await request(api+'status');
-    automatic = s.teach;
     phase=s.teach.phase;
     el('ack-parked').hidden=!s.teach.can_acknowledge;
     el('ack-parked').dataset.side=s.teach.side || '';
@@ -203,29 +192,11 @@ async function refresh() {
       ? 'SDK 报告保护或关节离线，请托住手臂并松键 / SDK fault or offline joints. Support arm and release key.'
       : s.teach.error, details.fault, details.offline_joints?.length
         ? '离线关节 / Offline joints: '+details.offline_joints.join(', ') : ''].filter(Boolean).join(' · ');
-    const phaseLabel = s.teach.mode === 'auto_capture' && phase === 'countdown'
-      ? '自动采样倒计时，准备扶臂 / Auto-capture countdown; prepare to support'
-      : phase === 'capturing' ? '正在采样 / Capturing' : labels[phase] || phase;
-    el('mode').textContent=side+phaseLabel+(error?' · '+error:'');
-    renderAutomaticCapture(s.teach);
+    el('mode').textContent=side+(labels[phase] || phase)+(error?' · '+error:'');
     if(!busy) showSession(s.session);
     return s;
   } catch(e) {phase='error'; el('mode').textContent='状态未知，继续扶臂 / Status unavailable';message(e.message);await release();}
   finally {polling=false;}
-}
-function renderAutomaticCapture(t) {
-  const node = el('auto-capture-status');
-  if (t.mode !== 'auto_capture') { node.textContent = ''; return; }
-  const side = t.side === 'left' ? '左臂 / Left' : '右臂 / Right';
-  if (t.active && t.phase === 'countdown') node.textContent = `${side} · ${(t.countdown_s || 0).toFixed(1)} 秒后可拖动，请去扶臂 / Reach and support the arm`;
-  else if (t.active && t.phase === 'drag' && t.detection_wait_s > 0) node.textContent = `${side} · 现在可自由拖动；${t.detection_wait_s.toFixed(1)} 秒后开始静止检测 / Free to guide; detection starts shortly`;
-  else if (t.active && t.phase === 'drag') node.textContent = `${side} · 正在等待首次静止；停住后自动锁位采样 / Waiting for first quiet window`;
-  else if (t.phase === 'capturing') node.textContent = `${side} · 保持指令已完成，正在采样 / Hold commanded, capturing`;
-  else if (t.phase === 'locking') node.textContent = `${side} · 正在锁位，请继续扶臂 / Holding; keep supporting`;
-  else if (t.auto_capture?.status === 'saved') node.textContent = `${side} · 已锁位并保存第 ${t.auto_capture.count} 个样本，请现场确认保持 / Sample saved; verify physical hold`;
-  else if (t.auto_capture?.status === 'failed') node.textContent = `${side} · 已发出保持指令，采样失败 / Hold commanded; capture failed: ${t.auto_capture.error}`;
-  else if (t.error) node.textContent = `${side} · 操作未完成，请查看锁位状态 / Check hold state: ${t.error}`;
-  else node.textContent = `${side} · 自动采样已取消 / Automatic capture cancelled`;
 }
 for (const role of ['global','left_wrist','right_wrist']) previewCamera(role);
 (async()=>{

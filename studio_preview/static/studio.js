@@ -1,4 +1,7 @@
 "use strict";
+if (typeof document === "undefined" && self.location.search === "?recording-ranges-v1") {
+  importScripts("/assets/recording-ranges.js");
+} else {
 const $ = (sel) => document.querySelector(sel);
 const esc = (x) =>
   String(x ?? "").replace(
@@ -595,3 +598,5 @@ sync(true);
 setInterval(() => {
   if (!busy && !document.hidden) sync();
 }, 1100);
+
+}

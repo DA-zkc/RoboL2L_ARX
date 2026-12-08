@@ -49,6 +49,44 @@ class CalibrationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Invalid hand-eye solution'):
             solve([rows[0]]*12 + rows[16:])
 
+    def test_review_then_save_does_not_touch_previous_report(self):
+        with tempfile.TemporaryDirectory() as tmp, patch('robol2l_deploy.arx_calibration.solve') as solve_fixture:
+            solve_fixture.return_value = dict(errors={'left': {'max_mm': 2.5}}, transforms={})
+            adapter = SimpleNamespace(device_binding=lambda: 'bound', cameras={}, ports={})
+            runtime = SimpleNamespace(directory=Path(tmp), adapter=adapter)
+            c = CalibrationSession(runtime)
+            batch = c.start(BOARD)['id']
+            session_file = c.folder / 'session.json'
+            report_file = c.folder / 'extrinsics.json'
+            before = session_file.read_bytes()
+            preview = c.calculate(batch)
+            self.assertFalse(report_file.exists())
+            self.assertEqual(session_file.read_bytes(), before)
+            self.assertEqual(c.panel_status()['draft_id'], preview['draft_id'])
+            self.assertNotIn('draft_id', CalibrationSession(runtime).panel_status())
+            c.save_report(batch, preview['draft_id'])
+            saved = {f: f.read_bytes() for f in (session_file, report_file)}
+            self.assertEqual(json.loads(saved[report_file]), preview['report'])
+            self.assertNotIn('draft_id', c.panel_status())
+            solve_fixture.return_value = dict(errors={'left': {'max_mm': 0.5}}, transforms={})
+            older = c.calculate(batch)
+            latest = c.calculate(batch)
+            self.assertEqual(c.panel_status()['report']['errors']['left']['max_mm'], 0.5)
+            self.assertEqual(CalibrationSession(runtime).panel_status()['report']['errors']['left']['max_mm'], 2.5)
+            for candidate in ('', older['draft_id']):
+                with self.assertRaises(ValueError):
+                    c.save_report(batch, candidate)
+            self.assertEqual({f: f.read_bytes() for f in saved}, saved)
+            changed = c.status()
+            changed['samples'].append(dict(id='extra', side='left'))
+            session_file.write_text(json.dumps(changed))
+            with self.assertRaises(ValueError):
+                c.save_report(batch, latest['draft_id'])
+            self.assertEqual(report_file.read_bytes(), saved[report_file])
+            new_batch = c.start(BOARD)['id']
+            with self.assertRaises(ValueError):
+                c.save_report(new_batch, latest['draft_id'])
+
     def test_click_captures_real_detector_pixels_and_paired_joints(self):
         board = make_board(BOARD)
         gray = cv2.copyMakeBorder(board.generateImage((480,400)),40,40,80,80,cv2.BORDER_CONSTANT,value=255)

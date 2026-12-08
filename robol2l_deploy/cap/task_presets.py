@@ -66,7 +66,7 @@ class TaskPresets:
         if not isinstance(record, str) or len(record) > MAX_NAME:
             raise ValueError('invalid_task_preset')
         speed = body.get('speed', 0.05)
-        if not isinstance(speed, (int, float)) or isinstance(speed, bool) or (not math.isfinite(speed) or speed <= 0 or (not self.multiplier and speed > 1)):
+        if not isinstance(speed, (int, float)) or isinstance(speed, bool) or (not math.isfinite(speed) or speed <= 0 or speed > 1):
             raise ValueError('speed_must_be_above_0_and_at_most_1')
         reset_speed = body.get('reset_speed_multiplier', 0.3)
         if (isinstance(reset_speed, bool) or not isinstance(reset_speed, (int, float))

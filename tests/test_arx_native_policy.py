@@ -267,13 +267,30 @@ class ExperimentPolicyTests(unittest.TestCase):
         _, context = restored.build_request(self.fixture.runtime.get_observation(), 'review')
         self.assertEqual(context['experiment']['remaining'], 0)
 
-    def test_arx_start_still_accepts_advisory_speed_above_one(self):
+    def test_arx_start_checks_recommended_speed_before_dispatch(self):
         self.controller.end(self.controller.state['session_id'])
+        before = self.controller.snapshot()
+        for speed in (0, -.1, 1.0001, True, float('inf'), float('nan')):
+            with self.assertRaisesRegex(ValueError, 'above_0_and_at_most_1'):
+                self.controller.start('Mock task', 'Mock criteria', True, speed_factor=speed)
+            self.assertEqual(self.controller.snapshot(), before)
         with patch.object(self.controller, '_cycle'):
-            self.controller.start('Mock task', 'Mock criteria', True, speed_factor=1.25)
-            state = self.fixture.wait()
-        self.assertEqual(state['speed_factor'], 1.25)
-        self.assertEqual(state['maximum_attempts'], 8)
+            self.controller.start('Mock task', 'Mock criteria', True, speed_factor=1)
+            self.assertEqual(self.fixture.wait()['speed_factor'], 1)
+
+    def test_arx_preset_checks_recommended_speed_independently_of_reset(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from robol2l_deploy.cap.task_presets import TaskPresets
+        with TemporaryDirectory() as directory:
+            presets = TaskPresets(Path(directory) / 'presets.json', multiplier=True)
+            base = dict(name='fixture', goal='task', criteria='criteria', reset_speed_multiplier=1.2)
+            for speed in (0, -1, 1.0001):
+                with self.assertRaisesRegex(ValueError, 'above_0_and_at_most_1'):
+                    presets.save(dict(base, speed=speed))
+            for speed in (.001, 1):
+                row = presets.save(dict(base, speed=speed))['presets'][0]
+                self.assertEqual((row['speed'], row['reset_speed_multiplier']), (speed, 1.2))
 
     def test_invalid_program_retry_has_no_three_response_gate_and_assist_is_optional(self):
         model = Mock()

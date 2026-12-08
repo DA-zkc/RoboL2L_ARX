@@ -1,7 +1,6 @@
 """One manual positioning session, one arm, one exclusive runtime lease."""
 import threading
 import time
-import numpy as np
 from uuid import uuid4
 
 from .physical import authorize, revoke
@@ -24,11 +23,6 @@ class TeachKey:
         self.mode = 'key'
         self.start_at = None
         self.exit_reason = None
-        self.auto_config = None
-        self.auto_capture_result = None
-        self.auto_progress = None
-        self.detect_at = None
-        self._capture = None
         if runtime.faulted and runtime.teach_fault:
             self.phase = 'error'
             self.side = runtime.teach_fault['side']
@@ -89,22 +83,15 @@ class TeachKey:
             fault = self.runtime.teach_fault if self.runtime.faulted else None
             return dict(phase=self.phase, side=self.side, error=self.error, receipt=self.receipt,
                         active=bool(self.token), mode=self.mode, exit_reason=self.exit_reason,
-                        auto_config=self.auto_config, auto_capture=self.auto_capture_result,
-                        auto_progress=self.auto_progress,
-                        detection_wait_s=max(0., self.detect_at-time.monotonic()) if self.detect_at and self.token else None,
                         countdown_s=max(0., self.start_at-time.monotonic()) if self.phase=='countdown' and self.start_at else None,
                         error_details=dict(self.error_details),
                         can_acknowledge=bool(fault and fault['kind'] in ('limit','verified')),
                         can_recheck_hold=bool(fault and fault['kind']=='feedback'))
 
-    def prepare(self, side, *, delayed=False, auto_capture=None, auto_config=None):
+    def prepare(self, side, *, delayed=False):
         if side not in ('left', 'right'):
             raise ValueError('invalid_arm')
         with self.lock:
-            if auto_capture is not None:
-                from .arx_calibration_auto import settings
-                auto_config = settings(**(auto_config or {}))
-                delayed = True
             if self.token:
                 raise ValueError('teach_key_busy')
             if delayed and (self.runtime.closed or self.runtime.faulted or self.runtime.paused):
@@ -114,11 +101,8 @@ class TeachKey:
                 raise ValueError('manual_positioning_requires_owner_maintenance_update')
             self.token = token = uuid4().hex
             self.side, self.phase, self.error, self.receipt = side, 'armed', None, None
-            self.mode = 'auto_capture' if auto_capture is not None else 'delayed' if delayed else 'key'
-            self.auto_config = auto_config if auto_capture is not None else None
-            self._capture = auto_capture
-            self.auto_capture_result = self.auto_progress = self.detect_at = None
-            self.start_at = time.monotonic() + (auto_config['delay_s'] if auto_capture is not None else self.delay_s) if delayed else None
+            self.mode = 'delayed' if delayed else 'key'
+            self.start_at = time.monotonic() + self.delay_s if delayed else None
             self.exit_reason = None
             self.error_details = {}
             self.released = False
@@ -144,14 +128,12 @@ class TeachKey:
 
     def _run(self, side):
         rt = self.runtime
-        trigger = None
         try:
             with rt.program_lease():
                 with self.lock:
-                    if self.mode in ('delayed', 'auto_capture'):
+                    if self.mode == 'delayed':
                         self.phase = 'countdown'
-                        rt.event('teach_countdown', arm=side, delay_s=self.auto_config['delay_s'] if self.auto_config else self.delay_s,
-                                 auto_config=self.auto_config)
+                        rt.event('teach_countdown', arm=side, delay_s=self.delay_s)
                         while time.monotonic() < self.start_at:
                             if self.released or rt.paused or rt.closed or rt.faulted:
                                 self.phase = 'cancelled'
@@ -176,18 +158,11 @@ class TeachKey:
                         rt.adapter.teach_drag(side)
                         with self.lock:
                             self.phase = 'drag'
-                        if self.mode == 'auto_capture':
-                            trigger = self._wait_auto_capture(side)
-                        else:
-                            with self.lock:
-                                while not (self.released or rt.paused or rt.closed or rt.faulted):
-                                    remaining = .08
-                                    if remaining <= 0:
-                                        break
-                                    self.lock.wait(min(.08, remaining))
-                                self.exit_reason = ('operator_hold' if self.released else 'runtime_closed' if rt.closed
-                                                    else 'runtime_fault' if rt.faulted else 'runtime_pause' if rt.paused
-                                                    else 'heartbeat_expired')
+                        with self.lock:
+                            while not (self.released or rt.paused or rt.closed or rt.faulted):
+                                self.lock.wait(.08)
+                            self.exit_reason = ('operator_hold' if self.released else 'runtime_closed' if rt.closed
+                                                else 'runtime_fault' if rt.faulted else 'runtime_pause')
                     finally:
                         with self.lock:
                             self.phase = 'locking'
@@ -203,18 +178,6 @@ class TeachKey:
                             rt.event('teach_held', arm=side, receipt=receipt)
                             with self.lock:
                                 self.receipt, self.phase = receipt, 'held'
-                    if trigger is not None and not self._cancelled():
-                        with self.lock:
-                            self.phase = 'capturing'
-                        try:
-                            captured = self._capture(dict(config=self.auto_config, trigger=trigger, hold_receipt=self.receipt),
-                                                     self._cancelled)
-                            self.auto_capture_result = dict(status='saved', **captured)
-                        except Exception as error:
-                            self.auto_capture_result = dict(status='failed', error=str(error))
-                        with self.lock:
-                            self.phase = 'held'
-                        rt.event('teach_auto_capture_result', arm=side, result=self.auto_capture_result)
                 finally:
                     revoke(rt)
         except Exception as error:
@@ -232,28 +195,3 @@ class TeachKey:
             with self.lock:
                 self.token = None
                 self.lock.notify_all()
-
-    def _cancelled(self):
-        rt = self.runtime
-        return self.released or rt.paused or rt.closed or rt.faulted or rt.emergency_stopped
-
-    def _wait_auto_capture(self, side):
-        from .arx_calibration_auto import QuietWindow
-        window = QuietWindow(self.auto_config)
-        self.detect_at = time.monotonic() + self.auto_config['grace_s']
-        while not self._cancelled():
-            status, q, _ = self.runtime.adapter._teach_feedback(side)
-            if status.get('mode') != 'GRAVITY':
-                raise RuntimeError('auto_capture_requires_gravity_mode')
-            now = time.monotonic()
-            progress = window.add(now, q)
-            with self.lock:
-                self.auto_progress = progress
-            if now >= self.detect_at and progress['quiet'] and not self._cancelled():
-                self.exit_reason = 'auto_capture_first_quiet_window'
-                self.runtime.event('teach_auto_capture_trigger', arm=side, config=self.auto_config, trigger=progress)
-                return progress
-            with self.lock:
-                self.lock.wait(.05)
-        self.exit_reason = 'auto_capture_cancelled'
-        return None

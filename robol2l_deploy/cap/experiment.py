@@ -260,6 +260,7 @@ class ExperimentController(ExperimentReplay):
                 live['remaining_s'] = round(max(0, live['timeout_s'] - live['elapsed_s']), 3)
                 live['waiting_unknown'] = live['quiet_s'] >= 30
             result['model_failure_blocks_reset'] = self._model_failure_blocks_reset()
+            result['recording_channels'] = ['color', 'depth']
             result['version_replay_supported'] = True
             result['operator_summary_supported'] = True
             result['start_returns_before_capture'] = True
@@ -449,13 +450,12 @@ class ExperimentController(ExperimentReplay):
             if not all(isinstance(x, str) and x.strip() for x in (goal, criteria)):
                 raise ValueError('task_and_completion_criteria_required')
             cameras = list(record_cameras or [])
-            if not all(isinstance(c, str) and c in self.runtime.adapter.cameras for c in cameras):
-                raise ValueError('unknown_camera_for_recording')
+            from .recording import recording_streams
+            recording_streams(cameras, self.runtime.adapter.cameras)
             speed = (1. if self.is_arx else DEFAULT_SPEED) if speed_factor is None else speed_factor
             if (not isinstance(speed, (int, float)) or isinstance(speed, bool) or not math.isfinite(speed)
-                    or speed <= 0 or (not self.is_arx and speed > 1)):
-                raise ValueError('positive_finite_speed_factor_required' if self.is_arx
-                                 else 'speed_factor_must_be_above_0_and_at_most_1')
+                    or not 0 < speed <= 1):
+                raise ValueError('speed_factor_must_be_above_0_and_at_most_1')
             fixed_pose = self.fixed_initial_pose.load()
             if expected_start_pose is not None and expected_start_pose != (fixed_pose or {}).get('id'):
                 raise ValueError('starting_pose_changed_review_setup')
@@ -1138,18 +1138,20 @@ class ExperimentController(ExperimentReplay):
                 self.state.update(changes)
             return dict(session_id=session_id, **changes)
 
-    def archive(self, session_id):
+    def archive(self, session_id, output=None):
         """Zip one experiment directory for download; built fresh, never cached."""
         import io, zipfile
         if Path(session_id).name != session_id: raise ValueError('invalid_experiment_id')
         folder = self.directory / session_id
         if not (folder / 'experiment.json').is_file(): raise ValueError('experiment_record_not_found')
-        buffer = io.BytesIO()
+        buffer = io.BytesIO() if output is None else output
         with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as bundle:
             for item in sorted(folder.rglob('*')):
                 if item.is_file():
-                    bundle.write(item, str(Path(session_id) / item.relative_to(folder)))
-        return buffer.getvalue()
+                    bundle.write(item, str(Path(session_id) / item.relative_to(folder)),
+                                 compress_type=zipfile.ZIP_STORED if item.suffix in ('.zip', '.mp4') else zipfile.ZIP_DEFLATED)
+        if output is None:
+            return buffer.getvalue()
 
     def tag_records(self, session_ids, tags, confirmed=True):
         """Replace the operator tags on one or more stored experiments."""

@@ -1,4 +1,4 @@
-import { openWorkbench, workflows } from "./assets/station-workbench.mjs";
+import { mountTeachPanel, openWorkbench, workflows } from "./assets/station-workbench.mjs";
 // Production actions use the installed same-origin Runtime. The preview server has no write path.
 import { nextStep } from "./manual-errors.mjs";
 export const operatorMode =
@@ -20,6 +20,8 @@ const field = (k) =>
   document.querySelector('[data-field="' + k + '"]')?.value ?? "";
 const readable = (k) =>
   k.replaceAll("-", " ").replace(/^./, (c) => c.toUpperCase());
+export const experimentSpeedError = "Recommended experiment speed must be greater than 0 and at most 1.";
+export const validExperimentSpeed = v => Number(v) > 0 && Number(v) <= 1;
 export function metaSetup(d, sk) {
   const condition =
     d.metaCondition || ((d.skills ?? sk?.active) ? "with" : "without");
@@ -55,10 +57,137 @@ const label = {
   "safety/software-stop": "Software stop",
   "experiment/start": "Start experiment",
   "experiment/replay": "Reset and replay this version",
-  "library/profile": "Open model profile editor",
-  "calibration/prepare": "Open supported-arm teaching",
   "safety/recover-devices": "Inspect and recover devices",
 };
+// Reset is operator-initiated. Opening a task or switching views only reads its receipt.
+let resetRequest = null, fixedReceipt = "", resetPending = false, runRequest = null, runFeedback = null;
+const reviewing = (s, run) => run && s?.experiment?.status === "reviewing";
+function resetBlocker(s, run) {
+  if (!operatorMode) return "Read-only preview.";
+  if (!s?.online || s.stop_latched !== false || s.faulted !== false || s.paused !== false ||
+      !["left", "right"].every(side => s.arms?.[side]?.available === true))
+    return "Check station feedback and Safety & recovery before resetting.";
+  const review = reviewing(s, run);
+  if (review && !s.experiment.review_preparation_available)
+    return "Reset is available after the review images are frozen and the Runtime opens review preparation.";
+  if (s.busy !== false || (!review && s.experiment?.busy) ||
+      (s.positioning?.blocked_reason && !(review && s.positioning.blocked_reason === "experiment_busy")) ||
+      s.cal_details?.teach?.active !== false)
+    return "Finish teaching, capture or the current station operation first.";
+  const target = s.positioning?.reset;
+  if (review && target?.kind === "experiment") return "";
+  if (run)
+    return target?.kind === "experiment" && target.available === true ? "" : "Reset is available when the experiment is waiting.";
+  return target?.kind === "fixed" && target.available === true && s.experiment?.fixed_initial_pose?.id
+    ? "" : "A saved station pose and idle station are required.";
+}
+export const resetTaskBlocked = s => resetPending || !!resetRequest || !!resetBlocker(s, true);
+export function paintReset(s) {
+  const note = document.querySelector("#cal-reset-status, #task-reset-status");
+  if (!note) return;
+  const run = note.dataset.target === "experiment";
+  const button = document.querySelector("[data-station-action='calibration/reset'], #task [data-station-action='experiment/task-reset']");
+  const job = resetRequest && s?.diagnosis?.jobs?.[resetRequest];
+  if (job?.operation === "fixed_initial_pose_return") {
+    if (job.status === "completed") {
+      fixedReceipt = job.result?.result?.ok === true ? "Reset command completed. Verify both arms and grippers on site."
+        : "Reset incomplete. " + (job.result?.result?.error?.message || "Inspect the Runtime receipt.");
+      resetRequest = null;
+    } else if (["outcome_unknown", "failed"].includes(job.status)) {
+      fixedReceipt = "Reset " + job.status.replace("_", " ") + ". Inspect the workcell and receipt. " + (job.error || "");
+      resetRequest = null;
+    }
+  }
+  const id = s?.experiment?.session_id, receipt = s?.positioning?.reset?.receipt;
+  if (runRequest && runRequest.id === id && receipt?.time > runRequest.previous) {
+    runFeedback = {id, text: receipt.command_completed === true ? "Reset command completed. Verify both arms and grippers on site."
+      : "Reset incomplete. Inspect the Runtime receipt."};
+    runRequest = null;
+  }
+  const blocked = resetBlocker(s, run);
+  if (button) button.disabled = !!blocked || !!resetRequest || resetPending || (run && runRequest?.id === id);
+  const next = document.querySelector("#task [data-station-action='experiment/reset-continue']");
+  if (next) next.disabled = !!blocked || !!resetRequest || resetPending || !!(runRequest && runRequest.id === id) || inFlight;
+  note.textContent = [run ? (runFeedback?.id === id ? runFeedback.text : "") : fixedReceipt, blocked].filter(Boolean).join(" ");
+}
+export { paintReset as paintCalibrationReset }; // Also support already-cached Studio imports.
+async function submitReset(c, button) {
+  const note = document.querySelector("#cal-reset-status, #task-reset-status");
+  if (!note || resetPending || resetRequest) return;
+  const run = note.dataset.target === "experiment", calibration = note.id === "cal-reset-status",
+    e = c.physical?.experiment, id = e?.session_id, target = e?.fixed_initial_pose?.id;
+  if (run && runRequest?.id === id) return;
+  const review = reviewing(c.physical, run);
+  const blocker = resetBlocker(c.physical, run);
+  if (blocker) throw Error(blocker);
+  const say = text => { if (run) runFeedback = {id, text}; else fixedReceipt = text; };
+  resetPending = true;
+  say("");
+  try {
+    const [m,p] = await Promise.all([api("manual-control"), api("manual-positioning/status")]);
+    if (!button.isConnected || !note.isConnected) {
+      const visible = document.querySelector("#task-reset-status");
+      if (!run || visible?.dataset.run !== id || visible.dataset.phase !== e.status)
+        throw Error("The task or review stage changed. No reset was sent.");
+    }
+    // During a frozen review the model worker accounts for manual-control busy.
+    // The scoped token and server recheck distinguish this from device motion.
+    const reviewToken = review && p.reset?.status === "reviewing" && p.reset.review_preparation_token;
+    // Ending a running experiment cancels its program and locks manual jogging.
+    // A separate fixed return has its own Runtime abort-generation and stop checks.
+    const endedFixedReturn = !run && m.paused === true && m.reset === "fixed" &&
+      p.reset?.kind === "fixed" && p.reset.available === true && p.reset.busy === false &&
+      p.blocked_reason === null && p.reset.status === "stopped" &&
+      !!id && p.reset.session_id === id && m.run === id && e.status === "stopped" &&
+      e.reason === "operator_ended_experiment" && m.fixed === target;
+    if (m.session !== sid || m.online !== true || m.owned !== false || (!review && m.busy !== false) ||
+        m.stop?.latched !== false || m.faulted !== false || (m.paused !== false && !endedFixedReturn) ||
+        !["left","right"].every(side => m.arms?.[side]?.available === true) ||
+        p.teach?.active !== false || (p.blocked_reason && !(reviewToken && p.blocked_reason === "experiment_busy")) ||
+        p.reset?.kind !== (run ? "experiment" : "fixed") || (review ? !reviewToken : p.reset?.available !== true))
+      throw Error("Reset unavailable. Finish teaching or capture, return manual control, and check the station.");
+    if (run ? p.reset.session_id !== id || (!review && p.reset.busy) : p.reset.profile_id !== target)
+      throw Error("The saved station pose changed or the experiment changed. Refresh and review the target.");
+    const speed = run ? p.reset.speed_multiplier : calibration ? 0.3 : Number(c.draft.reset);
+    if (!Number.isFinite(speed) || speed <= 0) throw Error("Enter a positive reset speed multiplier in Review setup.");
+    const destination = run ? "this experiment’s frozen starting pose" : "saved station pose " + target;
+    if (!confirm(`Return BOTH arms and BOTH grippers to ${destination} at ${speed} × default speed? Check that the return paths and grippers are clear. ${calibration ? "No calibration sample will be taken." : "This only resets the pose. No experiment or next attempt will start."}`)) return;
+    say("Reset requested. Awaiting the Runtime receipt.");
+    try {
+      if (review) {
+        const receipt = await api("experiment/review-preparation", {session_id:id, confirmed:true, token:reviewToken, action:"return"});
+        say(receipt.command_completed === true ? "Reset command completed. Review uses the frozen images. No next attempt was started."
+          : "Reset was not confirmed. Inspect the workcell and the receipt.");
+      } else if (run) {
+        runRequest = {id, previous:p.reset.receipt?.time ?? 0};
+        await api("experiment/return", {confirmed:true, session_id:id});
+      } else {
+        resetRequest = (calibration ? "calibration-reset-" : "task-reset-") + crypto.randomUUID();
+        const job = await api("experiment/fixed-initial-return",
+          {confirmed:true, profile_id:target, speed_multiplier:speed, request_id:resetRequest});
+        if (job.id !== resetRequest) throw Error("Unmatched reset receipt. Inspect Runtime status.");
+        paintReset({...c.physical, diagnosis:{jobs:{[job.id]:job}}});
+      }
+    } catch (err) {
+      if (err.httpStatus && err.httpStatus < 500) { if (run) runRequest = null; else resetRequest = null; }
+      if (run ? runRequest : resetRequest) say("Reset outcome unconfirmed. Inspect the station; no request will be retried.");
+      throw err;
+    }
+    await c.refresh();
+  } catch (err) {
+    if (!(run ? runRequest : resetRequest)) say(err.message);
+    throw err;
+  } finally {
+    resetPending = false;
+    paintReset(c.physical);
+  }
+}
+export function mountStationTeachPanel(root) {
+  return mountTeachPanel(root, api, sid, operatorMode);
+}
+export function mountProfileEditor(host, onSaved) {
+  return openWorkbench("profile", { host, onSaved }, api, sid);
+}
 export function stationButton(g, k, caption, parameters) {
   const key = g + "/" + k,
     name = caption || label[key] || readable(k),
@@ -67,7 +196,7 @@ export function stationButton(g, k, caption, parameters) {
     const href = link === "launcher" ? "http://127.0.0.1:8772/station" : link;
     return `<a class="action" href="${href}">${esc(name)} →</a>`;
   }
-  if (g === "calibration" && ["activate", "restore"].includes(k)) return ""; // The installed solver saves a report; deployment is a separate maintenance operation.
+  if (g === "calibration" && ["activate", "restore"].includes(k)) return ""; // Deploying saved extrinsics is a separate maintenance operation.
   return `<button type="button" class="action" ${key === "safety/software-stop" ? "data-station-stop" : ""} data-station-action="${key}" ${parameters ? 'data-parameters="' + esc(JSON.stringify(parameters)) + '"' : ""}>${esc(name)}</button>`;
 }
 let inFlight = false,
@@ -218,10 +347,19 @@ export async function stationCommand(b, c) {
   let path,
     body,
     details = false;
+  // The review return waits for physical completion. Keep Pause, End and the stop channel usable.
+  if (key === "experiment/task-reset" && reviewing(c.physical, true)) {
+    b.disabled = true;
+    try { await submitReset(c, b); }
+    catch (err) { report(err.message || nextStep("outcome_unknown")); }
+    finally { paintReset(c.physical); }
+    return;
+  }
   inFlight = true;
   b.disabled = true;
   report("");
   try {
+    if (key === "calibration/reset" || key === "experiment/task-reset") { await submitReset(c, b); return; }
     if (workflows[key]) {
       await openWorkbench(workflows[key], c, api, sid);
       return;
@@ -256,17 +394,16 @@ export async function stationCommand(b, c) {
             d.goal.trim() && d.criteria.trim(),
             "Enter a task goal and success criteria.",
           );
-          for (const v of [d.speed, d.reset])
-            need(
-              Number.isFinite(Number(v)) && Number(v) > 0,
-              "Enter positive experiment and reset speed multipliers.",
-            );
+          need(validExperimentSpeed(d.speed), experimentSpeedError);
+          need(Number.isFinite(Number(d.reset)) && Number(d.reset) > 0,
+            "Enter a positive reset speed multiplier.");
+          if (d.cameras.some(k => k.endsWith(":depth")) && !e.recording_channels?.includes("depth"))
+            throw Error("Depth recording is unavailable in this Runtime. Uncheck Depth in Review setup to record Color only, or reload the console software while idle. No experiment was started.");
           const target = need(
-            c.reviewedPose &&
-              c.reviewedPose === e.fixed_initial_pose?.id &&
-              c.reviewedPose,
+            e.fixed_initial_pose?.id,
             "Save a starting pose in Hardware before starting.",
           );
+          if (!confirm(`Start this experiment? Both arms and grippers will return to the saved target ${target} before recording the initial scene. Confirm the workcell is clear.`)) return;
           body = {
             ...body,
             ...ok(),
@@ -313,10 +450,20 @@ export async function stationCommand(b, c) {
         };
       } else if (k === "reset-continue" || k === "reset-only") {
         const cont = k === "reset-continue";
+        const finalOnly = cont && Number.isInteger(e.maximum_attempts) && e.attempts >= e.maximum_attempts;
+        if (cont) {
+          if (resetPending || runRequest?.id === id || resetRequest) throw Error("Wait for the reset receipt.");
+          const [fresh, pos] = await Promise.all([api("experiment/state"), api("manual-positioning/status")]);
+          need(fresh.session_id === id && fresh.attempts === e.attempts && fresh.status === e.status &&
+            fresh.busy === false && fresh.reset_authorization_supported && !fresh.review_retry_supported &&
+            !fresh.model_failure_blocks_reset && !pos.blocked_reason && pos.teach?.active === false &&
+            pos.reset?.session_id === id && pos.reset.kind === "experiment" && pos.reset.available === true,
+            "The experiment is not ready to continue. Review the current task status.");
+        }
         if (
           !confirm(
             cont
-              ? "Return both arms and continue this experiment?"
+              ? (finalOnly ? "Continue to the final assessment? No new physical attempt will start." : "Return both arms and grippers to the frozen target, capture the scene and continue this experiment? Check the workcell is clear.")
               : "Return both arms to this run’s saved target?",
           )
         )
@@ -326,7 +473,7 @@ export async function stationCommand(b, c) {
           ...exp(),
           ...ok(),
           ...(cont
-            ? { expected_attempt: e.attempts, note: field("operator-note") }
+            ? { expected_attempt: e.attempts, note: b.closest("#task") ? field("task-continuation-note") : field("operator-note") }
             : {}),
         };
       } else if (k === "review-preparation") {
@@ -341,7 +488,7 @@ export async function stationCommand(b, c) {
           token: fresh.review_preparation_token,
           action: JSON.parse(b.dataset.parameters).action,
         };
-        if (!confirm("Apply the selected physical preparation to this review?"))
+        if (!confirm(body.action.startsWith("open_") ? "Open the " + body.action.slice(5) + " gripper now? Check the payload is supported and the gripper is clear. Review will use the frozen images." : "Apply the selected physical preparation to this review?"))
           return;
       } else if (k === "replay") {
         const v =
@@ -362,6 +509,7 @@ export async function stationCommand(b, c) {
           ...ok(),
           expected_attempt: c.rec.attempts,
           expected_replays: (c.rec.replays || []).length,
+          ...(document.querySelector("[data-replay-depth]")?.checked ? {record_global_depth:true} : {}),
           record_global: !!document.querySelector("[data-replay-camera]")
             ?.checked,
         };
@@ -455,8 +603,7 @@ export async function stationCommand(b, c) {
         ).toLowerCase();
       const names = {
         "new-batch": "start",
-        "auto-capture": "auto-start",
-        "cancel-capture": "auto-cancel",
+        solve: "preview-solve",
         park: "acknowledge-parked",
       };
       path = "calibration/" + (names[k] || k);
@@ -483,20 +630,15 @@ export async function stationCommand(b, c) {
             "Start a calibration batch in Board & capture first.",
           ),
         };
-        if (["capture", "auto-capture", "park", "recheck-hold"].includes(k))
-          body.side = need(side, "Select the affected arm in Board & capture.");
-        if (k === "auto-capture") {
-          if (
-            !confirm(
-              "Support the selected arm before starting hand-guided capture. Continue?",
-            )
-          )
-            return;
-          Object.assign(body, {
-            window_s: Number(field("window")),
-            joint_range_rad: Number(field("jrange")),
-          });
+        if (k === "solve" && !c.physical.cal_details?.manual_report_save)
+          throw Error("Manual saving is unavailable in this Runtime. Solve was not sent.");
+        if (k === "save-report") {
+          const shown = JSON.parse(b.dataset.parameters);
+          if (shown.id !== batch) throw Error("The capture batch changed. Review its results first.");
+          body.draft_id = need(shown.draft_id, "Solve and review the errors before saving.");
         }
+        if (["capture", "park", "recheck-hold"].includes(k))
+          body.side = need(side, "Select the affected arm in Board & capture.");
         if (k === "park" || k === "recheck-hold") {
           if (
             !confirm(
@@ -535,6 +677,7 @@ export async function stationCommand(b, c) {
       }
     } else if (g === "library") {
       if (k === "save-preset") {
+        need(validExperimentSpeed(d.speed), experimentSpeedError);
         path = "experiment/presets";
         body = {
           name: field("preset-name"),
@@ -638,7 +781,10 @@ export async function stationCommand(b, c) {
     else {
       document.querySelector("#details")?.close();
       report(
-        result?.id
+        key === "experiment/review-preparation" ? (result?.command_completed === true ? "Command completed. Check the physical scene. Review uses the frozen images." : "Command unconfirmed. Inspect the workcell and the receipt.")
+          : key === "calibration/solve" ? "Solved. Review the errors and click Save calibration result to keep this report."
+          : key === "calibration/save-report" ? "Calibration result saved. Active station calibration is unchanged."
+          : result?.id
           ? "Request submitted. Check the operation receipt in Safety & recovery."
           : "Request accepted. Check the updated station state.",
       );
@@ -648,6 +794,7 @@ export async function stationCommand(b, c) {
     report(err.message || nextStep("outcome_unknown"));
   } finally {
     inFlight = false;
-    b.disabled = false;
+    if (key === "calibration/reset" || key === "experiment/task-reset") paintReset(c.physical);
+    else b.disabled = false;
   }
 }

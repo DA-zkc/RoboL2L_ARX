@@ -1,0 +1,8 @@
+[Unit]
+Description=Check for completed ARX camera recordings
+[Timer]
+OnStartupSec=5
+OnUnitInactiveSec=8
+AccuracySec=2
+[Install]
+WantedBy=timers.target

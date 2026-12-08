@@ -1,4 +1,5 @@
-// Operator-only dialogs. All writes stay on the typed endpoints of the managed session.
+// Operator-only forms. All writes stay on the typed endpoints of the managed session.
+import { sampleGuidance, sampleProgress } from "./calibration-progress.mjs";
 import { recoveryDialog } from "./device-recovery.mjs";
 const E = (x) =>
   String(x ?? "").replace(
@@ -37,9 +38,7 @@ const btn = (k, t) =>
   "</button>";
 const names = {
   recovery: "Device recovery",
-  profile: "Model profiles",
   preset: "Delete a saved task",
-  teach: "Supported-arm teaching",
   bind: "Camera bindings",
   permit: "Motion authorization",
   hand: "Gripper endpoint calibration",
@@ -49,12 +48,9 @@ const names = {
 };
 export const workflows = {
   "safety/recover-devices": "recovery",
-  "calibration/prepare": "teach",
   "hardware/bind-camera": "bind",
   "hardware/arm": "permit",
   "hardware/calibrate-gripper": "hand",
-  "library/profile": "profile",
-  "library/delete-profile": "profile",
   "library/delete-preset": "preset",
   ...Object.fromEntries(
     [
@@ -78,15 +74,21 @@ export const workflows = {
     ]),
   ),
 };
+// Render the original built-in names in English without renaming saved profiles.
+export function profileDisplayName(id, name) {
+  if (id === "openai" && name === "OpenAI 默认 / Default") return "OpenAI Default";
+  if (id === "claude" && name === "Claude 默认 / Default") return "Claude Default";
+  return name;
+}
 const reasonLevels = ["none", "low", "medium", "high", "xhigh"];
-export async function openWorkbench(kind, c, api, sid) {
+export async function openWorkbench(kind, c, api, sid, readyMessage = "") {
   if (kind === "recovery")
     return recoveryDialog({ api, modal: c.modal, esc: E, sid });
-  c.modal(
-    names[kind],
-    '<section class="wf-form"><div data-fields></div><p role="status">Loading…</p><details hidden><summary>Receipt details</summary><pre></pre></details></section>',
-  );
-  const root = document.querySelector(".wf-form"),
+  const form = '<section class="wf-form"><div data-fields></div><p role="status">Loading…</p><details hidden><summary>Receipt details</summary><pre></pre></details></section>';
+  const inline = kind === "profile";
+  if (inline) c.host.innerHTML = form;
+  else c.modal(names[kind], form);
+  const root = (inline ? c.host : document.querySelector("#details")).querySelector(".wf-form"),
     fields = root.querySelector("[data-fields]"),
     msg = root.querySelector("[role=status]"),
     extra = root.querySelector("details");
@@ -94,7 +96,7 @@ export async function openWorkbench(kind, c, api, sid) {
     set = (n, v) => {
       fields.querySelector('[name="' + n + '"]').value = v ?? "";
     };
-  const alive = () => root.isConnected && root.closest("dialog")?.open;
+  const alive = () => root.isConnected && (inline || root.closest("dialog")?.open);
   const receipt = (v) => {
     if (!alive()) return;
     extra.hidden = false;
@@ -128,7 +130,7 @@ export async function openWorkbench(kind, c, api, sid) {
         choose("effort", "Codex reasoning", reasonLevels) +
         "<fieldset><legend>API profile</legend>" +
         choose("id", "Profile", [
-          ...ids.map((i) => [i, profiles[i].name || i]),
+          ...ids.map((i) => [i, profileDisplayName(i, profiles[i].name) || i]),
           ["", "Create a profile"],
         ]) +
         box("name", "Profile name") +
@@ -142,13 +144,17 @@ export async function openWorkbench(kind, c, api, sid) {
         btn("save", "Save settings") +
         btn("test", "Test saved API profile") +
         btn("delete", "Delete selected profile") +
-        "</div>";
+        '</div><div data-delete-check hidden><p></p><div class="actions">' +
+        btn("confirm-delete", "Confirm deletion") + btn("cancel", "Cancel") + "</div></div>";
+      if (!alive()) return;
+      const check = fields.querySelector("[data-delete-check]");
+      let deleting = null;
       set("id", s.profile_id);
       set("mode", s.mode);
       set("effort", s.reasoning);
       const load = () => {
         const p = profiles[get("id")] || {};
-        set("name", p.name || "");
+        set("name", profileDisplayName(get("id"), p.name) || "");
         set("provider", p.provider || "openai");
         set("model", p.model);
         set("url", p.base_url);
@@ -158,18 +164,34 @@ export async function openWorkbench(kind, c, api, sid) {
       };
       load();
       change = (n) => {
+        deleting = null;
+        check.hidden = true;
         if (n === "id") load();
       };
       execute = async (k) => {
         const id = get("id");
+        const confirmed = k === "confirm-delete" && deleting === id;
+        deleting = null;
+        check.hidden = true;
+        if (k === "cancel") {
+          fields.querySelector('[data-op="delete"]').focus();
+          return;
+        }
         if (k === "test") {
           if (!id) throw Error("Save the profile before testing.");
           return api("experiment/test-api", { profile_id: id });
         }
-        if (k === "delete") {
+        if (k === "delete" || k === "confirm-delete") {
           const next = ids.find((x) => x !== id);
           if (!id || !next) throw Error("Keep at least one saved profile.");
-          if (!ask("Delete the selected API profile?")) return;
+          if (k === "delete") {
+            deleting = id;
+            check.querySelector("p").textContent = "Delete “" + (profileDisplayName(id, profiles[id]?.name) || id) + "”?";
+            check.hidden = false;
+            check.querySelector('[data-op="cancel"]').focus();
+            return;
+          }
+          if (!confirmed) return;
           await api("experiment/delete-profile", {
             delete_profile_id: id,
             profile_id: s.profile_id === id ? next : s.profile_id,
@@ -185,7 +207,8 @@ export async function openWorkbench(kind, c, api, sid) {
             Object.assign(body, {
               ...(id ? { profile_id: id } : { create_profile: true }),
               provider: get("provider"),
-              profile_name: required("name", "Enter a profile name."),
+              ...(id && get("name") === profileDisplayName(id, profiles[id]?.name)
+                ? {} : {profile_name: required("name", "Enter a profile name.")}),
               profile_reasoning: get("apiEffort"),
               profile: {
                 model: required("model", "Enter the provider model ID."),
@@ -196,7 +219,10 @@ export async function openWorkbench(kind, c, api, sid) {
             });
           await api("experiment/settings", body);
         }
-        await openWorkbench(kind, c, api, sid);
+        if (alive()) {
+          c.onSaved();
+          await openWorkbench(kind, c, api, sid, k === "confirm-delete" ? "Profile deleted." : "Settings saved.");
+        }
         return;
       };
     } else if (kind === "preset") {
@@ -340,23 +366,6 @@ export async function openWorkbench(kind, c, api, sid) {
           b.goal = required("goal", "Enter the joint task goal.");
         return api("cap/start", b);
       };
-    } else if (kind === "teach") {
-      const s = await api("calibration/status");
-      if (!alive()) return;
-      const batch = s.session?.id;
-      if (!batch)
-        throw Error("Create a batch in Calibration → Board & capture first.");
-      fields.innerHTML =
-        choose("side", "Supported arm", ["left", "right"]) +
-        '<label class="wf-check"><input type="checkbox" name="supported"> I am supporting the selected arm.</label><button type="button" class="action" data-deadman>Hold to guide</button><p>Hold the button or Space while it has focus. Release to request position hold. Keep supporting the arm until it is holding.</p>';
-      installTeach(
-        root,
-        fields.querySelector("[data-deadman]"),
-        msg,
-        api,
-        () => get("side"),
-        batch,
-      );
     } else if (kind === "motion" || kind === "perception") {
       await operatorBench(
         kind,
@@ -373,9 +382,15 @@ export async function openWorkbench(kind, c, api, sid) {
         set,
       );
     }
-    if (alive()) msg.textContent = "";
+    if (alive()) msg.textContent = readyMessage;
   } catch (e) {
-    if (alive()) msg.textContent = e.message;
+    if (alive()) {
+      msg.textContent = e.message;
+      if (inline) {
+        fields.innerHTML = btn("retry", "Retry loading settings");
+        fields.firstElementChild.onclick = () => openWorkbench(kind, c, api, sid);
+      }
+    }
     return;
   }
   fields.addEventListener("change", (ev) => change(ev.target.name));
@@ -404,7 +419,59 @@ export async function openWorkbench(kind, c, api, sid) {
     }
   });
 }
-function installTeach(root, button, msg, api, side, batch) {
+export async function mountTeachPanel(root, api, sid, writable) {
+  if (!root || root.firstElementChild) return;
+  root.innerHTML = '<fieldset disabled aria-label="Teach and capture">' +
+    choose("side", "Supported arm", ["left", "right"]) +
+    '<label class="wf-check"><input type="checkbox" name="supported"> I am supporting the selected arm.</label>' +
+    '<div class="actions"><button type="button" class="action" data-deadman disabled>Hold to guide</button><button type="button" class="action" data-teach-capture disabled>Capture</button></div></fieldset>' +
+    '<p>Hold the button or Space to guide. Release to request position hold and keep supporting the arm. Check the pose, then click Capture to save one sample.</p>' +
+    '<p data-teach-status role="status"></p><p data-sample-guidance></p><p data-sample-progress role="status"></p>';
+  const batch = root.dataset.batch, msg = root.querySelector("[data-teach-status]"),
+    fields = root.querySelector("fieldset"), select = fields.querySelector("[name=side]");
+  root.querySelector("[data-sample-guidance]").textContent = sampleGuidance;
+  if (!writable || !batch) {
+    msg.textContent = !writable ? "Read-only preview." : "An open capture batch is required.";
+    return;
+  }
+  msg.textContent = "Checking the station…";
+  while (root.isConnected) {
+    if (!document.hidden) {
+      try {
+        const [manual, snapshot] = await Promise.all([api("manual-control"), api("calibration/status")]);
+        if (!root.isConnected) return;
+        if (manual.session !== sid || typeof manual.owned !== "boolean")
+          throw Error("Station session changed or control status unavailable. Refresh the page when the arm is holding.");
+        if (manual.owned) {
+          msg.innerHTML = 'Manual control is claimed. In the tab that owns it, choose Return control. <a href="#manual/guide">Open manual control →</a>';
+        } else if (snapshot.session?.id !== batch) {
+          msg.textContent = "Waiting for the current capture batch…";
+        } else {
+          installTeach(root, fields.querySelector("[data-deadman]"), msg, api, () => select.value, batch, snapshot.session);
+          fields.disabled = false;
+          msg.textContent = "";
+          return;
+        }
+      } catch (e) {
+        if (root.isConnected) msg.textContent = e.message;
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+}
+
+function installTeach(root, button, msg, api, side, batch, session) {
+  const progress = root.querySelector("[data-sample-progress]");
+  root.querySelector("[data-sample-guidance]").textContent = sampleGuidance;
+  function drawSamples() {
+    const rows = session.samples || [], arm = side(),
+      saved = rows.filter(r => r.side === arm), rms = saved.at(-1)?.rms_px,
+      metric = x => Number.isFinite(x) ? x.toFixed(3) + " px" : "—";
+    progress.textContent = `Left: ${sampleProgress(rows.filter(r => r.side === "left").length)}. Right: ${sampleProgress(rows.filter(r => r.side === "right").length)}. Next ${arm} sample #${saved.length + 1}. ` +
+      (saved.length ? `Last ${arm} sample #${saved.length} · reprojection RMS: wrist ${metric(rms?.wrist)}, global ${metric(rms?.global)}.` : "No reprojection measurement yet.");
+  }
+  drawSamples();
+  let finishing = false;
   let intent = 0,
     held = false,
     token = null,
@@ -412,27 +479,85 @@ function installTeach(root, button, msg, api, side, batch) {
     taking = false;
   const enabled = () =>
     root.isConnected &&
-    root.closest("dialog")?.open &&
     !document.hidden &&
     root.querySelector("[name=supported]")?.checked;
+  const capture = root.querySelector("[data-teach-capture]");
+  let guideSide, holdReceipt = null, saving = false;
+  function forgetHold() {
+    holdReceipt = null;
+    capture.disabled = true;
+  }
+  function completedHold(snapshot, arm) {
+    const t = snapshot.teach;
+    return snapshot.session?.id === batch && t?.active === false && t.side === arm &&
+      t.phase === "held" && !t.error && t.receipt ? JSON.stringify(t.receipt) : null;
+  }
   const release = async () => {
+    if (!held) return;
     held = false;
-    intent++;
+    const n = ++intent, t = token, arm = guideSide;
     clearTimeout(timer);
-    const t = token;
     token = null;
-    if (t)
-      try {
-        await api("calibration/release", { token: t });
-        msg.textContent =
-          "Hold requested. Keep supporting the arm and check its status.";
-      } catch (e) {
-        msg.textContent =
-          "Hold not confirmed. Keep supporting the arm. " + e.message;
+    if (!t) return;
+    finishing = true;
+    try {
+      await api("calibration/release", { token: t });
+      msg.textContent = "Hold requested. Keep supporting the arm. No sample saved.";
+      const deadline = Date.now() + 45000;
+      while (root.isConnected && Date.now() < deadline && n === intent) {
+        const state = await api("calibration/status");
+        if (n !== intent || arm !== side()) return;
+        if (state.session?.id !== batch || state.teach?.side !== arm || state.teach?.error)
+          throw Error(state.teach?.error || "Batch or teaching session changed.");
+        if (state.teach.active === false) {
+          holdReceipt = completedHold(state, arm);
+          capture.disabled = !holdReceipt;
+          msg.textContent = holdReceipt ? "Hold command completed. Check the arm, then click Capture. No sample saved."
+            : "No completed hold. No sample saved.";
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 200));
       }
+      if (n === intent) msg.textContent = "Hold unconfirmed. Keep supporting the arm. No sample saved.";
+    } catch (e) {
+      forgetHold();
+      msg.textContent = "Hold unconfirmed. Keep supporting the arm. " + e.message;
+    } finally {
+      finishing = false;
+    }
+  };
+  capture.onclick = async () => {
+    if (capture.disabled || !holdReceipt || saving || held || finishing) return;
+    saving = true;
+    capture.disabled = true;
+    const arm = side(), receipt = holdReceipt;
+    const select = root.querySelector("[name=side]");
+    select.disabled = true;
+    msg.textContent = "Checking the hold before capture…";
+    try {
+      const state = await api("calibration/status");
+      if (!root.isConnected || document.hidden) return;
+      if (completedHold(state, arm) !== receipt) throw Error("The hold or batch changed. Guide and hold again.");
+      msg.textContent = "Capturing the wrist and global images…";
+      const result = await api("calibration/capture", {id: batch, side: arm});
+      const last = result.samples?.at(-1);
+      if (result.id !== batch || !last?.id || last.side !== arm || state.session.samples.some(s => s.id === last.id))
+        throw Error("Sample receipt unconfirmed. Check Samples & results.");
+      session = result;
+      drawSamples();
+      msg.textContent = `Saved ${arm} sample #${session.samples.filter(s => s.side === arm).length}.`;
+    } catch (e) {
+      msg.textContent = "Capture not confirmed. Check Samples & results. " + e.message;
+    } finally {
+      forgetHold();
+      select.disabled = false;
+      saving = false;
+    }
   };
   async function start() {
-    if (held || taking || !enabled()) return;
+    if (held || taking || finishing || saving || !enabled()) return;
+    forgetHold();
+    guideSide = side();
     held = true;
     taking = true;
     const n = ++intent;
@@ -483,10 +608,8 @@ function installTeach(root, button, msg, api, side, batch) {
       void start();
     }
   };
-  button.onpointerup =
-    button.onpointercancel =
-    button.onlostpointercapture =
-      release;
+  button.onpointerup = () => void release();
+  button.onpointercancel = button.onlostpointercapture = () => void release();
   button.onkeydown = (e) => {
     if (e.code === "Space") {
       e.preventDefault();
@@ -511,8 +634,17 @@ function installTeach(root, button, msg, api, side, batch) {
     },
     opts,
   );
-  root.addEventListener("change", release, opts);
-  const dialog = root.closest("dialog");
+  root.addEventListener("change", ev => {
+    void release();
+    if (ev.target.name === "side") {
+      intent++;
+      forgetHold();
+      root.querySelector("[name=supported]").checked = false;
+      drawSamples();
+    }
+    button.disabled = !root.querySelector("[name=supported]").checked;
+  }, opts);
+  button.addEventListener("blur", release, opts);
   const dispose = () => {
     void release();
     ctl.abort();
@@ -521,8 +653,7 @@ function installTeach(root, button, msg, api, side, batch) {
   const observer = new MutationObserver(() => {
     if (!root.isConnected) dispose();
   });
-  observer.observe(dialog, { childList: true, subtree: true });
-  dialog.addEventListener("close", dispose, { ...opts, once: true });
+  observer.observe(document.getElementById("main"), { childList: true, subtree: true });
 }
 async function operatorBench(
   kind,

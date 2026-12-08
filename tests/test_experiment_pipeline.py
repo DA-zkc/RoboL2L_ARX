@@ -535,6 +535,19 @@ class ExperimentTests(unittest.TestCase):
             self.controller.end(state['session_id'])
             self.controller.start('g','c',True,record_cameras=['nope'])
 
+    def test_depth_selection_is_frozen_and_exported(self):
+        self.controller.start('Move mock object', 'Object reaches target', True, record_cameras=['wrist:depth'])
+        state = self.wait()
+        self.assertEqual(state['record_cameras'], ['wrist:depth'])
+        videos = state['versions'][0]['videos']
+        self.assertEqual(set(videos), {'wrist:depth'})
+        row = videos['wrist:depth']
+        self.assertTrue(row['written'], row)
+        import io, zipfile
+        with zipfile.ZipFile(io.BytesIO(self.controller.archive(state['session_id']))) as archive:
+            for key in ('file', 'depth_data_file'):
+                self.assertIn(state['session_id'] + '/' + row[key], archive.namelist())
+
     def test_recording_defaults_to_off(self):
         state=self.start()
         self.assertEqual(state['record_cameras'],[])
@@ -1222,13 +1235,14 @@ class ExperimentHTTPTests(unittest.TestCase):
             self.post('start', dict(goal='replay test', criteria='fixture', confirmed=True), 202)
             state = self.wait()
         body = dict(session_id=state['session_id'], version='v00', confirmed=True,
-                    expected_attempt=1, expected_replays=0, record_global=True)
+                    expected_attempt=1, expected_replays=0, record_global=True, record_global_depth=True)
         self.post('replay', dict(body, expected_attempt=0), 409)
         self.post('replay', body, 202)
         result = self.wait()
         self.assertEqual(result['attempts'], 1)
         self.assertEqual(result['replays'][0]['status'], 'finished')
         self.assertEqual(model.decide.call_count, 2)
+        self.assertTrue(result['replays'][0]['videos']['global:depth']['written'])
         clip = result['replays'][0]['videos']['global']
         self.assertTrue(clip['written'])
         response = self.client.get(self.url+'/api/hardware/experiment/video',

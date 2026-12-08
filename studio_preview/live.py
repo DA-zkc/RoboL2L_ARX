@@ -27,7 +27,7 @@ ACTIONS = {
  'access': {'request':'Request control','release':'Release control'},
  'experiment': {'start':'Start experiment','pause':'Pause experiment','end':'End experiment','reset-only':'Reset only','reset-continue':'Reset and continue','retry-model':'Retry model request','retry-review':'Retry review','retry-initial':'Retry initial capture','replay':'Execute saved version'},
  'hardware': {'connect':'Connect hardware','save-pose':'Save fixed pose','return-pose':'Return to fixed pose','guide':'Guide arm','hold':'Hold arm','open-gripper':'Open gripper','close-gripper':'Close gripper','move-joints':'Move joints','move-pose':'Move to pose','recover':'Recover hardware','restart-owner':'Restart hardware control','disconnect':'Disconnect hardware','bind-camera':'Bind camera role','calibrate-gripper':'Calibrate gripper'},
- 'calibration':{'new-batch':'New calibration batch','capture':'Capture sample','auto-capture':'Start automatic capture','cancel-capture':'Cancel capture','solve':'Solve calibration','activate':'Activate calibration','restore':'Restore calibration','prepare':'Prepare arm','park':'Confirm arm parked','recheck-hold':'Recheck arm hold'},
+ 'calibration':{'new-batch':'New calibration batch','capture':'Capture sample','solve':'Solve calibration','save-report':'Save calibration result','activate':'Activate calibration','restore':'Restore calibration','prepare':'Prepare arm','park':'Confirm arm parked','recheck-hold':'Recheck arm hold'},
  'safety':{'software-stop':'Software stop','release-stop':'Clear software stop'}}
 ACTIONS['safety'].update({'enable-controls':'Restore controls','cancel-operation':'Cancel current operation','recover-devices':'Recover affected devices','prepare-recovery':'Prepare recovery','manual-guide':'Guide supported arm','manual-hold':'Hold current position','manual-open':'Open selected gripper'})
 ACTIONS['hardware'].update({'reload':'Reload console','support-stop':'Stop supported hardware','cal-read':'Read gripper angle','cal-jog':'Jog gripper','cal-endpoint':'Record endpoint','cal-discard':'Discard calibration','resume':'Resume controls','arm':'Authorize motion','disarm':'Disarm motion'})
@@ -206,7 +206,9 @@ class Live:
             d=self.record(rid)
             def has(x):
                 if isinstance(x,list):return any(has(v) for v in x)
-                return isinstance(x,dict) and (x.get('file')==name or any(has(v) for v in x.values()))
+                return isinstance(x,dict) and (x.get('file')==registered or any(has(v) for v in x.values()))
+            # Authorize a playback copy against its registered original recording.
+            registered = name.removesuffix('.browser.mp4')+'.mp4' if kind=='video' and name.endswith('.browser.mp4') else name
             if not has(d):raise Unavailable()
             if kind=='image' and rid!=(s.get('experiment') or {}).get('session_id'):
                 data=archive_reader.access(rid,'image',name)

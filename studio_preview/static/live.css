@@ -793,71 +793,29 @@ dialog::backdrop {
   cursor: crosshair;
   border-radius: 7px;
 }
-#mosaic {
+.camera-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
-#mosaic img {
-  max-width: 100%;
-  height: auto;
+.camera-grid figure { margin: 0; }
+.camera-grid figcaption { font-weight: 700; margin-bottom: 6px; }
+.grid-frame {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #1e2b27;
+  color: #dbe5dc;
 }
-dialog#details:has(#mosaic) {
-  width: min(1050px, 94vw);
-}
-#mosaic figure {
-  min-height: 100px;
-}
-#mosaic figcaption {
-  font-weight: 700;
-  margin: 0 0 6px;
-}
-/* An active run pairs a bounded camera with a short status summary.
-   Expanded text, diagnostics and controls live in the top-layer dialog. */
-main:has(.running-desk) .rail {
-  margin-bottom: 18px;
-  padding-block: 10px;
-}
-.deskline.running-desk {
-  grid-template-columns: clamp(258px, 25vw, 358px) minmax(0, 1fr);
-  align-items: center;
-  column-gap: clamp(24px, 3vw, 48px);
-}
-.running-desk .screen {
-  aspect-ratio: 4/3;
-  height: auto;
-}
-.running-desk .screen img {
-  position: absolute;
-  inset: 0;
-}
-.running-desk .camtools {
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.running-desk .camtools .viewall {
-  font-size: 0;
-  gap: 0;
-  padding: 5px;
-}
-.running-desk .camtools select {
-  padding: 3px 5px;
-}
-.running-desk .camfoot {
-  padding: 6px 0 0;
-}
-.running-desk .camfoot small {
-  display: none;
-}
-.running-desk .camfoot #roles button {
-  padding: 4px 9px;
-  font-size: 13px;
-}
-.running-desk .taskarea {
-  align-self: center;
-  border: 0;
-  padding: 0;
-  min-width: 0;
+.grid-frame img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.grid-frame small { padding: 8px; text-align: center; }
+dialog#details:has(#mosaic) { width: min(1050px, 94vw); }
+@media (max-width: 650px) {
+  .camera-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .camera-grid figure:first-child { grid-column: 1 / -1; }
+  .camera-grid figure:first-child .grid-frame { aspect-ratio: 2 / 1; }
 }
 .runhead,
 .brieftop,
@@ -866,6 +824,16 @@ main:has(.running-desk) .rail {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+.experiment-stops {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-block: 12px 4px;
+}
+.experiment-stops [data-station-action="experiment/end"] {
+  color: #882b23;
+  border-color: #d99a91;
 }
 .runhead {
   justify-content: space-between;
@@ -1006,35 +974,13 @@ dialog#details:has(.run-dialog-content) .dismiss {
 .run-dialog-content input {
   width: 100%;
 }
-@media (max-width: 850px) and (min-width: 651px) {
-  .deskline.running-desk {
-    grid-template-columns: minmax(225px, 0.85fr) minmax(0, 1.15fr);
-    gap: 18px;
-  }
-}
 @media (max-width: 650px) {
-  .deskline.running-desk {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 16px;
-  }
-  .running-desk .taskarea {
-    order: -1;
-    align-self: stretch;
-  }
-  .running-desk .camera {
-    width: 100%;
-  }
   .running-desk .brief {
     margin: 8px 0;
     padding-block: 6px;
   }
   .runhint {
     -webkit-line-clamp: 2;
-  }
-  .running-desk .camfoot small {
-    display: block;
   }
 }
 .agent-activity {
@@ -1135,9 +1081,10 @@ dialog#details:has(.run-dialog-content) .dismiss {
   color: var(--ink);
   border-color: var(--line);
 }
+#setup-params { container-type: inline-size; }
 .run-setup {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(140px, 0.85fr);
+  grid-template-columns: minmax(0, 1fr) max-content;
   gap: 12px 20px;
   margin: 15px 0;
   align-items: end;
@@ -1166,6 +1113,15 @@ dialog#details:has(.run-dialog-content) .dismiss {
   display: block;
   width: 100%;
   margin-top: 6px;
+}
+.speed-caption { white-space: nowrap; }
+@container (max-width: 34rem) {
+  .run-setup { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 22rem) {
+  .speed-prefix { display: none; }
+  .speed-caption { display: block; }
+  .speed-caption::first-letter { text-transform: uppercase; }
 }
 .speed-unit {
   font-size: 12px;
@@ -1207,7 +1163,7 @@ dialog [data-station-stop] {
     row-gap: 10px;
   }
 }
-.draft-actions [data-action="review"] {
+.draft-actions [data-station-action="experiment/start"] {
   color: white;
   background: var(--forest);
   border-color: var(--forest);
@@ -1219,18 +1175,12 @@ dialog [data-station-stop] {
   margin-top: 8px;
 }
 @media (min-width: 791px) {
-  .deskline:has(.workform) {
-    align-items: stretch;
+  /* Size the live preview from its column, independently of the Meta form. */
+  .deskline > .camera:not(:fullscreen) .screen {
+    height: auto;
+    aspect-ratio: 4 / 3;
   }
-  .deskline:has(.workform) > .camera {
-    display: flex;
-    flex-direction: column;
-  }
-  .deskline:has(.workform) .screen {
-    flex: 1;
-    min-height: 220px;
-  }
-  .deskline:has(.workform) .screen img {
+  .deskline .screen img {
     position: absolute;
     inset: 0;
   }
@@ -1241,3 +1191,24 @@ dialog [data-station-stop] {
 .wf-check { display: flex; align-items: start; gap: .6rem; margin: .8rem 0; }
 .wf-check input { width: auto; }
 [data-recovery-form] .action { margin-block: .3rem; }
+
+#profile-editor [data-fields], #profile-editor fieldset {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  align-items: end;
+}
+#profile-editor fieldset, #profile-editor .actions, #profile-editor [data-delete-check] {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+#profile-editor label { display: grid; gap: .35rem; min-width: 0; }
+#profile-editor :is(input, select) { width: 100%; min-width: 0; }
+#profile-editor .actions { flex-wrap: wrap; }
+
+#teach-panel fieldset { display: grid; gap: .6rem; margin: 0; padding: 0; border: 0; min-width: 0; }
+#teach-panel .wf-check { margin-block: .25rem; }
+#teach-panel .actions { flex-wrap: wrap; justify-content: flex-start; }
+#teach-panel p { margin-block: .6rem; }
+#teach-panel p:empty { display: none; }
+
+.record-channels > div { display: grid; grid-template-columns: minmax(6em, 1fr) auto auto; align-items: center; gap: .75em; margin: .4em 0; }
+.record-channels > div label { white-space: nowrap; }

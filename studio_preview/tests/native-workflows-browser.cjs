@@ -233,11 +233,8 @@ const { chromium } = require("playwright-core"),
       ["tools/motion", "Trajectory workbench", "Trajectory workbench"],
       ["tools/perception", "Open perception workbench", "Perception workbench"],
       ["tools/agent", "Open task workbench", "CaP task workbench"],
-      ["library/models", "Open model profile editor", "Model profiles"],
     ]) {
       await p.evaluate((h) => (location.hash = h), hash);
-      if (hash === "library/models")
-        await p.getByText("Profile editor", { exact: true }).click();
       await btn(button).click();
       await dialog
         .getByRole("heading", { name: heading, exact: true })
@@ -245,6 +242,54 @@ const { chromium } = require("playwright-core"),
       assert(!new URL(p.url()).pathname.startsWith("/hardware"));
       await p.keyboard.press("Escape");
     }
+    // Exercise the operator editor without a provider call or persistent settings write.
+    const model = { mode: "api", reasoning: "medium", profile_id: "openai",
+      profiles: Object.fromEntries([["openai","OpenAI 默认 / Default"],["claude","Claude 默认 / Default"],["custom","Lab 默认 / Default"]].map(([id,name]) => [id, {name, provider: id === "claude" ? id : "openai", model: "fixture", base_url: "https://example.invalid/v1"}])) };
+    const writes = [];
+    await p.route("**/api/hardware/experiment/{settings,test-api,delete-profile}", async r => {
+      const req = r.request(), op = new URL(req.url()).pathname.split("/").pop();
+      if (req.method() === "GET") return r.fulfill({json: model});
+      const body = req.postDataJSON();
+      writes.push([op, body]);
+      if (op === "settings" && body.profile_name !== undefined) model.profiles[body.profile_id].name = body.profile_name;
+      if (op === "delete-profile") delete model.profiles[body.delete_profile_id];
+      return r.fulfill({json: {status: "ok"}});
+    });
+    await p.evaluate(() => { location.hash = "library/models"; });
+    const editor = p.locator("#profile-editor"), name = editor.getByLabel("Profile name", {exact:true});
+    await editor.locator('select[name="id"] option[value="openai"]').waitFor({state:"attached"});
+    const profiles = editor.locator('select[name="id"]');
+    assert.deepEqual(await profiles.locator("option").allTextContents(), ["OpenAI Default","Claude Default","Lab 默认 / Default","Create a profile"]);
+    assert.equal(await name.inputValue(), "OpenAI Default");
+    assert.deepEqual(writes, []);
+    await btn("Save settings").click();
+    await editor.getByText("Settings saved.", {exact:true}).waitFor();
+    assert(!Object.hasOwn(writes[0][1], "profile_name"));
+    assert.equal(model.profiles.openai.name, "OpenAI 默认 / Default");
+    writes.length=0;
+    await name.fill("Edited locally");
+    await p.waitForResponse(r => r.url().endsWith("/api/live/state"));
+    assert.equal(await name.inputValue(), "Edited locally");
+    assert.deepEqual(writes, []);
+    await btn("Save settings").click();
+    await editor.getByText("Settings saved.", {exact:true}).waitFor();
+    assert.equal(writes[0][1].profile_name, "Edited locally");
+    await btn("Test saved API profile").click();
+    await editor.getByText("Receipt received.", {exact:true}).waitFor();
+    assert.deepEqual(writes[1], ["test-api", {profile_id:"openai"}]);
+    await editor.locator('select[name="id"]').selectOption("claude");
+    assert.equal(await name.inputValue(), "Claude Default");
+    await btn("Delete selected profile").click();
+    await editor.getByText("Delete “Claude Default”?", {exact:true}).waitFor();
+    await btn("Cancel").click();
+    assert.equal(writes.length, 2);
+    await btn("Delete selected profile").click();
+    await btn("Confirm deletion").click();
+    await editor.getByText("Profile deleted.", {exact:true}).waitFor();
+    assert.deepEqual(writes[2], ["delete-profile", {delete_profile_id:"claude", profile_id:"openai", confirmed:true}]);
+    assert.equal(await p.locator("dialog[open]").count(), 0);
+    await p.setViewportSize({width:390, height:844});
+    assert(await editor.evaluate(e => e.scrollWidth <= e.clientWidth));
     assert.deepEqual(errors, []);
     console.log(
       "Legacy bookmarks, missing hold receipt, manual lease interlock, confirmation, one recovery dispatch, hold/stop/restore and native workbenches passed.",
