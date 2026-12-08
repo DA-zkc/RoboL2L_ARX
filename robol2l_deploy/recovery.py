@@ -137,6 +137,8 @@ def recover_devices(runtime, *, restore_hold=False, hardware_supported=False, in
         if expected_abort_generation is not None and runtime._abort_generation != expected_abort_generation:
             raise cancelled('recovery')
         runtime._execution_abort.clear()  # Explicit recovery, with the runtime lease held.
+    start_stop_id = ((runtime.emergency_status().get("receipt") or {}).get("request_id")
+                     if runtime.emergency_stopped else None)
     runtime.allow_motion = False
     cameras={}
     for name,owner in runtime.adapter.cameras.items():
@@ -202,4 +204,5 @@ def recover_devices(runtime, *, restore_hold=False, hardware_supported=False, in
     runtime.event('devices_recovered',restore_hold=restore_hold,hold=hold)
     return dict(cameras=cameras,hold=hold,observation_s=observation.timestamp_s,
                 motion_enabled=False,resumed=False,physical_hold_verified=False,
-                software_stop_latched=runtime.emergency_stopped)
+                software_stop_latched=runtime.emergency_stopped,
+                stop_request_id=start_stop_id)

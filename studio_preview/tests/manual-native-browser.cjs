@@ -4,7 +4,10 @@ const { chromium } = require("playwright-core"),
   { spawn } = require("node:child_process"),
   { createInterface } = require("node:readline"),
   path = require("node:path");
-const code = require("node:fs").readFileSync(path.join(__dirname, "fixtures/native_station.py"), "utf8");
+const code = require("node:fs").readFileSync(
+  path.join(__dirname, "fixtures/native_station.py"),
+  "utf8",
+);
 (async () => {
   const child = spawn(process.env.ARX_PYTHON || "python3", ["-B", "-c", code], {
     cwd: path.resolve(__dirname, "../.."),
@@ -80,21 +83,32 @@ const code = require("node:fs").readFileSync(path.join(__dirname, "fixtures/nati
       latched: true,
       receipt: { request_id: "old", targets_accepted: true },
     };
-    await page.route("**/api/hardware/manual-control", async (r) => {
+    await page.route("**/api/live/state", async (r) => {
       assert.equal(r.request().method(), "GET");
-      const res = await r.fetch(),
-        snap = await res.json();
-      snap.stop = observedStop;
-      await r.fulfill({ json: snap });
+      const a = { available: true },
+        cam = { available: false };
+      await r.fulfill({
+        json: {
+          online: true,
+          session: "fixture",
+          stop_latched: observedStop.latched,
+          diagnosis: { stop: observedStop },
+          arms: { left: a, right: a },
+          cameras: { global: cam, left_wrist: cam, right_wrist: cam },
+          experiment: { status: "stopped" },
+          calibration: {},
+          records: [],
+        },
+      });
       await page.evaluate(() => ++window.__reads);
     });
     await page.waitForFunction(() => window.__reads > 0);
-    await btn("Software stop").click();
+    await page.locator("#top [data-station-stop]").click();
     await page.getByText(/Stop not confirmed.*physical E-stop/).waitFor();
     const reads = await page.evaluate(() => window.__reads);
     await page.waitForFunction((n) => window.__reads > n + 1, reads);
     assert.match(
-      await page.locator("#native-status").textContent(),
+      await page.locator("#station-stop-message").textContent(),
       /Stop not confirmed/,
     );
     observedStop = {

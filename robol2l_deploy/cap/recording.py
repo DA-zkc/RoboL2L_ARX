@@ -1,102 +1,165 @@
-"""Optional RGB recording of an attempt.
-
-Frames are sampled from the camera owners the station already runs, so
-recording never opens a device, never changes capture, and never gates motion.
-If a camera stalls or the encoder fails, the attempt continues and the failure
-is recorded against the video instead.
-"""
+"""Optional execution video from existing RGB-D camera owners."""
+import json
 import threading
 import time
+import zipfile
 from pathlib import Path
+
+import cv2
+import numpy as np
 
 DEFAULT_FPS = 10
 MAX_SECONDS = 20 * 60
 
 
-class CameraRecorder:
-    """Samples one camera into an mp4 for as long as it is running."""
+def recording_streams(cameras, available):
+    """Old camera-only selections mean color. A :depth suffix selects depth."""
+    groups = {}
+    for key in cameras or ():
+        if not isinstance(key, str):
+            raise ValueError('unknown_camera_for_recording')
+        name = key.removesuffix(':depth')
+        if available is not None and name not in available:
+            raise ValueError('unknown_camera_for_recording')
+        groups.setdefault(name, {})[key] = 'depth' if key != name else 'color'
+    return groups
 
-    def __init__(self, owner, path, fps=DEFAULT_FPS):
-        self.owner, self.path, self.fps = owner, Path(path), fps
+
+class _Video:
+    def __init__(self, path, kind, fps):
+        self.path, self.kind, self.fps = path, kind, fps
+        self.writer = self.archive = None
+        self.frames, self.error, self.index = 0, None, []
+
+    def write(self, frame):
+        if self.kind == 'color':
+            image = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2BGR)
+        else:
+            d = np.asarray(frame.depth_m)
+            if d.ndim != 2 or not d.size:
+                raise ValueError('invalid_depth_frame')
+            scale = float(frame.metadata.get('depth_scale_m', 0.001))
+            if not np.isfinite(scale) or scale <= 0:
+                raise ValueError('invalid_depth_scale')
+            valid = np.isfinite(d) & (d > 0)
+            meters = np.where(valid, d, 0)
+            counts = np.rint(meters / scale)
+            if counts.max() > 65535:
+                raise ValueError('depth_exceeds_png_range')
+            ok, png = cv2.imencode('.png', counts.astype(np.uint16), [cv2.IMWRITE_PNG_COMPRESSION, 1])
+            if not ok:
+                raise RuntimeError('depth_png_encode_failed')
+            image = cv2.applyColorMap((255 * np.clip(meters / 2, 0, 1)).astype(np.uint8), cv2.COLORMAP_TURBO)
+            image[~valid] = 0
+        height, width = image.shape[:2]
+        if self.writer is None:
+            self.size = (width, height)
+            self.writer = cv2.VideoWriter(str(self.path), cv2.VideoWriter_fourcc(*'mp4v'), self.fps, self.size)
+            if not self.writer.isOpened():
+                raise RuntimeError('video_writer_unavailable')
+        if self.size != (width, height):
+            raise ValueError('recording_dimensions_changed')
+        if self.kind == 'depth':
+            if self.archive is None:
+                self.archive = zipfile.ZipFile(self.path.with_suffix('.zip'), 'w')
+            filename = f'{self.frames:06d}.png'
+            self.archive.writestr(filename, png.tobytes())
+            self.index.append(dict(file=filename, scale_m=scale, monotonic_s=float(frame.monotonic_s),
+                                   captured_s=frame.metadata.get('captured_s'),
+                                   depth_timestamp_ms=frame.metadata.get('depth_timestamp_ms'),
+                                   depth_frame_id=frame.metadata.get('depth_frame_id')))
+        self.writer.write(image)
+        self.frames += 1
+
+    def close(self):
+        try:
+            if self.writer is not None:
+                self.writer.release()
+        finally:
+            if self.archive is not None:
+                try:
+                    self.archive.writestr('frames.json', json.dumps(dict(invalid=0, frames=self.index), allow_nan=False))
+                finally:
+                    self.archive.close()
+
+    def receipt(self, elapsed):
+        value = dict(file=self.path.name, channel=self.kind, frames=self.frames, fps=self.fps,
+                     seconds=round(elapsed, 2), error=self.error,
+                     written=bool(self.frames and not self.error and self.path.is_file() and self.path.stat().st_size))
+        if self.kind == 'depth' and value['written']:
+            value['depth_data_file'] = self.path.with_suffix('.zip').name
+        return value
+
+
+class CameraRecorder:
+    """One reader per camera. Both selected channels use the same sampled frame."""
+    def __init__(self, owner, outputs, fps):
+        self.owner, self.outputs, self.fps = owner, outputs, fps
         self.stop = threading.Event()
-        self.thread = None
-        self.frames = 0
-        self.error = None
-        self.started_s = None
+        self.thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self):
-        self.started_s = time.time()
-        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.started = time.monotonic()
         self.thread.start()
         return self
 
     def _run(self):
-        import cv2
-        writer, interval, deadline = None, 1.0 / self.fps, time.monotonic() + MAX_SECONDS
         try:
-            while not self.stop.is_set() and time.monotonic() < deadline:
+            while not self.stop.is_set() and time.monotonic() - self.started < MAX_SECONDS:
                 tick = time.monotonic()
+                active = [out for out in self.outputs.values() if not out.error]
+                if not active:
+                    break
                 frame = self.owner.latest(timeout=2)
-                if frame is None:
-                    continue
-                rgb = frame.rgb
-                if writer is None:
-                    height, width = rgb.shape[:2]
-                    writer = cv2.VideoWriter(str(self.path), cv2.VideoWriter_fourcc(*'mp4v'),
-                                             self.fps, (width, height))
-                    if not writer.isOpened():
-                        raise RuntimeError('video_writer_unavailable')
-                writer.write(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
-                self.frames += 1
-                remaining = interval - (time.monotonic() - tick)
-                if remaining > 0:
-                    self.stop.wait(remaining)
-        except Exception as error:
-            # Recording is evidence, not control: a failure here never stops a run.
-            # Keep the message: it is our own diagnostic, not provider output.
-            self.error = '%s: %s' % (type(error).__name__, error)
+                if frame is not None:
+                    for out in active:
+                        try:
+                            out.write(frame)
+                        except Exception as exc:
+                            out.error = f'{type(exc).__name__}: {exc}'
+                self.stop.wait(max(0, 1 / self.fps - (time.monotonic() - tick)))
+        except Exception as exc:
+            for out in self.outputs.values():
+                out.error = out.error or f'{type(exc).__name__}: {exc}'
         finally:
-            if writer is not None:
-                writer.release()
+            for out in self.outputs.values():
+                try:
+                    out.close()
+                except Exception as exc:
+                    out.error = out.error or f'{type(exc).__name__}: {exc}'
 
     def finish(self):
         self.stop.set()
-        if self.thread:
-            self.thread.join(10)
-            if self.thread.is_alive(): self.error = 'recording_close_unconfirmed'
-        return {'file': self.path.name, 'frames': self.frames, 'fps': self.fps,
-                'seconds': round(time.time() - (self.started_s or time.time()), 2),
-                'error': self.error,
-                'written': self.path.is_file() and self.path.stat().st_size > 0}
+        self.thread.join(10)
+        if self.thread.is_alive():
+            for out in self.outputs.values():
+                out.error = 'recording_close_unconfirmed'
+        return {key: out.receipt(time.monotonic() - self.started) for key, out in self.outputs.items()}
 
 
 class AttemptRecording:
-    """Starts one recorder per requested camera and collects their receipts.
-
-    Videos sit in the experiment folder next to the before/after stills, not in
-    the version folder: the executor creates that one itself and refuses to
-    reuse an existing directory.
-    """
-
     def __init__(self, runtime, folder, cameras, version, fps=DEFAULT_FPS):
-        self.runtime, self.folder = runtime, Path(folder)
-        self.cameras = [c for c in (cameras or []) if c in runtime.adapter.cameras]
+        self.owners, self.folder = runtime.adapter.cameras, Path(folder)
+        self.groups = recording_streams(cameras, None)
         self.version, self.fps = version, fps
-        self.recorders = {}
-        self.failures = {}
+        self.recorders, self.results = [], {}
 
     def __enter__(self):
-        for name in self.cameras:
+        for name, channels in self.groups.items():
             try:
-                owner = self.runtime.adapter.cameras[name]
-                path = self.folder / ('camera-' + self.version + '-' + name + '.mp4')
-                self.recorders[name] = CameraRecorder(owner, path, self.fps).start()
-            except Exception as error:
-                self.failures[name] = dict(written=False, frames=0, error=str(error))
+                stem = f'camera-{self.version}-{name}'
+                outputs = {key: _Video(self.folder / (stem + ('-depth' if kind == 'depth' else '') + '.mp4'), kind, self.fps)
+                           for key, kind in channels.items()}
+                self.recorders.append(CameraRecorder(self.owners[name], outputs, self.fps).start())
+            except Exception as exc:
+                self.results.update({key: dict(written=False, frames=0, error=str(exc)) for key in channels})
         return self
 
     def __exit__(self, *error):
-        self.results = {**self.failures, **{name: recorder.finish() for name, recorder in self.recorders.items()}}
+        for recorder in self.recorders:
+            recorder.stop.set()
+        for recorder in self.recorders:
+            self.results.update(recorder.finish())
         return False
 
     def receipts(self):

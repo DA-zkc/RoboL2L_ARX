@@ -50,7 +50,7 @@ const { chromium } = require("playwright-core"),
         .waitFor();
     const setHash = (h) => page.evaluate((v) => (location.hash = v), h);
     await page.getByRole("button", { name: "Correct the scene" }).click();
-    await page.locator("#manual-workspace").waitFor();
+    await page.locator("#task-manual .mc-workspace").waitFor();
     await page.getByRole("button", { name: "Right arm", exact: true }).click();
     await page.getByLabel("Target (%)").fill("37");
     assert(
@@ -122,13 +122,12 @@ const { chromium } = require("playwright-core"),
     s.paused = false;
     s.experiment.status = "reviewing";
     s.experiment.review_preparation_available = true;
-    await expectGuide("review-preparation");
-    assert.equal(
-      await page
-        .locator('#safety-next [data-contract$="/review-preparation"]')
-        .count(),
-      3,
-    );
+    await expectGuide("attention"); // The fixture still reports its cameras offline.
+    assert.equal(await page.locator('#safety-next [data-contract$="/review-preparation"]').count(),0);
+    await setHash("desk");
+    await page.locator('#task [data-contract$="/review-preparation"]').first().waitFor();
+    assert.equal(await page.locator('#task [data-contract$="/review-preparation"]').count(),2);
+    await setHash("safety");
     s.experiment.status = "error";
     s.experiment.model_retry_supported = true;
     await expectGuide("model");

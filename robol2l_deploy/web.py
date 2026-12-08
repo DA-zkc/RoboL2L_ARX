@@ -126,9 +126,19 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
             response.raise_for_status()
             return response.json()
     from studio_preview.error_guide import next_step
-    if os.environ.get('ROBOL2L_ARX_STUDIO') == '1' and os.environ.get('ROBOL2L_MANAGED_SESSION') and runtime.adapter.describe().get('embodiment') == 'arx_x5_2023_dual':
+    studio = os.environ.get('ROBOL2L_ARX_STUDIO') == '1' and bool(os.environ.get('ROBOL2L_MANAGED_SESSION')) and runtime.adapter.describe().get('embodiment') == 'arx_x5_2023_dual'
+    if studio:
         from studio_preview.native_ui import native_surface
         base = native_surface(base)
+    def check_recovery_access():
+        if manual.owner: raise ValueError('recovery_manual_control_owned')
+        robot=runtime.health_snapshot()['robot']
+        # A down CAN link uses the existing supported CAN-repair path.
+        if any(c.get('up') is False for c in robot.get('can',{}).values()): return
+        p=robot.get('power_feedback')
+        if p in ('active_undervoltage','verifying','unverified_voltage_feedback') or (p=='retained_protection' and robot.get('stale')):
+            raise ValueError('wait_for_fresh_voltage_feedback')
+
     class Handler(base):
         def send(self, code, value, content_type="application/json"):
             if code >= 400 and isinstance(value, dict) and 'error' in value:
@@ -137,6 +147,15 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
 
         def do_GET(self):
             parsed=urlparse(self.path);route=parsed.path
+            if studio and route.rstrip("/") in ("/hardware","/hardware/calibration","/hardware/manual-control"):
+                if not self.trusted():return self.send(403,{'error':'origin_rejected'})
+                from studio_preview.native_ui import studio_location
+                self.send_response(302)
+                self.send_header('Location',studio_location(route.rstrip("/"),parsed.query))
+                self.send_header('Cache-Control','no-store')
+                self.send_header('Content-Length','0')
+                self.end_headers()
+                return
             if route not in manual_assets and route not in calibration_assets and route not in ('/hardware','/hardware.js','/hardware.css','/cap-chat.js','/experiment.js') and not route.startswith('/api/hardware/'):
                 return super().do_GET()
             if not self.trusted():return self.send(403,{'error':'origin_rejected'})
@@ -178,7 +197,7 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                     return self.send(200,recovery_proxy('GET'))
                 if route == '/api/hardware/calibration/status':
                     require_arx()
-                    return self.send(200, dict(session=calibration.status(), teach=teach.status(),
+                    return self.send(200, dict(session=calibration.panel_status(), teach=teach.status(), explicit_capture_only=True, manual_report_save=True,
                                                dictionaries=DICTIONARIES))
                 if route == '/api/hardware/manual-positioning/status':
                     require_arx()
@@ -241,7 +260,23 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                     return self.send(200,path.read_bytes(),'video/mp4')
                 if route=='/api/hardware/experiment/export':
                     name=parse_qs(parsed.query)['id'][0]
-                    return self.send(200,experiment.archive(name),'application/zip')
+                    import shutil, tempfile
+                    with tempfile.TemporaryFile() as archive:
+                        experiment.archive(name, output=archive)
+                        size = archive.tell()
+                        archive.seek(0)
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'application/zip')
+                        self.send_header('X-Content-Type-Options', 'nosniff')
+                        self.send_header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
+                        self.send_header('Content-Length', str(size))
+                        self.send_header('Cache-Control', 'no-store')
+                        self.end_headers()
+                        try:
+                            shutil.copyfileobj(archive, self.wfile, 256 * 1024)
+                        except (BrokenPipeError, ConnectionResetError):
+                            pass
+                    return
                 if route=='/api/hardware/experiment/image':
                     query=parse_qs(parsed.query)
                     session=query['session'][0];name=query['file'][0]
@@ -431,15 +466,17 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                 if (manual.owner or entered_version!=manual.version) and route not in (
                         '/api/hardware/experiment/pause','/api/hardware/experiment/end',
                         '/api/hardware/recovery/prepare','/api/hardware/recovery','/api/hardware/emergency-stop/release',
-                        '/api/hardware/operator/revoke') and not (route=='/api/hardware/pause' and body=={'paused':True}):
+                        '/api/hardware/operator/revoke','/api/hardware/calibration/release','/api/hardware/calibration/release-and-capture') and not (route=='/api/hardware/pause' and body=={'paused':True}):
                     raise ValueError('manual_control_active_or_changed')
                 if route == '/api/hardware/experiment/summary' and set(body) == {'session_id','summary'}:
                     # Archive annotation is independent of robot/control state.
                     return self.send(200, experiment.set_operator_summary(**body))
                 if route == '/api/hardware/recovery':
+                    check_recovery_access()
                     if set(body)-{'request_id','hardware_supported','inspection_confirmed'}:raise ValueError('invalid_recovery_request')
                     return self.send(202,recovery_proxy('POST',body))
                 if route == '/api/hardware/recovery/prepare' and body == {}:
+                    check_recovery_access()
                     if runtime.describe()['busy'] or experiment.busy() or teach.token:
                         raise ValueError('cancel_active_operation_before_recovery')
                     runtime.paused=True
@@ -523,13 +560,9 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                 if route.startswith('/api/hardware/calibration/'):
                     require_arx()
                     action = route.rsplit('/', 1)[-1]
-                    if action == 'auto-cancel' and set(body) == {'id'}:
-                        calibration.checked(body['id'])
-                        if teach.mode != 'auto_capture':
-                            raise ValueError('no_automatic_capture_active')
-                        return self.send(200, teach.hold())
-                    if action in ('heartbeat', 'release') and set(body) == {'token'}:
-                        teach.signal(body['token'], action == 'release')
+                    if action in ('heartbeat', 'release', 'release-and-capture') and set(body) == {'token'}:
+                        # Stale Studio tabs still send release-and-capture. Always release safely, without sampling.
+                        teach.signal(body['token'], action != 'heartbeat')
                         return self.send(200, teach.status())
                     operator.idle()
                     if experiment.active() or teach.token:
@@ -539,8 +572,10 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                             value = calibration.start(body['board'])
                         elif action == 'capture' and set(body) == {'side', 'id'}:
                             value = calibration.capture(body['side'], body['id'])
-                        elif action == 'solve' and set(body) == {'id'}:
+                        elif action in ('solve', 'preview-solve') and set(body) == {'id'}:
                             value = calibration.calculate(body['id'])
+                        elif action == 'save-report' and set(body) == {'id', 'draft_id'}:
+                            value = calibration.save_report(body['id'], body['draft_id'])
                         elif action in ('acknowledge-parked','recheck-hold') and set(body) == {'id','side','confirmed'} and body['confirmed'] is True:
                             calibration.checked(body['id'])
                             value = teach.acknowledge_parked(body['side'], recheck_hold=action=='recheck-hold')
@@ -550,21 +585,10 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                                 raise ValueError('station_faulted_or_paused')
                             # Start the key worker only after releasing this preflight lease.
                             value = None
-                        elif action == 'auto-start' and set(body) == {'side', 'id', 'window_s', 'joint_range_rad'}:
-                            from .arx_calibration_auto import settings
-                            calibration.checked(body['id'])
-                            settings(body['window_s'], body['joint_range_rad'])
-                            if runtime.faulted or runtime.paused or runtime.emergency_stopped:
-                                raise ValueError('station_faulted_or_paused')
-                            value = None
                         else:
                             raise ValueError('invalid_calibration_request')
                     if action == 'prepare':
                         value = teach.prepare(body['side'])
-                    elif action == 'auto-start':
-                        side, batch = body['side'], body['id']
-                        value = teach.prepare(side, auto_config={k: body[k] for k in ('window_s', 'joint_range_rad')},
-                            auto_capture=lambda context, cancelled: calibration.capture_automatic(side, batch, context, cancelled))
                     return self.send(200, value)
                 if teach.token and route != '/api/hardware/pause':
                     raise ValueError('手动摆位中，请先锁定当前位置 / Finish manual positioning first')
@@ -637,7 +661,7 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                         if action=='start' and set(body)<={'goal','criteria','confirmed','speed_factor','record_cameras','reset_speed_multiplier','meta_condition','meta_library','expected_start_pose'} and {'goal','criteria','confirmed'}<=set(body):
                             if runtime.describe()['busy']:raise ValueError('station_busy')
                             return self.send(202,experiment.start(**body))
-                        if action=='replay' and set(body)=={'session_id','version','confirmed','expected_attempt','expected_replays','record_global'}:
+                        if action=='replay' and set(body) - {'record_global_depth'} == {'session_id','version','confirmed','expected_attempt','expected_replays','record_global'}:
                             return self.send(202,experiment.replay_version(**body))
                         if action=='retry-initialization' and set(body)=={'session_id','confirmed','expected_retries'}:
                             return self.send(202,experiment.retry_initialization(**body))

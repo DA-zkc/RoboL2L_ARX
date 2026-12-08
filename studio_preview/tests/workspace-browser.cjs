@@ -57,15 +57,15 @@ const { chromium } = require("playwright-core"),
     await page.getByRole("button", { name: "Close dialog" }).click();
     await page.locator("[data-draft=goal]").fill("QA browser draft");
     await page.locator("[data-draft=criteria]").fill("Only local text");
-    await page.getByRole("button", { name: "Review setup" }).click();
-    await page
-      .getByRole("heading", { name: "Review experiment setup" })
-      .waitFor();
     assert(
       await page
         .getByRole("button", { name: "Start experiment", exact: true })
         .isDisabled(),
     );
+    await page.getByRole("button", { name: "Review setup" }).click();
+    await page
+      .getByRole("heading", { name: "Review experiment setup" })
+      .waitFor();
     await page.getByRole("button", { name: "Close dialog" }).click();
     await page.reload();
     await page.locator("[data-draft=goal]").waitFor();
@@ -83,9 +83,8 @@ const { chromium } = require("playwright-core"),
     await page.getByRole("link", { name: "Calibration", exact: true }).click();
     await page.getByRole("button", { name: "Board & capture" }).click();
     await page.getByLabel("Columns", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Camera view" }).click();
     await page.waitForFunction(
-      () => document.querySelector("#frame")?.naturalWidth > 0,
+      () => [...document.querySelectorAll("#cal-cameras img")].filter(img => img.naturalWidth && !img.hidden).length === 3,
     );
     await page.getByRole("link", { name: "Tasks & models" }).click();
     await page

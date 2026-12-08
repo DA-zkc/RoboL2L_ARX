@@ -11,12 +11,12 @@ from .recording import AttemptRecording
 
 class ExperimentReplay:
     def replay_version(self, session_id, version, confirmed, expected_attempt,
-                       expected_replays, record_global=False):
+                       expected_replays, record_global=False, record_global_depth=False):
         from cap_harness.runtime import _ProgramValidator
         from .experiment import TERMINAL, WAITING
 
         with self.lock:
-            if confirmed is not True or type(record_global) is not bool:
+            if confirmed is not True or type(record_global) is not bool or type(record_global_depth) is not bool:
                 raise ValueError('explicit_replay_confirmation_required')
             if self.busy() or self.runtime.describe()['busy']:
                 raise ValueError('experiment_busy')
@@ -42,7 +42,7 @@ class ExperimentReplay:
                 raise ValueError('experiment_device_changed')
             if candidate.get('reset_target'):
                 self.fixed_initial_pose.validate(candidate['reset_target'])
-            if record_global and 'global' not in self.runtime.adapter.cameras:
+            if (record_global or record_global_depth) and 'global' not in self.runtime.adapter.cameras:
                 raise ValueError('global_camera_unavailable')
             # Verify the exact original program before any return movement.
             source = entry['source']
@@ -67,7 +67,7 @@ class ExperimentReplay:
             self.folder = self.directory / session_id
             run = dict(id=uuid4().hex, version=version, source_sha256=digest,
                        program_id=entry.get('program_id'), source_file=relative,
-                       status='returning', requested_s=time.time(), record_global=record_global,
+                       status='returning', requested_s=time.time(), record_global=record_global, record_global_depth=record_global_depth,
                        synthetic=self.runtime.adapter.synthetic, physical_task_success=False)
             self.state.setdefault('replays', []).append(run)
             self.replay = run
@@ -86,6 +86,7 @@ class ExperimentReplay:
         def stopped():
             return self.stop.is_set() or self.runtime.paused
 
+        cameras = (['global'] if run['record_global'] else []) + (['global:depth'] if run.get('record_global_depth') else [])
         recording = None
         terminal_status = None
         try:
@@ -103,7 +104,7 @@ class ExperimentReplay:
             self._authorize()
             update(status='executing')
             recording = AttemptRecording(self.runtime, self.folder,
-                                         ['global'] if run['record_global'] else [], 'replay-' + run['id'])
+                                         cameras, 'replay-' + run['id'])
             try:
                 with recording:
                     try:
@@ -138,11 +139,11 @@ class ExperimentReplay:
                 if recording is not None:
                     try:
                         videos = recording.receipts()
-                        if run['record_global'] and 'global' not in videos:
-                            videos['global'] = dict(written=False, error='recording_not_started')
+                        for camera in cameras:
+                            videos.setdefault(camera, dict(written=False, error='recording_not_started'))
                         update(videos=videos)
                     except Exception as error:
-                        update(videos={'global': dict(written=False, error=type(error).__name__)})
+                        update(videos={key: dict(written=False, error=type(error).__name__) for key in cameras or ['global']})
             finally:
                 with self.lock:
                     if terminal_status is not None:

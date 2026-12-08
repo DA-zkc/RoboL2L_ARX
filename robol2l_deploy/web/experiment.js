@@ -28,7 +28,7 @@ function directReplayBlocked(snapshot, sid, version) {
   document.head.append(style);
   const panel = document.createElement('article');
   panel.id = 'direct-replay-panel'; panel.className = 'card';
-  panel.innerHTML = '<h1>手动重跑 / Manual replay</h1><h2 id="direct-replay-goal"></h2><p id="direct-replay-version"></p><p>点击后先复位双臂和夹爪，再执行所选版本原代码一次。请先摆好篮子或道具。</p><p id="direct-replay-state" role="status">正在读取状态</p><div class="actions"><button id="direct-replay-run" class="primary" disabled>复位并重跑</button><button id="direct-replay-refresh">刷新状态</button></div><label><input id="direct-replay-video" type="checkbox"> 同时录制 global 相机</label><p id="direct-replay-result" role="status"></p><a id="direct-replay-full">查看完整实验记录</a>';
+  panel.innerHTML = '<h1>手动重跑 / Manual replay</h1><h2 id="direct-replay-goal"></h2><p id="direct-replay-version"></p><p>点击后先复位双臂和夹爪，再执行所选版本原代码一次。请先摆好篮子或道具。</p><p id="direct-replay-state" role="status">正在读取状态</p><div class="actions"><button id="direct-replay-run" class="primary" disabled>复位并重跑</button><button id="direct-replay-refresh">刷新状态</button></div><label><input id="direct-replay-video" type="checkbox"> global 彩色 / Color</label> <label><input id="direct-replay-depth" type="checkbox">global 深度 / Depth</label><p id="direct-replay-result" role="status"></p><a id="direct-replay-full">查看完整实验记录</a>';
   document.querySelector('main').prepend(panel);
   const node = id => document.getElementById('direct-replay-' + id);
   node('version').textContent = '所选版本：' + version;
@@ -73,7 +73,7 @@ function directReplayBlocked(snapshot, sid, version) {
       const reason = directReplayBlocked(snapshot, sid, version);
       if (reason) { node('result').textContent = reason; return; }
       const body = {session_id:sid, version, confirmed:true, expected_attempt:snapshot.record.attempts,
-        expected_replays:(snapshot.record.replays || []).length, record_global:node('video').checked};
+        expected_replays:(snapshot.record.replays || []).length, record_global:node('video').checked, ...(node('depth').checked ? {record_global_depth:true} : {})};
       submitted = true;
       const response = await fetch('/api/hardware/experiment/replay', {method:'POST',
         headers:{'Content-Type':'application/json','X-Console-Request':'1','X-Session-Id':snapshot.hardware.session_id}, body:JSON.stringify(body)});
@@ -416,14 +416,19 @@ function directReplayBlocked(snapshot, sid, version) {
     const key = record.session_id + ':' + entry.version;
     check.checked = replayVideoChoices.get(key) || false;
     check.onchange = () => replayVideoChoices.set(key, check.checked);
-    label.append(check, document.createTextNode('global 录像 / Record'));
+    label.append(check, document.createTextNode('global 彩色 / Color'));
+    const depthLabel = el('label', 'exp-replay-video'), depth = document.createElement('input');
+    depth.type = 'checkbox';
+    depth.checked = replayVideoChoices.get(key + ':depth') || false;
+    depth.onchange = () => replayVideoChoices.set(key + ':depth', depth.checked);
+    depthLabel.append(depth, document.createTextNode('global 深度 / Depth'));
     button.onclick = async event => {
       event.preventDefault(); event.stopPropagation();
       if (button.disabled || replaySubmitting) return;
       const current = record.session_id === experiment.session_id ? experiment : record;
       const body = {session_id: record.session_id, version: entry.version, confirmed: true,
         expected_attempt: current.attempts, expected_replays: (current.replays || []).length,
-        record_global: check.checked};
+        record_global: check.checked, ...(depth.checked ? {record_global_depth:true} : {})};
       replaySubmitting = true; renderReplayControls();
       try {
         await request('experiment/replay', body);
@@ -432,7 +437,7 @@ function directReplayBlocked(snapshot, sid, version) {
       } catch (error) { notice(error); }
       finally { replaySubmitting = false; renderReplayControls(); }
     };
-    row.append(button, label);
+    row.append(button, label, depthLabel);
     return row;
   }
 
@@ -951,7 +956,7 @@ function directReplayBlocked(snapshot, sid, version) {
     speed.closest('label').hidden = false;
     speed.min = arx ? '0' : '0.01';
     speed.step = arx ? 'any' : '0.01';
-    if (arx) speed.removeAttribute('max'); else speed.max = '1';
+    speed.max = '1';
     speedNote.hidden = false;
     $('exp-reset-speed-field').hidden = !arx;
     $('exp-reset-speed-note').hidden = !arx;
@@ -962,7 +967,7 @@ function directReplayBlocked(snapshot, sid, version) {
       ? '4 · 推荐速度系数（相对默认） / Recommended speed multiplier'
       : '4 · 推荐运行速度 / Recommended speed factor';
     speedNote.textContent = arx
-      ? '取值 > 0；1 为默认速度，0.1 约为默认速度的 1/10，越小越慢。 / Value > 0; 1 = default speed, 0.1 ≈ 1/10 speed; smaller is slower.'
+      ? '取值 0 < s ≤ 1；1 为默认速度，0.1 约为默认速度的 1/10，越小越慢。 / 0 < s ≤ 1; 1 = default speed, 0.1 ≈ 1/10 speed; smaller is slower.'
       : '取值 0 < s ≤ 1；1 为默认速度，越小越慢。 / Range: 0 < s ≤ 1; 1 = default speed; smaller is slower.';
   }
 
@@ -1783,7 +1788,8 @@ function directReplayBlocked(snapshot, sid, version) {
       host.append(el('p', 'exp-trail-hint', '未检测到相机 / No cameras reported'));
       return;
     }
-    for (const name of cameraNames) {
+    for (const camera of cameraNames) for (const depth of [false, true]) {
+      const name = depth ? camera + ':depth' : camera;
       const label = el('label', 'exp-check');
       const box = document.createElement('input');
       box.type = 'checkbox';
@@ -1793,7 +1799,7 @@ function directReplayBlocked(snapshot, sid, version) {
         if (box.checked) recordWanted.add(name); else recordWanted.delete(name);
         renderPresets();
       };
-      label.append(box, document.createTextNode(name));
+      label.append(box, document.createTextNode(camera + (depth ? ' 深度 / Depth' : ' 彩色 / Color')));
       host.append(label);
     }
   }

@@ -13,7 +13,7 @@ def fields(d,keys):
     return clean({k:d[k] for k in keys.split() if isinstance(d,dict) and k in d})
 def experiment(d):
     if not isinstance(d,dict) or d.get('synthetic') is True:return None
-    out=fields(d,'reference_material speed_default_factor speed_recommendation_factor initialization_retry_count goal criteria status attempts maximum_attempts busy reason active_replay stage node outcome operator_summary physical_task_success gate model_failure model_failure_blocks_reset model_progress reset_speed_multiplier speed_factor model_retry_supported review_retry_supported initialization_retry_available fixed_initial_pose_error steps')
+    out=fields(d,'reference_material speed_default_factor speed_recommendation_factor initialization_retry_count goal criteria status attempts maximum_attempts busy reason active_replay stage node outcome operator_summary physical_task_success gate model_failure model_failure_blocks_reset model_progress reset_speed_multiplier speed_factor model_retry_supported review_retry_supported initialization_retry_available fixed_initial_pose_error recording_channels steps')
     out['session_id']=d.get('session_id');out['fixed_initial_pose']=fields(d.get('fixed_initial_pose'),'id saved_at robot_state gripper_native_readings_rad');out['versions']=[fields(v,'version status counted reason outcome')|{'revisions':len(v.get('programs') or [v])} for v in d.get('versions',[]) if isinstance(v,dict)]
     out['review_preparation_available']=bool(d.get('review_preparation_token')) and d.get('status')=='reviewing'
     return out
@@ -25,14 +25,14 @@ def record(d):
 def safety(h,c,raw):
     robot=h.get('robot') or {}
     return {'health':fields(h,'faulted paused busy recovery_requires_inspection data_fault active_operation last_operation'),
-            'robot':fields(robot,'available stale native_fault client_lost can thermal_alerts'),
+            'robot':fields(robot,'available stale native_fault client_lost can thermal_alerts power_feedback'),
             'arms':{k:fields(v,'state stale available fault holding holding_verified motors') for k,v in (robot.get('arms') or {}).items()},
             'stop':fields(c.get('software_stop') or {},'latched supported receipt manual_override'),
             'jobs':clean(raw.get('jobs',{})), 'last_execution':fields(raw.get('last_execution'),'status error endpoint_accuracy final_errors diagnostics')}
 def calibration(d):
     session=(d or {}).get('session') or {}
-    return {'board':clean(session.get('board',{})), 'samples':[fields(x,'id side time captured_s') for x in session.get('samples',[])],
-            'report':clean(session.get('report')), 'teach':clean((d or {}).get('teach')), 'dictionaries':(d or {}).get('dictionaries',[])}
+    return {'board':clean(session.get('board',{})), 'samples':[fields(x,'id side time captured_s rms_px') for x in session.get('samples',[])],
+            'report':clean(session.get('report')), 'draft_id':session.get('draft_id'), 'manual_report_save':(d or {}).get('manual_report_save') is True, 'teach':clean((d or {}).get('teach')), 'dictionaries':(d or {}).get('dictionaries',[])}
 RES={'setup':('experiment/settings','experiment/presets','experiment/skills'), 'diagnostics':('operator','cap/state','evidence','manual-positioning/status'), 'recovery':('emergency-stop','recovery')}
 def project(key,d):
     if key=='experiment/settings':

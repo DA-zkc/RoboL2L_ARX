@@ -71,7 +71,7 @@ const path = require("node:path");
           return {
             log: log.top,
             cam: cam.top,
-            gap: log.top - cam.bottom,
+            gap: log.top - Math.max(cam.bottom, task.bottom),
             taskFont: parseFloat(
               getComputedStyle(document.querySelector(".task-excerpt"))
                 .fontSize,
@@ -85,7 +85,7 @@ const path = require("node:path");
       const start = await geometry();
       assert(start.width <= w);
       assert(start.taskFont <= 16);
-      assert(start.gap < 42, "gap below camera " + JSON.stringify(start));
+      assert(start.gap < 42, "gap below desk " + JSON.stringify(start));
       const shot = process.env.STUDIO_QA_DIR;
       if (shot && (w === 1920 || w === 390))
         await page.screenshot({ path: path.join(shot, w + "-desk.png") });
@@ -129,7 +129,7 @@ const path = require("node:path");
       assert(Math.abs((await geometry()).log - longer.log) < 1);
       console.log(
         w +
-          "px: camera-to-record gap " +
+          "px: desk-to-record gap " +
           start.gap +
           "px, task font " +
           start.taskFont +

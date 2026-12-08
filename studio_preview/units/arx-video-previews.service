@@ -1,0 +1,9 @@
+[Unit]
+Description=Prepare ARX history videos for browser playback
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B %h/RoboL2L_ARX/studio_preview/tools/video_previews.py
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+NoNewPrivileges=yes

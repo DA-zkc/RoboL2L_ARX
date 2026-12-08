@@ -41,15 +41,9 @@ const { chromium } = require("playwright-core"),
       (process.env.STUDIO_TEST_URL || "http://127.0.0.1:8782") + "/panel",
     );
     await p.locator("[data-guide=scene]").waitFor();
-    for (const [name, href] of [
-      ["Manual control →", "#manual/gripper"],
-      ["Reset options →", "#safety"],
-      ["Inspect hardware →", "#hardware"],
-    ])
-      assert.equal(
-        await p.getByRole("link", { name, exact: true }).getAttribute("href"),
-        href,
-      );
+    assert.equal(await p.getByRole("link",{name:"Reset options →",exact:true}).count(),0);
+    await p.locator("#task").getByRole("button",{name:"Reset",exact:true}).waitFor();
+    assert.equal(await p.getByRole("link",{name:"Inspect hardware →",exact:true}).getAttribute("href"),"#hardware");
     await p.evaluate(() => (location.hash = "tools"));
     await p
       .getByRole("heading", { name: "Advanced tools", exact: true })
@@ -98,7 +92,7 @@ const { chromium } = require("playwright-core"),
     assert.match(p.url(), /#desk$/);
     assert.deepEqual(errors, []);
     console.log(
-      "Three right-arrow destinations verified. Sidebar labels stayed fixed during wheel input at seven heights. Short-window navigation and unknown-outcome recovery passed.",
+      "Desk reset and hardware destinations verified. Sidebar labels stayed fixed during wheel input at seven heights. Short-window navigation and unknown-outcome recovery passed.",
     );
   } finally {
     await b.close();
