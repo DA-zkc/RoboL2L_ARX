@@ -3,6 +3,7 @@ import {
   stationCommand,
   stationButton,
   initializeStation,
+  observeStationStop,
   operatorMode,
   metaSetup,
 } from "./station.mjs";
@@ -234,8 +235,26 @@ async function frames() {
 function navigate() {
   dropCam();
   const [room, section] = location.hash.slice(1).split("/");
+  const oldRoom = {
+    "experiment-panel": "desk",
+    "observe-panel": "hardware",
+    "motion-panel": "tools/motion",
+    "perception-panel": "tools/perception",
+    "cap-panel": "tools/agent",
+  };
+  if (Object.hasOwn(oldRoom, room)) {
+    location.replace("#" + oldRoom[room]);
+    return;
+  }
   page = room;
   manualInitial = section || "gripper";
+  if (page === "calibration" && ["status", "board", "view"].includes(section))
+    calPane = section === "view" ? "status" : section;
+  if (
+    page === "tools" &&
+    ["api", "motion", "perception", "agent", "evidence"].includes(section)
+  )
+    toolTab = section;
   if (page === "library" && ["tasks", "models", "refs"].includes(section))
     setupTab = section;
   if (!Object.hasOwn(rooms, page)) page = "desk";
@@ -343,13 +362,14 @@ function flags(s) {
   if (d.robot?.thermal_alerts?.length) a.push("Motor temperature warning");
   return a;
 }
+let guidedPowerSession = null;
 let previousSample = false,
   lastCritical = "",
   manualInitial = "gripper",
   manualDesk = null;
 const consoleLink = operatorMode
   ? '<a class="textlink" href="#safety">Safety &amp; recovery →</a>'
-  : '<a class="textlink" href="http://127.0.0.1:8772/panel#experiment-panel" target="_blank" rel="noopener noreferrer">Authorized console →</a>';
+  : '<a class="textlink" href="http://127.0.0.1:8772/panel#desk" target="_blank" rel="noopener noreferrer">Authorized console →</a>';
 const steps = {
   attention: [
     "Station needs attention",
@@ -464,12 +484,23 @@ function safetyStep(s, k) {
       (stop.supported
         ? locked("safety", "software-stop", "Request stop again")
         : "");
+  if (k === "unconfirmed" && (operatorMode || deviceProblem(s)))
+    actions += locked(
+      "safety",
+      "recover-devices",
+      "Inspect and recover devices",
+    );
   if (["latched", "takeover"].includes(k))
     actions =
       jump("guide", "Manual takeover") +
       (k === "latched"
         ? deviceProblem(s)
-          ? many("safety", "prepare-recovery recover-devices")
+          ? many(
+              "safety",
+              operatorMode
+                ? "recover-devices"
+                : "prepare-recovery recover-devices",
+            )
           : !s.busy && !e.busy
             ? locked("safety", "release-stop", "Clear software stop")
             : ""
@@ -477,7 +508,12 @@ function safetyStep(s, k) {
   if (k === "fault")
     actions =
       '<a class="action" href="#hardware">Inspect hardware →</a>' +
-      many("safety", "cancel-operation prepare-recovery recover-devices") +
+      many(
+        "safety",
+        operatorMode
+          ? "cancel-operation recover-devices"
+          : "cancel-operation prepare-recovery recover-devices",
+      ) +
       (pos?.teach?.can_recheck_hold ? locked("hardware", "recheck-hold") : "") +
       (pos?.teach?.can_acknowledge
         ? locked("hardware", "acknowledge-parked")
@@ -539,6 +575,13 @@ function safetyStep(s, k) {
     "Station status",
     "Physical E-stop status must be checked on site.",
   ];
+  const power = s?.diagnosis?.robot?.power_feedback;
+  const powerHint =
+    power === "retained_protection"
+      ? "The motors no longer report undervoltage. Controller protection is still latched."
+      : power === "active_undervoltage"
+        ? "Motors currently report undervoltage. Support the arms and check the station power supply."
+        : "";
   const hint =
     k === "model" || k === "run-error"
       ? nextStep(
@@ -550,7 +593,9 @@ function safetyStep(s, k) {
             : e.reason ||
                 (k === "model" ? "model_request_failed" : "outcome_unknown"),
         )
-      : note;
+      : powerHint && ["fault", "unconfirmed", "latched"].includes(k)
+        ? powerHint + " " + note
+        : note;
   return `<section class="safety-step" data-guide="${E(k)}"><h2>${name}</h2><p>${E(hint)}</p><div class="actions">${actions}</div></section>`;
 }
 let stationManual = null;
@@ -586,7 +631,7 @@ function manual(s) {
   if (viewKey !== "manual") {
     stateBody(
       "manual",
-      `<div class="manual-layout"><div>${camera()}</div><section class="mc-workspace" id="manual-workspace"></section></div><p><a class="textlink" href="http://127.0.0.1:8772/panel#observe-panel" target="_blank" rel="noopener noreferrer">Authorized control panel →</a></p>`,
+      `<div class="manual-layout"><div>${camera()}</div><section class="mc-workspace" id="manual-workspace"></section></div><p><a class="textlink" href="http://127.0.0.1:8772/panel#manual" target="_blank" rel="noopener noreferrer">Authorized control panel →</a></p>`,
     );
     manualDesk = manualWorkspace($("#manual-workspace"), null, manualInitial);
     camInfo();
@@ -625,10 +670,19 @@ function rail(s) {
     .map(([l, v]) => `<div><small>${l}</small><b>${E(v)}</b></div>`)
     .join("")}<a href="#hardware">Inspect hardware →</a></div>`;
 }
-const authorizedLink = (href, label) =>
-  operatorMode && href.includes("8772/panel")
-    ? '<a class="textlink" href="/hardware#experiment-panel">Station diagnostics →</a>'
-    : `<a class="textlink" href="${operatorMode && href.endsWith("8772/") ? "http://127.0.0.1:8772/station" : href}" target="_blank" rel="noopener noreferrer">${E(label)} →</a>`;
+const authorizedLink = (href, label) => {
+  const target =
+    href === "#calibration/board"
+      ? operatorMode
+        ? "#calibration/board"
+        : "http://127.0.0.1:8772/panel#calibration"
+      : href.endsWith("8772/")
+        ? "http://127.0.0.1:8772/station"
+        : operatorMode
+          ? "#safety"
+          : "http://127.0.0.1:8772/panel#desk";
+  return `<a class="textlink" href="${target}">${E(label)} →</a>`;
+};
 function experimentSetup() {
   const sk = aux.setup?.["experiment/skills"];
   const meta = metaSetup(draft, sk);
@@ -656,7 +710,7 @@ function paintExperimentSetup() {
   const input = document.querySelector(selector);
   if (!input || (editing && previous === input)) return;
   input.value = draft.speed;
-  if (editing) input.focus({preventScroll: true});
+  if (editing) input.focus({ preventScroll: true });
 }
 function draftPanel() {
   return `<div class="workform"><div class="kicker">Experiment preparation</div><h2>New experiment</h2><label>Task goal<textarea data-draft="goal" rows="2" placeholder="What should the robot do?">${E(draft.goal)}</textarea></label><label>Success criteria<textarea data-draft="criteria" rows="2" placeholder="What should the final scene look like?">${E(draft.criteria)}</textarea></label><div id="setup-params"></div><div id="draft-preflight"></div><div class="draft-actions">${action("review", "Review setup →")}<a class="action" href="#library/tasks">Load a saved task →</a>${action("scene-controls", "Correct the scene")}</div><small id="draft-status">Saved in this browser only</small></div>`;
@@ -693,7 +747,7 @@ function review() {
       )
       .join(
         "",
-      )}</fieldset>${locked("experiment", "start")}<p class="note">This draft stays in this browser. ${operatorMode ? "" : authorizedLink("http://127.0.0.1:8772/panel#experiment-panel", "Open authorized experiment console")}</p>`,
+      )}</fieldset>${locked("experiment", "start")}<p class="note">This draft stays in this browser. ${operatorMode ? "" : authorizedLink("http://127.0.0.1:8772/panel#desk", "Open authorized experiment console")}</p>`,
   );
 }
 const retryFor = (e) =>
@@ -1198,11 +1252,16 @@ function mainPage() {
 function paint() {
   const s = physical?.online ? physical : null;
   if (operatorMode) {
+    observeStationStop(s);
     const ready = s?.diagnosis?.stop?.supported === true;
     const stop = $("#top [data-station-stop]");
     if (stop) {
-      stop.querySelector("span").textContent = ready ? "Software stop" : "Software stop · unverified";
-      stop.title = ready ? "Request a software stop for both arms" : "Stop channel unverified. Use the physical E-stop in an emergency.";
+      stop.querySelector("span").textContent = ready
+        ? "Software stop"
+        : "Software stop · unverified";
+      stop.title = ready
+        ? "Request a software stop for both arms"
+        : "Stop channel unverified. Use the physical E-stop in an emergency.";
     }
   }
   const b = $("#connection");
@@ -1316,12 +1375,54 @@ async function states() {
     historyChosen = "";
     selected.clear();
     capTurn = null;
-    $("#details")?.close();
+    if (operatorMode && s.online) {
+      try {
+        const current = await fetch("/api/hardware/session", {
+          cache: "no-store",
+        }).then((r) => r.json());
+        if (n !== stateJob) return;
+        if (
+          current.backend === "arx_x5_2023_dual" &&
+          current.session_id &&
+          current.session_id !== document.documentElement.dataset.session
+        ) {
+          location.reload();
+          return;
+        }
+      } catch {}
+    }
+    if (!document.querySelector("[data-recovery-form]")) $("#details")?.close();
   }
   previousSample = !!physical?.online;
   if (s.diagnosis?.stop?.supported === false && s.stop_latched === false)
     s.stop_latched = null;
   physical = s;
+  const power = s.diagnosis?.robot?.power_feedback;
+  if (power === "clear") guidedPowerSession = null;
+  if (
+    operatorMode &&
+    s.online &&
+    power === "retained_protection" &&
+    guidedPowerSession !== s.session &&
+    !sessionStorage.getItem("arx.studio.recovery.v1") &&
+    !$("#details")?.open &&
+    ["desk", "safety"].includes(page)
+  ) {
+    guidedPowerSession = s.session;
+    location.hash = "safety";
+    setTimeout(() => {
+      if (
+        page === "safety" &&
+        !$("#details")?.open &&
+        physical?.session === s.session &&
+        physical?.diagnosis?.robot?.power_feedback === "retained_protection"
+      )
+        void stationCommand(
+          { dataset: { stationAction: "safety/recover-devices" } },
+          { modal, physical },
+        );
+    }, 0);
+  }
   agentActivity = updateAgentActivity(s);
   paint();
   loadExtras();
@@ -1472,6 +1573,7 @@ function safety(s) {
           h.active_operation?.name ||
           (s ? "None reported" : "Unknown"),
       ) +
+      locked("safety", "recover-devices", "View device recovery") +
       row("Inspection required", human(h.recovery_requires_inspection)) +
       row("Experiment dispatch paused", human(s?.paused)) +
       row("Runtime motion enabled", human(s?.motion_enabled)) +
@@ -1533,10 +1635,7 @@ function calibration(s) {
         row("Calibration ID", s?.calibration?.session) +
         row("Capture batch", b?.id || (s && b ? "No open batch" : "Unknown")) +
         (s
-          ? authorizedLink(
-              "http://127.0.0.1:8773/hardware/calibration",
-              "Open authorized calibration",
-            )
+          ? authorizedLink("#calibration/board", "Board and capture settings")
           : authorizedLink("http://127.0.0.1:8772/", "Open station launcher")),
     ),
   );
@@ -2395,7 +2494,18 @@ document.addEventListener("visibilitychange", () => {
     paint();
   } else states();
 });
-if (operatorMode) initializeStation();
+if (operatorMode) {
+  initializeStation();
+  if (sessionStorage.getItem("arx.studio.recovery.v1")) {
+    location.hash = "safety";
+    queueMicrotask(() =>
+      stationCommand(
+        { dataset: { stationAction: "safety/recover-devices" } },
+        { modal, physical },
+      ),
+    );
+  }
+}
 navigate();
 read("permissions")
   .then((m) => {

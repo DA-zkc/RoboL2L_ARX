@@ -80,7 +80,7 @@
 
 1. 新报告的停止或设备故障会引导到 **Safety & recovery**。先看两臂是否停稳。若显示 **Hold not confirmed** 或 **Stop state unknown**，按实体急停和现场流程处理。在确认前不要靠近、松爪、反复复位或清除停止。
 2. 显示 **Software stop latched** 后，若需要安全取出物体或调整特定手臂，在现场确认可接近并托护后点 **Manual takeover**。通道支持且该侧反馈有效时，可用该侧专用松爪、导引和保持操作。停止仍锁定。关节、位姿执行和常规复位保持受限。
-3. 完成摆位后先 **Hold position**。核对实体急停与现场状态。设备仍报故障时，先按 **Inspect hardware** 和 **Inspect and recover devices** 处理具体设备。若维护要求停止电机，先给两臂可靠实物支撑。
+3. 完成摆位后先 **Hold position**。核对实体急停与现场状态。设备仍报故障时，先按 **Inspect hardware** 和 **Inspect and recover devices** 处理具体设备。如果手动控制权仍被占用，先在 **Manual control → Return control** 交还，再回到新版恢复面板。按提示给双臂和负载可靠实物支撑，然后点 **Recover devices**。页面会跟踪同一张回执，控制器重启时无需重复提交。
 4. 故障解决、无人处于运动范围、两臂停止接管且页面允许时，点 **Clear software stop**。若出现 **Controls paused**，再点 **Restore controls**。两步均不会自动回位或继续实验。
 5. 返回实验台，查看中断版本最后一条执行回执，再决定 **Reset only**、**Reset and continue** 或 **End experiment**。动作结果未知时先检查实物和记录，不要重发同一步运动。
 
@@ -106,5 +106,11 @@
 - 在 **Run history → Find runs** 按目标、ID、状态、标签或实验者总结搜索。选择实验，打开 **Versions & code** 定位版本和修订，或去 **Outcome & export → Export evidence ZIP** 导出证据。恢复现场前先记下运行 ID、版本和修订。
 - **Outcome & export** 同时显示模型判断、物理成功证据和实验者总结。没有独立物理验证时如实保留 **Not verified**。可在此补充人工观察。**Manage selection** 可批量管理记录，删除前核对选中项和导出备份。
 - **Independent replay** 会返回已保存目标并在真机上执行所选版本的最新程序修订。它不消耗八版预算。单纯查看历史、源码或视频无需点重跑。
-- **Advanced tools** 给需要诊断的维护者用，可查看冻结 RGB-D、感知与轨迹工作台、公共 API、CaP 会话和证据。部分按钮会打开已有的双语专用页面。进入页面本身不会运动，其中的执行按钮仍可能派发真机动作。
+- **Advanced tools** 给需要诊断的维护者用，可查看冻结 RGB-D、感知与轨迹工作台、公共 API、CaP 会话和证据。所有操作均使用 Studio 的英文界面。进入页面本身不会运动，其中的执行按钮仍可能派发真机动作。
 - 交班前结束手动导引并核对保持状态，写下实验结果、未处理故障和标定 ID。日常不需要断开硬件。**Disconnect hardware / Reload hardware** 可能停止电机，须在维护窗口托稳双臂后操作。
+
+### After an undervoltage report
+
+Studio checks fresh feedback from both CAN links and all 14 motors. If undervoltage is still present, support the arms and check the power supply. A cleared motor code does not measure supply voltage. When the motors report clear but controller protection remains, use **Safety & recovery → Inspect and recover devices**. Support both arms and the load, then choose **Arms and load supported · recover**. Studio follows the single request through the restart and checks the measured hold. It never releases a stop or resumes the experiment automatically.
+
+If both controllers return to healthy position control by themselves, Studio can retire an idle monitoring alert after confirming fresh feedback and reading the robot state. An interrupted action, unknown outcome, stop, or inspection requirement still needs the corresponding recovery step.

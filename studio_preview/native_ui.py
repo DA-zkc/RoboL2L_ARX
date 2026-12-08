@@ -2,13 +2,30 @@
 import os
 from html import escape
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from .live import ReadPort
 from .server import handler_class
 
 STATIC = Path(__file__).with_name("static")
 ENTRY = (STATIC / "index.html").read_text().replace('<html lang="en">', '<html lang="en" data-station="operator">').encode()
 PUBLIC = {"/" + p.name for p in STATIC.iterdir() if p.is_file() and p.suffix in {".css", ".js", ".mjs", ".json"}}
+
+def studio_location(route, query):
+    """Old bookmarks land on native Studio pages. No device action on navigation."""
+    if route == "/hardware/calibration": return "/panel#calibration/board"
+    if route == "/hardware/manual-control": return "/panel#manual"
+    focus = parse_qs(query).get("focus", [""])[0]
+    page = {
+        "exp-recovery-card":"safety", "arx-views":"hardware", "arm":"hardware",
+        "hand-calibration":"hardware", "exp-settings":"library/models",
+        "exp-preset-box":"library/tasks", "observe":"tools/perception",
+        "perception-freeze":"tools/perception", "offset":"tools/motion", "ik":"tools/motion",
+        "plan":"tools/motion", "execute":"tools/motion", "segment":"tools/perception",
+        "localize":"tools/perception","project":"tools/perception","geometry":"tools/perception",
+        "grasps":"tools/perception","select-grasp":"tools/perception",
+        "cap-model":"tools/agent","cap-start":"tools/agent","cap-prepare":"tools/agent","cap-continue":"tools/agent",
+    }.get(focus,"hardware")
+    return "/panel#" + page
 
 def native_surface(base):
     # Cache belongs to this HTTP server only. ReadPort connects exclusively to its own loopback port.

@@ -1,3 +1,4 @@
+import { openWorkbench, workflows } from "./assets/station-workbench.mjs";
 // Production actions use the installed same-origin Runtime. The preview server has no write path.
 import { nextStep } from "./manual-errors.mjs";
 export const operatorMode =
@@ -44,35 +45,11 @@ const specialized = {
   "hardware/move-pose": "#manual/pose",
   "hardware/return-pose": "#manual/reset",
   "hardware/recover": "#safety",
-  "hardware/bind-camera": "observe-panel/arx-views",
-  "hardware/arm": "motion-panel/arm",
-  "hardware/calibrate-gripper": "observe-panel/hand-calibration",
   "safety/manual-guide": "#manual/guide",
   "safety/manual-hold": "#manual/guide",
   "safety/manual-open": "#manual/gripper",
-  "safety/recover-devices": "experiment-panel/exp-recovery-card",
-  "calibration/prepare": "calibrate",
-  "tools/observe": "observe-panel/observe",
-  "tools/measure": "perception-panel/perception-freeze",
-  "tools/offset": "motion-panel/offset",
-  "tools/ik": "motion-panel/ik",
-  "tools/plan": "motion-panel/plan",
-  "tools/execute": "motion-panel/execute",
   "tools/gripper": "#manual/gripper",
-  "tools/segment": "perception-panel/segment",
-  "tools/localize": "perception-panel/localize",
-  "tools/project": "perception-panel/project",
-  "tools/geometry": "perception-panel/geometry",
-  "tools/grasps": "perception-panel/grasps",
-  "tools/select-grasp": "perception-panel/select-grasp",
-  "tools/cap-model": "cap-panel/cap-model",
-  "tools/cap-start": "cap-panel/cap-start",
-  "tools/cap-continue": "cap-panel/cap-continue",
-  "tools/cap-prepare": "cap-panel/cap-prepare",
   "tools/end-session": "launcher",
-  "library/profile": "experiment-panel/exp-settings",
-  "library/delete-profile": "experiment-panel/exp-settings",
-  "library/delete-preset": "experiment-panel/exp-preset-box",
 };
 const label = {
   "safety/software-stop": "Software stop",
@@ -87,14 +64,7 @@ export function stationButton(g, k, caption, parameters) {
     name = caption || label[key] || readable(k),
     link = specialized[key];
   if (link) {
-    const [panel, focus] = link.split("/");
-    const href = link.startsWith("#")
-      ? link
-      : link === "launcher"
-        ? "http://127.0.0.1:8772/station"
-        : link === "calibrate"
-          ? "/hardware/calibration"
-          : "/hardware?focus=" + focus + "#" + panel;
+    const href = link === "launcher" ? "http://127.0.0.1:8772/station" : link;
     return `<a class="action" href="${href}">${esc(name)} →</a>`;
   }
   if (g === "calibration" && ["activate", "restore"].includes(k)) return ""; // The installed solver saves a report; deployment is a separate maintenance operation.
@@ -136,12 +106,37 @@ async function api(path, body) {
     );
   }
   if (!res.ok)
-    throw Error(
-      [value.error, value.next_step || nextStep(value.error)].join(" · "),
+    throw Object.assign(
+      new Error(
+        [value.error, value.next_step || nextStep(value.error)].join(" · "),
+      ),
+      { httpStatus: res.status },
     );
   return value;
 }
+let lastStationStop = null,
+  uncertainStop = null;
+export function observeStationStop(s) {
+  const x = s?.diagnosis?.stop;
+  if (!s?.online || !x || x.supported !== true) return;
+  const receipt = x.receipt?.request_id || null;
+  lastStationStop = { session: s.session, receipt };
+  if (
+    uncertainStop &&
+    s.session === uncertainStop.session &&
+    x.latched &&
+    receipt &&
+    receipt !== uncertainStop.receipt &&
+    x.receipt?.targets_accepted === true
+  ) {
+    uncertainStop = null;
+    document.querySelector("#station-stop-message").textContent =
+      "Software stop latched. Check standstill on site.";
+  }
+}
 async function softwareStop() {
+  const baseline = lastStationStop;
+  uncertainStop = null;
   const seq = ++lastStop;
   document.querySelector("#details")?.close();
   location.hash = "safety";
@@ -150,11 +145,18 @@ async function softwareStop() {
   try {
     const v = await api("emergency-stop", {});
     if (seq !== lastStop) return;
+    if (
+      !v.latched ||
+      !v.receipt?.request_id ||
+      v.receipt?.targets_accepted !== true
+    )
+      uncertainStop = baseline;
     msg.textContent =
       v.latched && v.receipt?.request_id && v.receipt?.targets_accepted === true
         ? "Last stop request accepted. Check standstill and the current latch on site."
         : "Hold not confirmed. Keep clear and use the physical E-stop in an emergency. Check both arm receipts.";
   } catch {
+    if (seq === lastStop) uncertainStop = baseline;
     if (seq === lastStop)
       msg.textContent =
         "Stop not confirmed. Keep clear and use the physical E-stop in an emergency. Check the latest stop receipt.";
@@ -220,6 +222,10 @@ export async function stationCommand(b, c) {
   b.disabled = true;
   report("");
   try {
+    if (workflows[key]) {
+      await openWorkbench(workflows[key], c, api, sid);
+      return;
+    }
     if (!c.physical?.online)
       throw Error("Station unavailable. Check the connection in Hardware.");
     if (g === "experiment") {
@@ -625,7 +631,7 @@ export async function stationCommand(b, c) {
     }
     need(
       path && body,
-      "This operation is available in the station diagnostics panel.",
+      "No station action was sent. Reopen the relevant workspace and check the available controls.",
     );
     const result = await api(path, body);
     if (details) c.modal(readable(k) + " receipt", c.pre(result));

@@ -126,9 +126,19 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
             response.raise_for_status()
             return response.json()
     from studio_preview.error_guide import next_step
-    if os.environ.get('ROBOL2L_ARX_STUDIO') == '1' and os.environ.get('ROBOL2L_MANAGED_SESSION') and runtime.adapter.describe().get('embodiment') == 'arx_x5_2023_dual':
+    studio = os.environ.get('ROBOL2L_ARX_STUDIO') == '1' and bool(os.environ.get('ROBOL2L_MANAGED_SESSION')) and runtime.adapter.describe().get('embodiment') == 'arx_x5_2023_dual'
+    if studio:
         from studio_preview.native_ui import native_surface
         base = native_surface(base)
+    def check_recovery_access():
+        if manual.owner: raise ValueError('recovery_manual_control_owned')
+        robot=runtime.health_snapshot()['robot']
+        # A down CAN link uses the existing supported CAN-repair path.
+        if any(c.get('up') is False for c in robot.get('can',{}).values()): return
+        p=robot.get('power_feedback')
+        if p in ('active_undervoltage','verifying','unverified_voltage_feedback') or (p=='retained_protection' and robot.get('stale')):
+            raise ValueError('wait_for_fresh_voltage_feedback')
+
     class Handler(base):
         def send(self, code, value, content_type="application/json"):
             if code >= 400 and isinstance(value, dict) and 'error' in value:
@@ -137,6 +147,15 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
 
         def do_GET(self):
             parsed=urlparse(self.path);route=parsed.path
+            if studio and route.rstrip("/") in ("/hardware","/hardware/calibration","/hardware/manual-control"):
+                if not self.trusted():return self.send(403,{'error':'origin_rejected'})
+                from studio_preview.native_ui import studio_location
+                self.send_response(302)
+                self.send_header('Location',studio_location(route.rstrip("/"),parsed.query))
+                self.send_header('Cache-Control','no-store')
+                self.send_header('Content-Length','0')
+                self.end_headers()
+                return
             if route not in manual_assets and route not in calibration_assets and route not in ('/hardware','/hardware.js','/hardware.css','/cap-chat.js','/experiment.js') and not route.startswith('/api/hardware/'):
                 return super().do_GET()
             if not self.trusted():return self.send(403,{'error':'origin_rejected'})
@@ -431,9 +450,11 @@ def hardware_handler(base,runtime,model_config=None,cap_controller=None,experime
                     # Archive annotation is independent of robot/control state.
                     return self.send(200, experiment.set_operator_summary(**body))
                 if route == '/api/hardware/recovery':
+                    check_recovery_access()
                     if set(body)-{'request_id','hardware_supported','inspection_confirmed'}:raise ValueError('invalid_recovery_request')
                     return self.send(202,recovery_proxy('POST',body))
                 if route == '/api/hardware/recovery/prepare' and body == {}:
+                    check_recovery_access()
                     if runtime.describe()['busy'] or experiment.busy() or teach.token:
                         raise ValueError('cancel_active_operation_before_recovery')
                     runtime.paused=True

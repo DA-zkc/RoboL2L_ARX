@@ -1235,3 +1235,9 @@ dialog [data-station-stop] {
     inset: 0;
   }
 }
+
+.wf-form [data-fields] { display: grid; gap: .75rem; }
+.wf-form fieldset { display: grid; gap: .65rem; }
+.wf-check { display: flex; align-items: start; gap: .6rem; margin: .8rem 0; }
+.wf-check input { width: auto; }
+[data-recovery-form] .action { margin-block: .3rem; }

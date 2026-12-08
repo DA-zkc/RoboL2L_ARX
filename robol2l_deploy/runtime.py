@@ -58,6 +58,15 @@ def teaching_fault(side, error):
 
 
 class StationRuntime:
+    @property
+    def faulted(self):
+        return self._execution_faulted or self._idle_power_owner is not None
+
+    @faulted.setter
+    def faulted(self, value):
+        self._execution_faulted = value
+        if not value: self._idle_power_owner = None
+
     def __init__(self, adapter, directory, *, allow_motion=False):
         self.adapter = adapter
         self.directory = Path(directory); self.directory.mkdir(parents=True, exist_ok=True)
@@ -74,6 +83,8 @@ class StationRuntime:
         self._health_stop = threading.Event()
         self._health_thread = None
         self._device_health = {}
+        from .arx_power_health import PowerFeedback
+        self._power_feedback = PowerFeedback()
         self.active_operation = None
         self.last_operation = None
         self.data_fault = None
@@ -313,6 +324,38 @@ class StationRuntime:
             if getattr(self._local, 'program', False): self.paused = True
         self.event('device_read_failed', operation=operation, error=details, native_fault=native)
 
+    def _process_native_health(self, value):
+        from .reliability import IOBudgets
+        kind = self._power_feedback.observe(value, time.time(), getattr(self.adapter,'io_budgets',IOBudgets()).health_stale_s)
+        value['power_feedback'] = kind
+        self._device_health = value
+        idle = (not self.allow_motion and not self.active_operation and not self.recovery_requires_inspection
+                and not self.data_fault and not self.teach_fault and not self.closed
+                and not self._execution_abort.is_set() and not getattr(self.physical_session,'active',False))
+        if value.get('native_fault'):
+            # Only an idle, diagnostic-only power latch can expire without a human.
+            if (kind in ('active_undervoltage','verifying','retained_protection') and idle
+                    and not self._execution_faulted and not self._gate.locked()):
+                self._idle_power_owner = value.get('owner_instance')
+            else:
+                self.faulted = True
+                self._latch_device_abort()
+            self.allow_motion = False
+            if self.physical_session: self.physical_session.active = False
+        elif (kind == 'clear' and self._idle_power_owner and self._idle_power_owner == value.get('owner_instance')
+              and idle and not self._execution_faulted and not self.emergency_stopped and not self.paused):
+            # Own the ordinary runtime lease during final readback. Never change an abort, stop or permission.
+            if self._gate.acquire(False):
+                self._local.owner = True
+                try:
+                    if not self.allow_motion and not self.cancelled() and not self.recovery_requires_inspection:
+                        self.get_robot_state()
+                        self.event('idle_power_feedback_reconciled',owner=value['owner_instance'])
+                        self._idle_power_owner = None
+                finally:
+                    self._local.owner = False
+                    self._gate.release()
+
     def start_health_monitor(self):
         if self._health_thread or not getattr(self.adapter, 'owner_client', None): return
         def monitor():
@@ -322,12 +365,7 @@ class StationRuntime:
                 try:
                     value = self.adapter.owner_client.read_health()
                     value['received_s'] = time.time()
-                    self._device_health = value
-                    if value.get('native_fault'):
-                        self.faulted = True
-                        self.allow_motion = False
-                        self._latch_device_abort()
-                        if self.physical_session: self.physical_session.active = False
+                    self._process_native_health(value)
                     signature = json.dumps({s: [a.get('state'), a.get('fault'), a.get('offline')]
                                             for s,a in value.get('arms', {}).items()}, sort_keys=True)
                     if signature != previous:

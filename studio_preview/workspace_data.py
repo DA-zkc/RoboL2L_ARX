@@ -25,7 +25,7 @@ def record(d):
 def safety(h,c,raw):
     robot=h.get('robot') or {}
     return {'health':fields(h,'faulted paused busy recovery_requires_inspection data_fault active_operation last_operation'),
-            'robot':fields(robot,'available stale native_fault client_lost can thermal_alerts'),
+            'robot':fields(robot,'available stale native_fault client_lost can thermal_alerts power_feedback'),
             'arms':{k:fields(v,'state stale available fault holding holding_verified motors') for k,v in (robot.get('arms') or {}).items()},
             'stop':fields(c.get('software_stop') or {},'latched supported receipt manual_override'),
             'jobs':clean(raw.get('jobs',{})), 'last_execution':fields(raw.get('last_execution'),'status error endpoint_accuracy final_errors diagnostics')}

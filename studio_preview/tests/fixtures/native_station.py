@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as td:
             rt._device_health=dict(available=True,checked_at_s=time.time(),arms={s:dict(available=True,stale=False) for s in arm.arms})
             time.sleep(.1)
     threading.Thread(target=health,daemon=True).start()
-    os.environ.update(ROBOL2L_ARX_STUDIO='1',ROBOL2L_MANUAL_CONSOLE='1',ROBOL2L_MANAGED_SESSION='fixture')
+    os.environ.update(ROBOL2L_LAUNCHER_URL='http://127.0.0.1:0',ROBOL2L_ARX_STUDIO='1',ROBOL2L_MANUAL_CONSOLE='1',ROBOL2L_MANAGED_SESSION='fixture')
     rt.get_robot_state()
     c=Console(Path(td)/'console')
     srv=Server(('127.0.0.1',0),hardware_handler(handler(c),rt))

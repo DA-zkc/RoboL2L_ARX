@@ -1,5 +1,10 @@
 {
   "rules": [
+    ["wait_for_fresh_voltage_feedback", "Support both arms and check the power supply. Recovery waits for fresh motor readings and a cleared undervoltage code."],
+    [
+      "recovery_manual_control_owned|manual_control_active_or_changed",
+      "Open Manual control and choose Return control. If another tab owns control, coordinate a handover, then recheck devices in Safety & recovery."
+    ],
     [
       "select_a_meta_library|skill_library_not_found|meta_library_has_no_prompt_content",
       "Choose a library with readable reference text in Tasks & models, or select Without Meta in the experiment brief."

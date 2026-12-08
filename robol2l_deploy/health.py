@@ -42,7 +42,8 @@ def arm_health(unit):
     return dict(state='fault' if bad else 'ready' if mode == 'JOINT' else 'idle',
                 available=not bad, holding=not bad and mode == 'JOINT',
                 holding_verified=False, mode=mode, fault=str(fault) if fault else None,
-                offline=list(offline), motors=motors, checked_at_s=time.time())
+                offline=list(offline), gripper_offline=bool(status.get("gripper_offline")),
+                overlimit=bool(status.get("overlimit")), motors=motors, checked_at_s=time.time())
 
 
 def station_health(station):
