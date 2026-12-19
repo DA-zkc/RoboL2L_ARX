@@ -104,6 +104,8 @@ class FixtureReadPort(ReadPort):
         if name == "state":
             return dict(value, session_id="software-smoke-station",
                         capabilities=dict(value["capabilities"], robot_backend=ARX, synthetic=False))
+        if name in ("experiment/state", "experiment/record"):
+            return dict(value, synthetic=False)
         return value
 
 
