@@ -112,7 +112,7 @@ def experiment_check(root, client):
         require(client.get(url+"/simulation", timeout=3).status_code == 404, "legacy simulation still served")
         meta = ROOT/"references/meta/bimanual-handover-v01.md"
         source = meta.read_text(encoding="utf-8")
-        installed = post("skills", {"name":"release-smoke-meta","markdown_files":[{"name":meta.name,"content":source}]})
+        installed = post("skills", {"markdown_files":[{"name":meta.name,"content":source}]})
         require(installed["file_count"] == 1, "Meta not loaded")
         post("settings", {"mode":"fixture"})
         goal, criteria = "Inspect release smoke fixture", "Recorded fixture state"
