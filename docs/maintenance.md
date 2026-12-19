@@ -4,53 +4,20 @@ Start with [the deployment README](../README.md) for a real experiment. These pr
 
 ## Try it without hardware
 
-Python 3.12 alone is sufficient for the Studio preview and simulator. Run these commands from the repository root in two terminals:
-
-```bash
-# Terminal 1 — isolated software simulation state
-python3.12 -B studio/server.py engine --port 8783 --state-dir "$PWD/.robol2l/preview-demo"
-```
-
-```bash
-# Terminal 2 — loopback web service
-python3.12 -B studio/server.py web --port 8782 --peer 8783
-```
-
-Open [the interactive simulation](http://127.0.0.1:8782/simulation) and follow [the offline walkthrough](operator-reference.md#0-try-studio-offline). It contains a synthetic task, simulated controls, history and calibration. The [read-only workspace](http://127.0.0.1:8782/panel) can display feedback from a local Runtime if present; otherwise the station reports unavailable. The simulation has its own state and never controls devices. Stop both foreground processes with Ctrl+C. If the ports are occupied, choose two unused loopback ports and set `--peer` to the engine port.
+Use the [software acceptance](#run-software-acceptance) below. The release does not include the separate simulator. Do not connect to a robot while running this check.
 
 ## Run software acceptance
 
-Follow the [Ubuntu checklist](ubuntu-preflight.md) for host packages (including libseccomp2), Node.js 22, archive integrity and isolation. Create a separate test environment from the repository root:
+Prepare fixture dependencies and locked model files while online. On Ubuntu, install the packages listed in the [host checklist](ubuntu-preflight.md).
 
 ```bash
 python3.12 -m venv .venv-dev
-.venv-dev/bin/python -m pip install -r docs/offline-fixtures.txt -e .
+.venv-dev/bin/python -m pip install -r docs/offline-fixtures.txt
 PYTHONPATH=. .venv-dev/bin/python -B tools/prepare_arx_models.py
-```
-
-Install browser tooling while connected to the Internet:
-
-```bash
-npm install --prefix /tmp/arx-studio-browser playwright@1.62.1
-/tmp/arx-studio-browser/node_modules/.bin/playwright install --with-deps chromium
-```
-
-Disconnect external networking and devices for the software tests:
-
-```bash
-PYTHONPATH=. .venv-dev/bin/python -B tools/prepare_arx_models.py --offline
 .venv-dev/bin/python -B scripts/preflight.py --software
-ARX_PYTHON="$PWD/.venv-dev/bin/python" \
-  NODE_PATH=/tmp/arx-studio-browser/node_modules bash scripts/check-studio-software.sh
 ```
 
-The suite uses fixtures and temporary loopback services. To check the native-workflow UI explicitly, run this additional fixture-only browser test:
-
-```bash
-ARX_PYTHON="$PWD/.venv-dev/bin/python" NODE_PATH=/tmp/arx-studio-browser/node_modules node studio/tests/native-workflows-browser.cjs
-```
-
-Both suites use simulated device responses. The native SDK-specific tests need the pinned SDK and separate installation steps in the checklist. Inspect every failure or skip. Software success does not establish physical safety, camera accuracy or real task success.
+The software smoke launches the published entry point on loopback without opening hardware, then runs a mock task with frozen Meta and checks its evidence export. It does not validate a live SDK, device, calibration, real motion or physical stop. Extended developer regressions remain in the pre-slim source checkout.
 
 ## Offline Git bundle
 

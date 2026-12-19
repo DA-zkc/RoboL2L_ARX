@@ -16,7 +16,6 @@ from experiment_player.core import Console
 from robol2l_deploy.cap.storage import write_json
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = Path(__file__).with_name('web')
 MODES = ('mock', 'arx_x5_2023_dual')
 
 
@@ -250,27 +249,22 @@ def launcher_handler(base, manager):
             route = urlparse(self.path).path
             if route == '/api/launcher/state':return self.send(200, manager.snapshot())
             if route == '/api/launcher/recovery':return self.send(200,manager.recovery.snapshot())
-            if route == '/panel' or (route == '/' and os.environ.get('ROBOL2L_ARX_STUDIO') == '1'):
+            if route in {'/panel', '/'}:
                 # One bookmarkable address: straight into a live session, or to the
                 # connect page when none is running. Never connects on its own.
                 state = manager.snapshot()
                 url = (state.get('session') or {}).get('url') if state.get('running') else None
                 self.send_response(302)
-                official = os.environ.get('ROBOL2L_ARX_STUDIO') == '1'
                 physical = state.get('runtime') or {}
-                self.send_header('Location', (url + ('/panel' if official and physical.get('backend') == 'arx_x5_2023_dual' else '/hardware')) if url else ('/station' if official else '/'))
+                self.send_header('Location', (url + ('/panel' if physical.get('backend') == 'arx_x5_2023_dual' else '/hardware')) if url else '/station')
                 self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
                 return
-            if os.environ.get('ROBOL2L_ARX_STUDIO') == '1':
-                entry={'/station':('station-entry.html','text/html'),'/station.css':('station.css','text/css'),'/station-entry.mjs':('station-entry.mjs','text/javascript')}.get(route)
-                if entry:
-                    name, kind=entry
-                    return self.send(200,(ROOT/'studio'/'static'/name).read_bytes(),kind)
-            assets = {'/station':('launcher.html','text/html'), '/':('launcher.html','text/html'), '/launcher.js':('launcher.js','text/javascript'),
-                '/hardware.css':('style.css','text/css')}
+            assets={'/station':('station-entry.html','text/html'),'/station.css':('station.css','text/css'),
+                    '/station-entry.mjs':('station-entry.mjs','text/javascript')}
             if route not in assets:return self.send(404, {'error':'not_found'})
-            name, kind = assets[route];return self.send(200, (ASSETS/name).read_bytes(), kind)
+            name, kind = assets[route]
+            return self.send(200, (ROOT/'studio'/'static'/name).read_bytes(), kind)
 
         def do_POST(self):
             if not self.trusted() or self.headers.get('X-Console-Request') != '1':
@@ -299,6 +293,7 @@ def launcher_handler(base, manager):
 
 
 def main():
+    os.environ['ROBOL2L_ARX_STUDIO'] = '1'
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=8772)
     parser.add_argument('--runtime-port', type=int, default=8773)

@@ -2,7 +2,7 @@
 
 The reference system has two ARX X5 (2023) arms, a fixed Orbbec Gemini 335 and an Orbbec Gemini 305 on each wrist. It uses Ubuntu 24.04 x86-64, Python 3.12, the [pinned ARX SDK](../config/dependencies/arx-sdk-lock.json), and the Orbbec Python binding selected in [`pyproject.toml`](../pyproject.toml). SAM3 runs in a separate CUDA environment.
 
-Record the exact software commit or release digest for the run. The [maintenance guide](maintenance.md) covers offline bundles, service mode and installation troubleshooting.
+Record the exact software commit or release digest for the run. The [maintenance guide](maintenance.md) covers offline bundles, service mode and software acceptance.
 
 ## Install and commission
 

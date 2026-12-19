@@ -140,20 +140,7 @@ loop remains available to offline integration fixtures as `probe_coding_loop()`.
 
 ## Verification
 
-`tests/test_official_coding_agent.py` covers isolation, current-source validation,
-terminal/submission gates, cancellation, secret redaction and model routing.
-`tests/test_official_agent_cli.py` exercises the real official CLIs and actual
-MCP server with **loopback API fixtures**, including invalid-code repair and
-HTTP failure without retry. These fixtures prove integration, not model quality
-or compatibility with a particular remote proxy:
-
-```sh
-ROBOL2L_TEST_OFFICIAL_CLI=1 .venv/bin/python -m unittest discover -s tests -p test_official_agent_cli.py -v
-```
-
-Loading this change requires an ordinary console reload after the active
-experiment has ended. Do not stop an active/paused experiment to deploy it and
-do not restart the hardware owner for this feature.
+Run the [offline release check](maintenance.md#run-software-acceptance) first. It validates the local launcher, frozen Meta and evidence using a mock session, not a remote model. Extended official CLI and MCP integration coverage remains in developer history. Use an ordinary idle console reload to change configuration; do not stop an active or paused experiment or restart the hardware owner for this change.
 
 Official references: [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp),
 [Codex provider configuration](https://learn.chatgpt.com/docs/config-file/config-advanced),

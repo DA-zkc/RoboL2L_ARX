@@ -4,21 +4,13 @@ __pycache__/
 *.egg-info/
 runs/
 .venv/
-/cycles/
-/experiments/
-/dashboards/*
-!/dashboards/1105-loop.html
-!/dashboards/1113-loop.html
-/.test-temp/
 /.env
 /.env.*
 *.key
-.franka-player/
 
 /vendor/
 /native/build/
 /build/
-/Log/
 experiment-model-settings.json
 # Public deployment repository: local artifacts and external dependencies
 *.log

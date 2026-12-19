@@ -4,12 +4,7 @@ Start with [Run the first experiment](reproduce.md). This reference covers detai
 
 ## 0. Try Studio offline
 
-1. Follow the [offline quick start](maintenance.md#try-it-without-hardware), then open [the simulation](http://127.0.0.1:8782/simulation). It uses simulated devices and an independent state database. The separate `/panel` provides read-only inspection of a real local Runtime if present, with unavailable status otherwise.
-2. On the simulated **Experiment desk**, select Right wrist and enlarge the view. Review the default block transfer goal and criterion. **Preview controls** can simulate an unavailable camera. Observe that the run is blocked, then restore the simulated device.
-3. Choose **Review and start**, inspect the draft and choose **Return and start**. Wait until **Reset the fixture scene** appears. Everything here is simulated, including return and execution.
-4. Choose **Reset and continue**, confirm in the dialog, and wait for the completed run. Choose **View history**, select a run to inspect **Run timeline**, and choose **Use task again** to populate a new draft. Under **Calibration**, create and inspect a simulated batch. Its samples and validations apply only to the simulation.
-
-Stop both Python processes with Ctrl+C. All remaining sections assume the real operator console unless stated otherwise.
+Run [software acceptance](maintenance.md#run-software-acceptance) for a loopback-only launcher and mock experiment check. The remaining sections are for the installed physical operator console.
 
 ## 1. Prepare the experiment
 

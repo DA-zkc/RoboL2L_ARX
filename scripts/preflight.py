@@ -59,7 +59,7 @@ def source():
             for key, size in [('commit',40), ('weights_sha256',64)]:
                 if key in spec and not re.fullmatch('[0-9a-f]{'+str(size)+'}',spec[key]):
                     raise ValueError(str(p)+' '+key)
-    for name in ('scripts','robol2l_deploy','cap_harness','experiment_player','examples','tests','studio','tools'):
+    for name in ('scripts','robol2l_deploy','cap_harness','experiment_player','examples','studio','tools'):
         for p in (ROOT/name).rglob('*.py'):
             if 'build' not in p.parts:
                 compile(p.read_bytes(),str(p),'exec')
@@ -77,7 +77,7 @@ def source():
 
 def run(*cmd):
     subprocess.run(cmd, cwd=ROOT, env=dict(os.environ,PYTHONDONTWRITEBYTECODE='1',
-                   PYTHONPATH=os.pathsep.join(filter(None, [str(ROOT), str(ROOT/'tests'), (os.environ.get('ARX5_SDK_DIR') or str(ROOT.parent/'ARX5_beta')) if ARX else None, os.environ.get('PYTHONPATH')]))), check=True, timeout=300)
+                   PYTHONPATH=os.pathsep.join(filter(None, [str(ROOT), (os.environ.get('ARX5_SDK_DIR') or str(ROOT.parent/'ARX5_beta')) if ARX else None, os.environ.get('PYTHONPATH')]))), check=True, timeout=300)
 
 
 def shell():
@@ -138,15 +138,7 @@ def main():
         if ARX:
             check('locked reference models',lambda:run(sys.executable,'-B','tools/prepare_arx_models.py','--offline'))
         check('pip dependencies',lambda: run(sys.executable,'-m','pip','check'))
-        modules = ['test_architecture','test_release_contract','test_workcell','test_physical_session',
-                   'test_deployment.DeploymentTests.test_plan_start_binding_mutation_and_single_use',
-                   'test_numeric_policy_removal.NumericPolicyRemovalTests.test_old_plan_changed_start_and_explicit_repeat_rejected',
-                   'test_numeric_policy_removal.NumericPolicyRemovalTests.test_program_source_has_no_project_size_cap']
-        modules += (['test_arx_model_preparation','test_release_collision','test_arx_station_setup','test_arx_calibration','test_emergency_stop',
-                     'test_arx_dual.DualARXTests.test_bad_peer_and_stale_idle_arm_block_before_dispatch']
-                    if ARX else ['test_launcher_credentials','test_gripper_release','test_perception_deployment.PerceptionTests'])
-        check('fixture tests',lambda:run(sys.executable,'-m','unittest','-v',*modules))
-        check('studio tests',lambda:run('node','--test',*map(str,sorted((ROOT/'studio/tests').glob('*.test.mjs')))))
+        check('deployment smoke',lambda:run(sys.executable,'-B','scripts/smoke.py'))
     else:
         print('SKIP offline fixture tests (use --software after installing dependencies)')
     print('SKIP GPU, SDK hardware, cameras, network, motion and stop validation (separate commissioning)')

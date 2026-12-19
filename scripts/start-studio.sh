@@ -7,4 +7,4 @@ if [[ -x "$project/.robol2l/tools/node/node_modules/.bin/node" ]]; then
     export PATH="$project/.robol2l/tools/node/node_modules/.bin:$PATH"
 fi
 export LD_LIBRARY_PATH="$project/vendor/realsense/lib:$project/vendor/orbbec/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-exec "$project/.venv/bin/python" -m robol2l_deploy.launcher "$@"
+exec "${ROBOL2L_PYTHON:-$project/.venv/bin/python}" -m robol2l_deploy.launcher "$@"

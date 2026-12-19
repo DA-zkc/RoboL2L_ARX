@@ -7,7 +7,7 @@ from studio.live import ReadPort
 from studio.server import handler_class
 
 STATIC = Path(__file__).with_name("static")
-ENTRY = (STATIC / "index.html").read_text().replace('<html lang="en">', '<html lang="en" data-station="operator">').encode()
+ENTRY = (STATIC / "index.html").read_text(encoding="utf-8").replace('<html lang="en">', '<html lang="en" data-station="operator">').encode()
 PUBLIC = {"/" + p.name for p in STATIC.iterdir() if p.is_file() and p.suffix in {".css", ".js", ".mjs", ".json"}}
 
 def studio_location(route, query):
@@ -39,7 +39,7 @@ def native_surface(base):
             port = self.server.server_port
             cls = getattr(self.server, "_studio_reader", None)
             if cls is None:
-                cls = handler_class("web", port, None, None, source=ReadPort(port))
+                cls = handler_class(port, ReadPort(port))
                 self.server._studio_reader = cls
             class View:
                 def send(me, status, data, mime='application/json'):
