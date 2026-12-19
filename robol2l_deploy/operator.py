@@ -10,9 +10,9 @@ import threading
 import time
 from uuid import uuid4
 import numpy as np
-from .contracts import Pose, TaskContext
-from .cap.api import PublicAPI, MOTION, CONSTRUCTORS
-from .cap.program import compact
+from robol2l_deploy.common.contracts import Pose, TaskContext
+from robol2l_deploy.cap.api import PublicAPI, MOTION, CONSTRUCTORS
+from robol2l_deploy.cap.program import compact
 
 MANUAL_TASK = TaskContext('deployment', 0, 'manual-workbench',
     'Human-operated API debugging; not autonomous CaP evidence.', 'manual', {})
@@ -86,7 +86,7 @@ class OperatorConsole:
                 if operation in MOTION and not self.runtime.adapter.synthetic:
                     policy = self.runtime.physical_session
                     if not policy or not policy.permits(MANUAL_TASK.task_name):
-                        from .physical import authorize
+                        from robol2l_deploy.physical import authorize
                         authorize(self.runtime,MANUAL_TASK.task_name,'Human invoked '+operation+' in the API panel')
                     self.require_manual_policy()
                 elif operation in MOTION:self.runtime.allow_motion=True
@@ -104,7 +104,7 @@ class OperatorConsole:
                     driver=getattr(self.runtime.adapter,'driver',None)
                     if driver is None:raise
                     self.runtime.event('operator_read_reconnect',operation=operation,error_type=type(error).__name__,motion_replayed=False)
-                    driver.close();self.runtime.plans.clear();self.api.environment.invalidate()
+                    driver.close();self.runtime.invalidate_plans();self.api.environment.invalidate()
                     result=self.tools[operation](**inputs)
                 key = uuid4().hex
                 self.references[key] = dict(value=result, operation=operation,
@@ -122,7 +122,7 @@ class OperatorConsole:
                     elif isinstance(value, (list, tuple)):
                         for index, item in enumerate(value):collect(item, path+'.'+str(index))
                 collect(result)
-                from .cap.storage import write_json
+                from robol2l_deploy.cap.storage import write_json
                 folder = self.runtime.directory/'operator'/key;folder.mkdir(parents=True)
                 if arrays:np.savez_compressed(folder/'arrays.npz', **arrays)
                 write_json(folder/'result.json', reply)
@@ -139,7 +139,7 @@ class OperatorConsole:
                 self.runtime.allow_motion = True
                 self.runtime.event('operator_mock_motion_enabled', reason=reason)
             else:
-                from .physical import authorize
+                from robol2l_deploy.physical import authorize
                 authorize(self.runtime, MANUAL_TASK.task_name, reason,
                     probe_distance_m=distance, require_probe=False)
             self.api.environment.invalidate()
@@ -172,7 +172,7 @@ class OperatorConsole:
                 else:
                     policy=self.runtime.physical_session
                     if not policy or not policy.permits(MANUAL_TASK.task_name):
-                        from .physical import authorize
+                        from robol2l_deploy.physical import authorize
                         authorize(self.runtime,MANUAL_TASK.task_name,
                             'Human clicked '+action+' in the manual panel',require_probe=False)
                     self.require_manual_policy()
@@ -196,7 +196,7 @@ class OperatorConsole:
                     result=dict(ok=execution.ok,stage='execution',execution=compact(execution),error=compact(execution.error))
                 if plan is not None:result['plan']=compact(plan)
                 if result['stage']=='execution':
-                    from .execution_feedback import feedback
+                    from robol2l_deploy.execution_feedback import feedback
                     result.update(compact(feedback(execution)))
                 result.update(synthetic=self.runtime.adapter.synthetic,manual=True)
                 self.runtime.event('operator_manual_result',action=action,result=result,autonomy_evidence=False)

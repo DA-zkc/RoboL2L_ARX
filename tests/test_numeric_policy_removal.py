@@ -10,18 +10,18 @@ from unittest.mock import patch
 import numpy as np
 
 from robol2l_deploy.adapters.mock import MockAdapter
-from robol2l_deploy.adapters.drivers import resolve_speed_factor
+from robol2l_deploy.common.speed import resolve_speed_factor
 from robol2l_deploy.cap.api import PublicAPI
 from robol2l_deploy.cap.physical_task import PhysicalPickPlaceTask
 from robol2l_deploy.cap.session import CapSession
 from robol2l_deploy.cap.program import ProgramExecutor
 from robol2l_deploy.cap.tasks import MockReachTask
-from robol2l_deploy.contracts import Pose, Segmentation
-from robol2l_deploy.manipulation import Box, Manipulation, Scene
+from robol2l_deploy.common.contracts import Pose, Segmentation
+from robol2l_deploy.common.manipulation import Box, Manipulation, Scene
 from robol2l_deploy.physical import validate_scene
 from robol2l_deploy.runtime import StationRuntime
-from robol2l_deploy.errors import ApiError,ErrorCode
-from franka_cap.planning import CollisionPrediction
+from robol2l_deploy.common.errors import ApiError,ErrorCode
+from robol2l_deploy.common.collision import CollisionPrediction
 
 
 class NumericPolicyRemovalTests(unittest.TestCase):
@@ -33,17 +33,16 @@ class NumericPolicyRemovalTests(unittest.TestCase):
     def tearDown(self):
         self.runtime.close();self.temp.cleanup()
 
-    def test_old_plan_changed_start_and_explicit_repeat_execute(self):
+    def test_old_plan_changed_start_and_explicit_repeat_rejected(self):
         plan=self.runtime.plan_motion(Pose([0,0,.4],[1,0,0,0],'base'))
         self.runtime.plans[plan.diagnostics['plan_id']]['created']-=3600
         self.adapter.q[0]=.2;self.adapter.gripper=.5
         state=self.adapter.get_robot_state()
         state=replace(state,joint_velocities={'primary':np.full(7,.02)})
         with patch.object(self.adapter,'get_robot_state',return_value=state):
-            self.assertTrue(self.runtime.execute_trajectory(plan.trajectory).ok)
-        self.assertEqual(self.adapter.executions,1)
-        self.assertTrue(self.runtime.execute_trajectory(plan.trajectory).ok)
-        self.assertEqual(self.adapter.executions,2)
+            self.assertEqual(self.runtime.execute_trajectory(plan.trajectory).error.code, ErrorCode.STALE_PLAN)
+        self.assertEqual(self.runtime.execute_trajectory(plan.trajectory).error.code, ErrorCode.STALE_PLAN)
+        self.assertEqual(self.adapter.executions, 0)
 
     def test_collision_remains_a_planning_result_and_never_dispatches(self):
         error=CollisionPrediction([dict(links=['arm','object'],distance_m=-.001)],stage='cartesian_path')

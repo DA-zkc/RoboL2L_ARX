@@ -64,13 +64,15 @@ class MarkdownReferencesTests(unittest.TestCase):
         self.assertLess(block['included'], 450)
 
     def test_handoff_meta_markdown_and_zip_preserve_the_same_prompt_text(self):
-        root = Path(__file__).resolve().parents[1] / 'meta'
-        text = (root / '空中交接-v01.md').read_text()
+        root = Path(__file__).resolve().parents[1] / 'references/meta'
+        text = (root / 'bimanual-handover-v01.md').read_text(encoding='utf-8')
         self.library.install_markdown([dict(name='空中交接-v01.md', content=text)])
         markdown = self.library.prompt_block()
-        self.library.install('空中交接-v01', (root / '空中交接-v01.zip').read_bytes())
+        self.library.install('空中交接-v01', (root / 'bimanual-handover-v01.zip').read_bytes())
         archive = self.library.prompt_block()
         self.assertEqual(markdown['files'], archive['files'])
         self.assertEqual(archive['files'][0]['content'], text)
         self.assertEqual(archive['included'], 1)
         self.assertFalse(archive['truncated'])
+
+

@@ -1,0 +1,11 @@
+{
+  "realsense": {
+    "version": "2.58.1",
+    "backend": "RSUSB",
+    "python": "3.12",
+    "binding_sha256": "300a822c335e24000e8f3b39f91a40dfc31a9fcf13de5d08ab973408b901c3cd"
+  },
+  "orbbec": {
+    "version": "2.10.6"
+  }
+}

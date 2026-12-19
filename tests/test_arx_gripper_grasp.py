@@ -40,7 +40,7 @@ class GraspFeedbackTests(unittest.TestCase):
         self.clock = Clock()
         for arm in self.arms.values():
             arm.feedback_clock = self.clock.time
-        patcher = patch('robol2l_deploy.adapters.arx_dual.time', self.clock)
+        patcher = patch('robol2l_deploy.platforms.arx.adapters.arx_dual.time', self.clock)
         patcher.start()
         self.addCleanup(patcher.stop)
 

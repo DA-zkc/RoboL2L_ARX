@@ -13,10 +13,10 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / '.franka-player'
+DATA = ROOT / '.robol2l'
 CONTROL = ROOT / '.venv/bin/python'
-LOCK = ROOT / 'config/perception-lock.json'
-STATION = ROOT / 'config/arx-x5-2023-dual.json'
+LOCK = ROOT / 'config/dependencies/perception-lock.json'
+STATION = Path(os.environ.get('ROBOL2L_ARX_STATION') or DATA / 'workcell/calibration.json')
 
 
 def run(*args, **kwargs):
@@ -26,7 +26,7 @@ def run(*args, **kwargs):
 def system():
     run('sudo', 'apt-get', 'update')
     run('sudo', 'apt-get', 'install', '-y', 'git', 'curl', 'python3.12-venv',
-        'python3.12-dev', 'build-essential', 'linux-libc-dev', 'libgl1',
+        'python3.12-dev', 'build-essential', 'linux-libc-dev', 'libgl1', 'libseccomp2',
         'libglib2.0-0', 'can-utils', 'iproute2', 'udev', 'kmod', 'procps', 'npm')
 
 
@@ -43,6 +43,9 @@ def codex():
         cli = tool / 'node_modules/.bin/codex'
         if not cli.exists() or run(cli, '--version', capture_output=True, text=True).stdout.strip() != 'codex-cli 0.171.0':
             run('npm', 'install', '--prefix', tool, '--save-exact', '@openai/codex@0.171.0')
+    entry = ROOT / 'scripts/arx-codex'
+    if not from_env and not os.access(entry, os.X_OK):
+        entry.chmod(entry.stat().st_mode | 0o100)
     check = [CONTROL, '-c', 'from robol2l_deploy.cap.codex_model import availability; '
              'raise SystemExit(0 if availability()["ready"] else 1)']
     if subprocess.run(check, cwd=ROOT).returncode:
@@ -105,7 +108,7 @@ def wait_for_sam3(port):
         except (urllib.error.URLError, TimeoutError, ConnectionError):
             pass
         time.sleep(1)
-    raise ValueError('SAM3 未就绪，请查看 .franka-player/perception/sam3.log。')
+    raise ValueError('SAM3 未就绪，请查看 .robol2l/perception/sam3.log。')
 
 
 def sam3():
@@ -119,6 +122,7 @@ def sam3():
     head = run('git', '-C', vendor, 'rev-parse', 'HEAD', capture_output=True, text=True)
     if head.stdout.strip() != spec['commit']:
         raise ValueError(f'请检查 {vendor}，需要的提交为 {spec["commit"]}。')
+    run('git', '-C', vendor, 'diff', '--quiet', 'HEAD', '--')
     env = DATA / 'venv-sam3'
     py = env / 'bin/python'
     if not py.exists():
@@ -129,18 +133,18 @@ def sam3():
         'torch==' + lock['torch'], 'torchvision==' + lock['torchvision'])
     run(py, '-c', 'import torch; raise SystemExit(0 if torch.cuda.is_available() else '
         '"CUDA 不可用，请检查目标电脑的 NVIDIA 驱动与 PyTorch CUDA 版本。")')
-    run(*pip, '-r', 'config/arx-sam3-requirements.txt', '-e', vendor)
+    run(*pip, '-r', 'config/dependencies/arx-sam3-requirements.txt', '-e', vendor)
     run(CONTROL, '-m', 'pip', '--python', py, 'check')
     run(py, '-c', 'from cap_harness.providers.sam3 import service')
     configure_weights(DATA / 'perception', spec)
     run(CONTROL, '-c', 'from robol2l_deploy.providers.services import ensure_local_services; '
-        'ensure_local_services(include_grasps=False)')
+        'ensure_local_services()')
     wait_for_sam3(spec['port'])
     print('SAM3 权重哈希已验证，本地服务报告模型已加载。')
 
 
 def probe_camera(serial):
-    from robol2l_deploy.adapters.orbbec_pair import OrbbecBus, OrbbecSource
+    from robol2l_deploy.platforms.arx.adapters.orbbec_pair import OrbbecBus, OrbbecSource
     source = OrbbecSource(serial, OrbbecBus())
     try:
         source.open()
@@ -151,13 +155,17 @@ def probe_camera(serial):
 
 
 def devices():
-    cfg = json.loads(STATION.read_text())
-    print('请确认只有新电脑接管原设备，双臂有支撑，控制台和相机程序已退出。')
-    print('保持原接线：003800444C48570920373330 → 左臂 can1，002000314C48570B20353734 → 右臂 can3。')
-    print('请核对相机及安装位置：', cfg['cameras'])
-    if input('现场核对后输入 YES 配置 CAN 与相机：').strip() != 'YES':
-        raise ValueError('设备步骤已取消。')
-    run('bash', 'scripts/start_x5_can.sh')
+    from robol2l_deploy.platforms.arx.workcell import bindings, read
+    cfg = read(STATION)
+    if not STATION.is_absolute():
+        raise ValueError('Set an absolute ROBOL2L_ARX_STATION path')
+    bindings(cfg)
+    print('Verify supported arms, exclusive ownership, camera roles and left/right USB IDs.')
+    print(STATION, cfg['arms'], bindings(cfg), cfg['cameras'])
+    if input('Type YES to configure CAN and open cameras: ').strip() != 'YES':
+        raise ValueError('Device setup cancelled')
+    run(CONTROL, '-m', 'robol2l_deploy.platforms.arx.workcell', 'check', STATION)
+    run('bash', 'scripts/start_x5_can.sh', str(STATION))
     for side, interface in cfg['arms'].items():
         if not int((Path('/sys/class/net') / interface / 'flags').read_text(), 16) & 1:
             raise ValueError(f'{side} {interface} 未启用。')
@@ -169,7 +177,7 @@ def devices():
         print('已加入 plugdev。若当前会话仍无权限，请退出并重新登录，再从 devices 步骤继续。')
     for role, serial in cfg['cameras'].items():
         print(f'读取 {role} ({serial})', flush=True)
-        run(CONTROL, __file__, '--probe-camera', serial, timeout=30)
+        run(CONTROL, '-m', 'scripts.setup-arx-station', '--probe-camera', serial, timeout=30)
 
 
 STEPS = dict(system=system, base=base, codex=codex, sam3=sam3, devices=devices)
@@ -179,7 +187,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--from', dest='start', choices=STEPS, default='system', help='从指定步骤继续')
     parser.add_argument('--probe-camera', help=argparse.SUPPRESS)
+    parser.add_argument('--api-only', action='store_true', help='Skip subscription login; install your provider CLI separately')
+    parser.add_argument('--software-only', action='store_true',
+                        help='Stop after the base installation, before login, GPU setup or device access')
     args = parser.parse_args()
+    if args.software_only and args.start not in ('system','base'):
+        parser.error('--software-only accepts only --from system or --from base')
     if args.probe_camera:
         probe_camera(args.probe_camera)
         return
@@ -193,14 +206,17 @@ def main():
             parser.exit(1, '另一个新机安装向导正在运行。\n')
         order = list(STEPS)
         for step in order[order.index(args.start):]:
+            if args.software_only and step == 'codex':
+                print('Base installed. Login, perception and device setup skipped.')
+                return
+            if step == 'codex' and args.api_only:
+                continue
             print(f'\n[{step}]', flush=True)
             try:
                 STEPS[step]()
             except (ValueError, OSError, EOFError, subprocess.SubprocessError) as exc:
                 parser.exit(1, f'{exc}\n处理后继续：bash scripts/setup-arx.sh --station --from {step}\n')
-    print('运行 bash scripts/start-studio.sh 并打开 http://127.0.0.1:8772/panel 。\n'
-          '选择 ARX X5 (2023) 双臂 → 连接真机，核对双臂状态和三路图像。\n'
-          '在实机实验页选择 Codex 额度，保存固定初态并布置物体，确认现场后点击开始实验。')
+    print('Device setup finished. Follow docs/workcell.md for commissioning and explicit profile selection.')
 
 
 if __name__ == '__main__':

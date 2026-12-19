@@ -10,13 +10,13 @@ import tempfile
 import cv2
 import numpy as np
 
-from robol2l_deploy.adapters.arx_dual import DualARXStation
-from robol2l_deploy.arx_calibration import detect, make_board, residuals, transform
+from robol2l_deploy.platforms.arx.adapters.arx_dual import DualARXStation
+from robol2l_deploy.platforms.arx.arx_calibration import detect, make_board, residuals, transform
 from robol2l_deploy.cap.api import PublicAPI
 from robol2l_deploy.cap.physical_task import DualJointTask
 from robol2l_deploy.cap.program import ProgramExecutor
-from robol2l_deploy.contracts import Segmentation, SegmentationSet
-from robol2l_deploy.observations import load_observation
+from robol2l_deploy.common.contracts import Segmentation, SegmentationSet
+from robol2l_deploy.common.observations import load_observation
 from robol2l_deploy.runtime import StationRuntime
 
 
@@ -148,7 +148,7 @@ def check_depth(station, api, board, directory, binding):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('batch',type=Path)
-    parser.add_argument('--station',type=Path,default=Path(__file__).resolve().parents[1]/'config/arx-x5-2023-dual.json')
+    parser.add_argument('--station',type=Path,default=Path(__file__).resolve().parents[1]/'config/reference/arx-x5-2023-dual.json')
     args = parser.parse_args()
     station = DualARXStation.from_file(args.station)
     batch = json.loads((args.batch/'session.json').read_text())

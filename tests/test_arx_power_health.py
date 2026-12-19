@@ -1,7 +1,7 @@
 import tempfile, time, threading, unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
-from robol2l_deploy.arx_power_health import PowerFeedback, MOTORS
+from robol2l_deploy.platforms.arx.arx_power_health import PowerFeedback, MOTORS
 from robol2l_deploy.runtime import StationRuntime
 from test_arx_dual import fixture_station
 

@@ -8,8 +8,8 @@ from uuid import uuid4
 
 import numpy as np
 
-from .program import compact
-from .storage import write_json
+from robol2l_deploy.cap.program import compact
+from robol2l_deploy.cap.storage import write_json
 
 
 def saved_gripper_targets(state):
@@ -86,7 +86,7 @@ class FixedInitialPose:
         grippers = (saved_gripper_targets(profile['robot_state'])
                     if profile['robot_state'].get('embodiment', '').startswith('arx_') else None)
         def move(_):
-            from ..physical import authorize, revoke
+            from robol2l_deploy.physical import authorize, revoke
             try:
                 self.validate(profile)
                 self.runtime.begin_fixed_return(abort_generation)

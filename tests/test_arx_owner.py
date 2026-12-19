@@ -14,8 +14,8 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from robol2l_deploy.arx_owner import OwnerState, OwnerClient, OwnerRejected, rpc, serve, owner_lock, ensure_owner
-from robol2l_deploy.adapters.arx import ARXDriver
+from robol2l_deploy.platforms.arx.arx_owner import OwnerState, OwnerClient, OwnerRejected, rpc, serve, owner_lock, ensure_owner
+from robol2l_deploy.platforms.arx.adapters.arx import ARXDriver
 from robol2l_deploy.launcher import HarnessLauncher
 from test_arx_dual import fixture_station
 
@@ -140,7 +140,7 @@ class OwnerTests(unittest.TestCase):
     def test_client_lost_reply_is_never_retried_or_reattached(self):
         client=OwnerClient('/unused','model')
         client.token='existing'
-        with patch('robol2l_deploy.arx_owner.rpc',side_effect=TimeoutError) as call:
+        with patch('robol2l_deploy.platforms.arx.arx_owner.rpc',side_effect=TimeoutError) as call:
             with self.assertRaisesRegex(RuntimeError,'unknown_no_retry'):
                 client.call('sdk',side='left',method='set_gripper_pos',args=[0.])
             with self.assertRaisesRegex(RuntimeError,'new_session_required'):
@@ -150,7 +150,7 @@ class OwnerTests(unittest.TestCase):
     def test_unresponsive_locked_owner_never_spawns_replacement(self):
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/'owner.sock'
-            with owner_lock(path), patch('robol2l_deploy.arx_owner.socket_path',return_value=path), patch('subprocess.Popen') as start:
+            with owner_lock(path), patch('robol2l_deploy.platforms.arx.arx_owner.socket_path',return_value=path), patch('subprocess.Popen') as start:
                 with self.assertRaisesRegex(RuntimeError,'do_not_start_another_controller'):
                     ensure_owner('/unused',folder)
                 start.assert_not_called()
@@ -175,7 +175,7 @@ class OwnerTests(unittest.TestCase):
             second.arm('right').set_gripper_pos(2.,duration=1.)
             self.assertEqual(self.arms['right'].gripper,2.)
             second.close()
-            code=('import sys,time; from robol2l_deploy.arx_owner import OwnerClient; '
+            code=('import sys,time; from robol2l_deploy.platforms.arx.arx_owner import OwnerClient; '
                   'c=OwnerClient(sys.argv[1],sys.argv[2]); c.attach(); '
                   'print("attached",flush=True); time.sleep(60)')
             child=subprocess.Popen([sys.executable,'-c',code,str(path),self.state.identity],stdout=subprocess.PIPE,text=True)
@@ -204,7 +204,7 @@ class OwnerTests(unittest.TestCase):
         def local(path, body, **kwargs):
             try:return self.state.handle(body)
             except ValueError as error:raise OwnerRejected(str(error)) from error
-        with patch('robol2l_deploy.arx_owner.rpc',side_effect=local):
+        with patch('robol2l_deploy.platforms.arx.arx_owner.rpc',side_effect=local):
             with self.assertRaisesRegex(OwnerRejected,'model_changed'):
                 client.attach()
             self.station.close.assert_not_called()
@@ -255,15 +255,15 @@ class LauncherLifecycleTests(unittest.TestCase):
         self.manager.probe=lambda:None
         with patch.object(self.manager,'start') as start:
             with self.assertRaisesRegex(ValueError,'support_confirmation'):
-                self.manager.connect('franky')
+                self.manager.connect('mock')
         start.assert_not_called()
 
 
 class DisconnectHttpTests(unittest.TestCase):
     def test_legacy_and_resident_routes_enforce_lifecycle_before_closing(self):
         import requests
-        from franka_player.core import Console
-        from franka_player.server import Server, handler
+        from experiment_player.core import Console
+        from experiment_player.server import Server, handler
         from robol2l_deploy.adapters.mock import MockAdapter
         from robol2l_deploy.runtime import StationRuntime
         from robol2l_deploy.web import hardware_handler

@@ -1,22 +1,20 @@
-"""Start the two installed local inference services, without inheriting model keys."""
-import fcntl
+"""Start the installed SAM3 inference service, without inheriting model keys."""
 import os
 from pathlib import Path
 import socket
 import subprocess
 import sys
 from urllib.parse import urlparse
-from .perception import configuration
+from robol2l_deploy.providers.perception import configuration
 
 
-def ensure_local_services(*, include_grasps=True):
+def ensure_local_services():
+    import fcntl
     config=configuration()
     if not config.get('enabled'):return
     root=Path(__file__).resolve().parents[2]
-    folder=root/'.franka-player/perception';folder.mkdir(parents=True,exist_ok=True)
-    for service,key in (('sam3','sam3_url'),('contact_graspnet','graspnet_url')):
-        if service == 'contact_graspnet' and not include_grasps:
-            continue
+    folder=root/'.robol2l/perception';folder.mkdir(parents=True,exist_ok=True)
+    for service,key in (('sam3','sam3_url'),):
         url=urlparse(config.get(key,''))
         if url.hostname!='127.0.0.1' or not url.port:continue
         try:

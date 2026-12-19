@@ -7,15 +7,16 @@ import argparse
 import json
 from pathlib import Path
 
-from robol2l_deploy.adapters.arx_payload import compose_urdf, file_sha256
+from robol2l_deploy.platforms.arx.adapters.arx_payload import compose_urdf, file_sha256
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('config', nargs='?', type=Path,
-                        default=Path(__file__).resolve().parents[1] / 'config/arx-x5-2023-dual-payload.json')
+    parser.add_argument('config', type=Path, help='Explicit local reviewed payload JSON')
     args = parser.parse_args()
     path = args.config.resolve()
+    if path.is_relative_to(Path(__file__).resolve().parents[1] / 'config/reference'):
+        parser.error('Use tools/prepare_arx_models.py to verify the unchanged reference configuration')
     cfg = json.loads(path.read_text())
     base = path.parent / cfg['base_urdf']['path']
     if file_sha256(base) != cfg['base_urdf']['sha256']:

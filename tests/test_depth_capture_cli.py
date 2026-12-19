@@ -10,8 +10,8 @@ from tools import capture_rgbd_stages as cli
 
 class CaptureCLITests(unittest.TestCase):
     def fixture(self, root, *, supported):
-        metadata=root/'.franka-player/panel/sessions/fixture/hardware/observation-test/metadata.json'
-        request=root/'.franka-player/rgbd-depth-traces/fixture/request.json'
+        metadata=root/'.robol2l/panel/sessions/fixture/hardware/observation-test/metadata.json'
+        request=root/'.robol2l/rgbd-depth-traces/fixture/request.json'
         metadata.parent.mkdir(parents=True)
         metadata.write_text(json.dumps(dict(measurement_diagnostics={'right_wrist':dict(
             serial='fixture',depth_capture=dict(supported=supported,request_file=str(request)))})))

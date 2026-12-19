@@ -10,8 +10,8 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from robol2l_deploy.arx_teach import TeachKey
-from robol2l_deploy.arx_owner import OwnerState
+from robol2l_deploy.platforms.arx.arx_teach import TeachKey
+from robol2l_deploy.platforms.arx.arx_owner import OwnerState
 from robol2l_deploy.runtime import StationRuntime
 from test_arx_dual import fixture_station
 
@@ -42,8 +42,8 @@ class ManualTests(unittest.TestCase):
     def test_ten_second_countdown_unlimited_drag_and_selected_arm_hold(self):
         now = [100.]
         dragged = Mock()
-        with (patch('robol2l_deploy.arx_teach.time', SimpleNamespace(monotonic=lambda:now[0])),
-              patch('robol2l_deploy.arx_teach.authorize', self.authorize),
+        with (patch('robol2l_deploy.platforms.arx.arx_teach.time', SimpleNamespace(monotonic=lambda:now[0])),
+              patch('robol2l_deploy.platforms.arx.arx_teach.authorize', self.authorize),
               patch.object(self.station, 'teach_drag', dragged)):
             self.key.prepare('left', delayed=True)
             try:
@@ -72,7 +72,7 @@ class ManualTests(unittest.TestCase):
 
     def test_cancel_pause_fault_and_close_during_countdown_never_dispatch(self):
         for stop in ('cancel', 'paused', 'faulted', 'closed'):
-            with self.subTest(stop=stop), patch('robol2l_deploy.arx_teach.authorize') as authorize:
+            with self.subTest(stop=stop), patch('robol2l_deploy.platforms.arx.arx_teach.authorize') as authorize:
                 self.rt.paused = self.rt.faulted = self.rt.closed = False
                 self.key.prepare('right', delayed=True)
                 self.wait_phase('countdown')
@@ -85,7 +85,7 @@ class ManualTests(unittest.TestCase):
         self.assertFalse(self.station.arms['right'].driver.arm.commands)
 
     def test_old_teach_worker_does_not_overwrite_stop_or_manual_takeover(self):
-        with (patch('robol2l_deploy.arx_teach.authorize', self.authorize),
+        with (patch('robol2l_deploy.platforms.arx.arx_teach.authorize', self.authorize),
               patch.object(self.station, 'teach_drag'), patch.object(self.station, 'teach_hold') as hold):
             self.key.delay_s = 0
             self.key.prepare('left', delayed=True)
@@ -183,8 +183,8 @@ class ManualTests(unittest.TestCase):
 class ManualHttpTests(unittest.TestCase):
     def test_routes_without_calibration_batch_and_waiting_experiment(self):
         import requests
-        from franka_player.core import Console
-        from franka_player.server import Server, handler
+        from experiment_player.core import Console
+        from experiment_player.server import Server, handler
         from robol2l_deploy.web import hardware_handler
         from robol2l_deploy.cap.experiment import ExperimentController
         from robol2l_deploy.cap.session import CapController

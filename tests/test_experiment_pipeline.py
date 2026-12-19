@@ -131,13 +131,13 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(self.runtime.adapter.executions,1)
 
     def test_human_return_acknowledges_a_cleared_fault_but_never_a_live_device_error(self):
-        from robol2l_deploy.contracts import ExecutionResult
-        from robol2l_deploy.errors import ApiError, ErrorCode
+        from robol2l_deploy.common.contracts import ExecutionResult
+        from robol2l_deploy.common.errors import ApiError, ErrorCode
         state=self.start()
         # The journal a red reflex leaves behind, and the latch it sets.
         self.runtime.event('execution',operation='execute_trajectory',physical_evidence=False,
             result=ExecutionResult(False,0,error=ApiError(ErrorCode.CONTROLLER_FAILED,
-                'libfranka: Move command aborted: motion aborted by reflex!')))
+                'arx_controller_fault')))
         self.runtime.faulted=True
         latched=StationRuntime(MockAdapter(),self.runtime.directory)
         try:self.assertTrue(latched.faulted)
@@ -150,7 +150,7 @@ class ExperimentTests(unittest.TestCase):
         self.runtime.adapter.get_robot_state=reading
         self.assertTrue(self.runtime.faulted)
         self.assertEqual(self.runtime.adapter.executions,0)
-        # Cleared in Franka Desk: the same click acknowledges the latch and moves.
+        # Cleared at the X5 controller: the same click acknowledges the latch and moves.
         self.runtime.adapter.q[:]=.01;self.runtime.pause(True)
         self.controller.return_to_initial(state['session_id'],True)
         state=self.wait()
@@ -179,11 +179,11 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(kinds.count('human_unlocked_controller'),1)
 
     def test_starting_the_next_experiment_acknowledges_a_latched_fault(self):
-        from robol2l_deploy.contracts import ExecutionResult
-        from robol2l_deploy.errors import ApiError, ErrorCode
+        from robol2l_deploy.common.contracts import ExecutionResult
+        from robol2l_deploy.common.errors import ApiError, ErrorCode
         self.runtime.event('execution',operation='execute_trajectory',physical_evidence=False,
             result=ExecutionResult(False,0,error=ApiError(ErrorCode.CONTROLLER_FAILED,
-                'libfranka: Move command aborted: motion aborted by reflex!')))
+                'arx_controller_fault')))
         self.runtime.faulted=True;self.runtime.pause(True)
         reading=self.runtime.adapter.get_robot_state
         def not_idle():raise ApiError(ErrorCode.SAFETY_INTERLOCK,'robot_not_idle')
@@ -348,7 +348,7 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(self.controller.state['attempts'],1)
 
     def test_controller_fault_stops_review_and_is_cleared_only_by_a_human_gate(self):
-        from robol2l_deploy.errors import ApiError, ErrorCode
+        from robol2l_deploy.common.errors import ApiError, ErrorCode
         self.start()
         def failed(*args,**kwargs):
             self.runtime.faulted=True
@@ -1089,8 +1089,8 @@ class LauncherEntryTests(unittest.TestCase):
 
     def setUp(self):
         import requests, threading
-        from franka_player.core import Console
-        from franka_player.server import Server, handler
+        from experiment_player.core import Console
+        from experiment_player.server import Server, handler
         from robol2l_deploy.launcher import launcher_handler
         self.tmp=tempfile.TemporaryDirectory();root=Path(self.tmp.name)
         self.console=Console(root/'console')
@@ -1111,7 +1111,7 @@ class LauncherEntryTests(unittest.TestCase):
         idle=self.client.get(self.url+'/panel',allow_redirects=False,timeout=10)
         self.assertEqual(idle.status_code,302)
         self.assertEqual(idle.headers['Location'],'/')
-        self.state={'running':True,'session':{'url':'http://127.0.0.1:8771','backend':'franky'},'runtime':{}}
+        self.state={'running':True,'session':{'url':'http://127.0.0.1:8771','backend':'arx_x5_2023_dual'},'runtime':{}}
         live=self.client.get(self.url+'/panel',allow_redirects=False,timeout=10)
         self.assertEqual(live.status_code,302)
         self.assertEqual(live.headers['Location'],'http://127.0.0.1:8771/hardware')
@@ -1198,8 +1198,8 @@ class ExperimentHTTPTests(unittest.TestCase):
 
     def setUp(self):
         import requests
-        from franka_player.core import Console
-        from franka_player.server import Server, handler
+        from experiment_player.core import Console
+        from experiment_player.server import Server, handler
         from robol2l_deploy.web import hardware_handler
         self.tmp=tempfile.TemporaryDirectory();root=Path(self.tmp.name)
         self.runtime=StationRuntime(MockAdapter(),root/'runtime')

@@ -7,11 +7,11 @@ from unittest.mock import patch
 
 import numpy as np
 
-from robol2l_deploy.arx_gripper_calibration import GripperCalibration
-from robol2l_deploy.adapters.arx_dual import DualARXStation
+from robol2l_deploy.platforms.arx.arx_gripper_calibration import GripperCalibration
+from robol2l_deploy.platforms.arx.adapters.arx_dual import DualARXStation
 from robol2l_deploy.cap.physical_task import DualJointTask
 from robol2l_deploy.cap.program import ProgramExecutor
-from robol2l_deploy.contracts import CameraObservation, Observation
+from robol2l_deploy.common.contracts import CameraObservation, Observation
 from robol2l_deploy.runtime import StationRuntime
 from test_arx_dual import CONFIG, fixture_station
 
@@ -33,7 +33,9 @@ class CommissioningTests(unittest.TestCase):
         local = self.root / cfg['commissioning']
         local.write_text(json.dumps(saved))
         for session in ('first', 'second'):
-            station = DualARXStation(cfg, directory=self.root)
+            from test_arx_adapter import FakeKinematics
+            with patch('robol2l_deploy.platforms.arx.adapters.arx.ARXStationAdapter.kin', FakeKinematics()):
+                station = DualARXStation(cfg, directory=self.root)
             backend = StationRuntime(station, self.root / session)
             try:
                 self.assertEqual(backend.home, saved['home'])
@@ -55,7 +57,7 @@ class CommissioningTests(unittest.TestCase):
         def permit(rt, *args):
             rt.allow_motion = True
             rt.adapter.allow_motion = True
-        with patch('robol2l_deploy.arx_gripper_calibration.authorize', side_effect=permit):
+        with patch('robol2l_deploy.platforms.arx.arx_gripper_calibration.authorize', side_effect=permit):
             for target, tag in ((.02,'closed_rad'),(1.,'open_rad'),(.02,'closed_rad')):
                 self.assertTrue(h.jog('left',target_rad=target).ok)
                 record = h.record('left', tag)
@@ -84,7 +86,7 @@ class CommissioningTests(unittest.TestCase):
     def test_custom_increment_uses_one_selected_gripper_command(self):
         self.station.commissioning_path = self.root/'commissioning.json'
         hands = GripperCalibration(self.rt)
-        with patch('robol2l_deploy.arx_gripper_calibration.authorize'):
+        with patch('robol2l_deploy.platforms.arx.arx_gripper_calibration.authorize'):
             result = hands.jog('left', .6)
         self.assertTrue(result.ok)
         self.assertAlmostEqual(result.diagnostics['target_rad'], 1.6)
@@ -118,7 +120,7 @@ class CommissioningTests(unittest.TestCase):
             rt.allow_motion = True
             rt.adapter.allow_motion = True
         with patch.object(arm, 'set_gripper_pos', side_effect=offset_feedback), \
-                patch('robol2l_deploy.arx_gripper_calibration.authorize', side_effect=permit):
+                patch('robol2l_deploy.platforms.arx.arx_gripper_calibration.authorize', side_effect=permit):
             self.assertTrue(hands.jog('left', target_rad=.02).ok)
             self.assertFalse(hands.record('left', 'closed_rad')['calibrated'])
             with self.assertRaisesRegex(ValueError, 'reopen'):

@@ -14,11 +14,12 @@ const context = vm.createContext({state: {capabilities: {embodiment: 'arx_x5_202
 vm.runInContext(renderer, context);
 const render = () => vm.runInContext('renderSpeedRecommendation()', context);
 render();
-assert.match(note.textContent, /取值 > 0/);
+assert.match(note.textContent, /取值 0 < s ≤ 1/);
 assert.match(note.textContent, /0.1.*1\/10/);
 assert.match(note.textContent, /越小越慢/);
 assert.match(note.textContent, /smaller is slower/);
 assert.equal(input.min, '0');
+assert.equal(input.max, '1');
 assert.equal(input.step, 'any');
 context.state.capabilities.embodiment = 'franka'; render();
 assert.match(note.textContent, /0 < s ≤ 1/);

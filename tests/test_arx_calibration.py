@@ -11,8 +11,8 @@ import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from robol2l_deploy.arx_calibration import CalibrationSession, detect, make_board, solve, transform
-from robol2l_deploy.arx_teach import TeachKey
+from robol2l_deploy.platforms.arx.arx_calibration import CalibrationSession, detect, make_board, solve, transform
+from robol2l_deploy.platforms.arx.arx_teach import TeachKey
 from robol2l_deploy.cameras import Frame
 from robol2l_deploy.runtime import StationRuntime
 
@@ -50,7 +50,7 @@ class CalibrationTests(unittest.TestCase):
             solve([rows[0]]*12 + rows[16:])
 
     def test_review_then_save_does_not_touch_previous_report(self):
-        with tempfile.TemporaryDirectory() as tmp, patch('robol2l_deploy.arx_calibration.solve') as solve_fixture:
+        with tempfile.TemporaryDirectory() as tmp, patch('robol2l_deploy.platforms.arx.arx_calibration.solve') as solve_fixture:
             solve_fixture.return_value = dict(errors={'left': {'max_mm': 2.5}}, transforms={})
             adapter = SimpleNamespace(device_binding=lambda: 'bound', cameras={}, ports={})
             runtime = SimpleNamespace(directory=Path(tmp), adapter=adapter)
@@ -151,7 +151,7 @@ class TeachTests(unittest.TestCase):
             station.teach_drag('right')
 
     def test_rejected_teach_start_sends_neither_drag_nor_hold(self):
-        with tempfile.TemporaryDirectory() as tmp, patch('robol2l_deploy.arx_teach.authorize'), patch('robol2l_deploy.arx_teach.revoke'):
+        with tempfile.TemporaryDirectory() as tmp, patch('robol2l_deploy.platforms.arx.arx_teach.authorize'), patch('robol2l_deploy.platforms.arx.arx_teach.revoke'):
             rt, dragged, held = self.make_runtime(tmp)
             with patch.object(rt.adapter,'check_teach_start',side_effect=ValueError('support_arm_and_start_from_rest')):
                 key = TeachKey(rt)
@@ -237,7 +237,7 @@ class TeachTests(unittest.TestCase):
             self.assertFalse(left.commands or station.arms['right'].driver.arm.commands)
 
     def test_release_timeout_and_unknown_hold(self):
-        with tempfile.TemporaryDirectory() as tmp, patch('robol2l_deploy.arx_teach.authorize'), patch('robol2l_deploy.arx_teach.revoke'):
+        with tempfile.TemporaryDirectory() as tmp, patch('robol2l_deploy.platforms.arx.arx_teach.authorize'), patch('robol2l_deploy.platforms.arx.arx_teach.revoke'):
             rt, started, held = self.make_runtime(tmp)
             key = TeachKey(rt)
             def finish():

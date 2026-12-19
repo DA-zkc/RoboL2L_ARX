@@ -18,10 +18,10 @@ from robol2l_deploy.cameras import CameraOwner, Frame
 from robol2l_deploy.camera_process import IsolatedCameraSource
 from robol2l_deploy.reliability import IOBudgets, camera_error
 from robol2l_deploy.health import station_health, ThermalHistory, HealthSampler
-from robol2l_deploy.arx_owner import OwnerState
+from robol2l_deploy.platforms.arx.arx_owner import OwnerState
 from robol2l_deploy.runtime import StationRuntime, OutcomeUnknown
 from robol2l_deploy.recovery import RecoveryCoordinator, recover_devices
-from robol2l_deploy.errors import ApiError, ErrorCode
+from robol2l_deploy.common.errors import ApiError, ErrorCode
 from robol2l_deploy.cap.program import ProgramExecutor
 from robol2l_deploy.cap.physical_task import DualJointTask
 from robol2l_deploy.cap.request_evidence import record_model_call
@@ -373,7 +373,7 @@ class ReliabilityTests(unittest.TestCase):
             self.assertTrue(unit.driver.arm.protected)
 
     def test_recovery_preflight_rejection_is_known_and_preserves_existing_fault(self):
-        from robol2l_deploy.arx_owner import OwnerRejected
+        from robol2l_deploy.platforms.arx.arx_owner import OwnerRejected
         for was_faulted in (False, True):
             rt=self.runtime();rt.faulted=was_faulted;rt.recovery_requires_inspection=was_faulted
             rt.adapter.owner_client=SimpleNamespace(call=Mock(side_effect=OwnerRejected('invalid_joint_feedback_right')))
@@ -493,7 +493,7 @@ class CanHelperTests(unittest.TestCase):
     def test_only_exact_bound_slcand_processes_match(self):
         import runpy
         helper=runpy.run_path(str(Path(__file__).resolve().parents[1]/'scripts/arx_can_recover.py'))
-        device=helper['BINDINGS']['can1'];matches=helper['matches']
+        device='/dev/serial/by-id/usb-ARX_USB2CAN_FAKE001-if00';matches=helper['matches']
         self.assertTrue(matches(['/usr/bin/slcand','-o','-f','-s8',device,'can1'],device,'can1'))
         self.assertFalse(matches(['/usr/bin/slcand','-o','-f','-s8',device,'can3'],device,'can1'))
         self.assertFalse(matches(['/usr/bin/slcand','--unknown',device,'can1'],device,'can1'))
@@ -502,8 +502,8 @@ class CanHelperTests(unittest.TestCase):
 class HealthHttpTests(unittest.TestCase):
     def test_health_and_cancel_remain_available_while_runtime_gate_is_held(self):
         import requests
-        from franka_player.core import Console
-        from franka_player.server import Server, handler
+        from experiment_player.core import Console
+        from experiment_player.server import Server, handler
         from robol2l_deploy.adapters.mock import MockAdapter
         from robol2l_deploy.web import hardware_handler
         with TemporaryDirectory() as folder:

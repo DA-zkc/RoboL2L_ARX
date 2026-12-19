@@ -8,8 +8,8 @@ from unittest.mock import Mock, patch
 from robol2l_deploy.adapters.mock import MockAdapter
 from robol2l_deploy.cap.experiment import ExperimentController
 from robol2l_deploy.runtime import StationRuntime
-from robol2l_deploy.contracts import ExecutionResult
-from robol2l_deploy.errors import ApiError, ErrorCode
+from robol2l_deploy.common.contracts import ExecutionResult
+from robol2l_deploy.common.errors import ApiError, ErrorCode
 
 
 class InitializationRetryTests(unittest.TestCase):
@@ -82,7 +82,7 @@ class InitializationRetryTests(unittest.TestCase):
         for field, value in [('faulted', True), ('paused', True), ('closed', True),
                              ('recovery_requires_inspection', True), ('data_fault', {'error': 'camera'}),
                              ('_emergency_stopped', True)]:
-            with self.subTest(field=field), patch.object(self.runtime, field, value):
+            with self.subTest(field=field), patch.object(self.runtime, '_execution_faulted' if field == 'faulted' else field, value):
                 self.assertFalse(self.controller.snapshot()['initialization_retry_available'])
                 with self.assertRaisesRegex(ValueError, 'recover_devices_first'): self.retry()
                 self.assertEqual(getattr(self.runtime, field), value)

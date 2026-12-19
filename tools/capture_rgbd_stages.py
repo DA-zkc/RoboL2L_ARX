@@ -39,7 +39,7 @@ def capture(camera, count):
         time.sleep(.2)
     # Observation arrays are intentionally not in the HTTP artifact allowlist.
     # This workstation CLI reads the exact freshly acknowledged local archive.
-    archives = list((ROOT/'.franka-player/panel/sessions').glob(
+    archives = list((ROOT/'.robol2l/panel/sessions').glob(
         f"*/hardware/observation-{job['observation_id']}/metadata.json"))
     if len(archives) != 1:
         raise RuntimeError('fresh observation archive is not uniquely available locally')
@@ -48,7 +48,7 @@ def capture(camera, count):
     if capability.get('supported') is not True:
         raise RuntimeError('running camera owner has no raw-depth capture hook; no restart, injection, or trace request performed')
     request_file = Path(capability['request_file']).resolve()
-    if not request_file.is_relative_to((ROOT/'.franka-player').resolve()) or request_file.name != 'request.json':
+    if not request_file.is_relative_to((ROOT/'.robol2l').resolve()) or request_file.name != 'request.json':
         raise RuntimeError('unexpected trace path')
     request_id = uuid.uuid4().hex
     request = dict(id=request_id, serial=measurement['serial'], frames=count)

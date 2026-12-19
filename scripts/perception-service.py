@@ -11,10 +11,10 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('service',choices=['sam3','contact_graspnet'])
-    parser.add_argument('--weights-manifest',type=Path,default=ROOT/'.franka-player/perception/weights.json')
+    parser.add_argument('service',choices=['sam3'])
+    parser.add_argument('--weights-manifest',type=Path,default=ROOT/'.robol2l/perception/weights.json')
     args=parser.parse_args()
-    lock=json.loads((ROOT/'config/perception-lock.json').read_text())
+    lock=json.loads((ROOT/'config/dependencies/perception-lock.json').read_text())
     spec=lock[args.service]
     weights=json.loads(args.weights_manifest.read_text())[args.service]
     checkpoint=Path(weights['path']).resolve(strict=True)
@@ -26,13 +26,9 @@ def main():
     commit=subprocess.check_output(['git','-C',str(vendor),'rev-parse','HEAD'],text=True).strip()
     if commit!=spec['commit']:raise ValueError('model_source_version_mismatch')
     environment=dict(os.environ,CAP_HARNESS_VENDOR_ROOT=str(ROOT/'vendor'),CAP_HARNESS_SERVICE_CONCURRENCY='1')
-    if args.service=='sam3':environment['SAM3_CHECKPOINT']=str(checkpoint)
-    elif checkpoint!=vendor/'checkpoints/contact_graspnet/checkpoints/model.pt':
-        raise ValueError('graspnet_checkpoint_must_match_vendor_checkpoint_location')
-    python=ROOT/'.franka-player/venv-perception/bin/python'
-    sam3_python=ROOT/'.franka-player/venv-sam3/bin/python'
-    if args.service == 'sam3' and sam3_python.is_file():
-        python=sam3_python
+    environment['SAM3_CHECKPOINT']=str(checkpoint)
+    python=ROOT/'.robol2l/venv-sam3/bin/python'
+    if not python.is_file():raise FileNotFoundError('Install the pinned SAM3 environment first')
     os.chdir(ROOT)
     service_args=[]
     if args.service=='sam3':

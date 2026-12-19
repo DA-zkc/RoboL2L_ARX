@@ -56,6 +56,14 @@ result = {"arms": state.arms, "embodiment": state.embodiment, "norm": distance(p
     def test_typed_planner_failure_feedback(self):
         result=self.execute('p = plan_motion(Pose([0,0,.31],[1,0,0,0],"base"), strategy=MotionStrategy())\nresult = {"ok": p.ok, "code": p.error.code}')
         self.assertTrue(result['ok']);self.assertFalse(result['calls'][0]['ok']);self.assertEqual(result['result']['code'],'unsupported')
+    def test_worker_limits_cannot_be_disabled_with_null(self):
+        from unittest.mock import patch
+        for name in ('max_steps','timeout_s','memory_mib'):
+            with self.subTest(name=name), patch.object(self.adapter, '_cfg', {'worker_limits':{name:None}}, create=True):
+                with self.assertRaisesRegex(ValueError,'invalid_worker_resource_limit'):
+                    ProgramExecutor(self.runtime,self.task.context)
+        self.assertEqual(self.adapter.executions,0)
+
     def test_program_resource_limits(self):
         for source in ['while True:\n    pass','result = "x" * 100000000','result = list(range(100000000))','def f():\n    return f()\nresult = f()']:
             result=self.execute(source);self.assertFalse(result['ok']);self.assertEqual(result['error']['code'],'host_stopped')
@@ -94,10 +102,13 @@ result = {"arms": state.arms, "embodiment": state.embodiment, "norm": distance(p
             label='fixture'
             def decide(self,messages):return {'kind':'finish','reason':'I say success'}
         state=CapSession(self.runtime,self.task,Model(),self.root/'session',max_turns=2).run()
-        self.assertEqual(state['status'],'waiting_operator');self.assertEqual(state['turns'],1)
+        self.assertEqual(state['status'],'waiting_operator');self.assertEqual(state['turns'],2)
+        self.assertEqual(state['reason'],'configured_turn_budget_exhausted')
+        self.assertFalse(state['physical_task_success'])
+        self.assertFalse(state['verification']['passed'])
         self.assertEqual(self.adapter.executions,0)
     def test_independent_check_rejects_changed_orientation(self):
-        from robol2l_deploy.contracts import Pose
+        from robol2l_deploy.common.contracts import Pose
         self.adapter.pose=Pose([0,0,.31],[0,1,0,0],'base')
         self.adapter.gripper=.5
         self.assertFalse(self.task.verify(self.runtime)['passed'])
@@ -120,7 +131,7 @@ result = {"arms": state.arms, "embodiment": state.embodiment, "norm": distance(p
             ConfiguredModel(dict(base_url='https://example.com/v1',model='gpt-6-astra',reasoning='medium',api_key_env='OPENAI_API_KEY'))
     def test_real_model_transport_shape_uses_only_environment_secret(self):
         import io
-        from franka_player.runtime import request_decision
+        from experiment_player.runtime import request_decision
         captured=[]
         def urlopen(req,timeout):
             captured.append(req)
@@ -162,8 +173,8 @@ class CapIntegrationTests(unittest.TestCase):
     def test_web_start_feedback_and_physical_rejection(self):
         from urllib.request import Request,urlopen
         from urllib.error import HTTPError
-        from franka_player.server import Server,handler
-        from franka_player.core import Console
+        from experiment_player.server import Server,handler
+        from experiment_player.core import Console
         from robol2l_deploy.web import hardware_handler
         import time
         with tempfile.TemporaryDirectory() as tmp:
@@ -200,5 +211,5 @@ class CapIntegrationTests(unittest.TestCase):
             try:
                 controller=CapController(runtime)
                 self.assertEqual(json.loads((folder/'session.json').read_text())['status'],'interrupted')
-                self.assertEqual(controller.snapshot()['status'],'idle');self.assertEqual(runtime.adapter.executions,0)
+                self.assertEqual(controller.snapshot()['status'],'interrupted');self.assertEqual(runtime.adapter.executions,0)
             finally:runtime.close()

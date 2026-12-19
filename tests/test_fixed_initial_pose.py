@@ -14,8 +14,8 @@ from robol2l_deploy.adapters.mock import MockAdapter
 from robol2l_deploy.runtime import StationRuntime
 from robol2l_deploy.cap.experiment import ExperimentController
 from robol2l_deploy.cap.initial_pose import FixedInitialPose
-from robol2l_deploy.contracts import ExecutionResult
-from robol2l_deploy.errors import ApiError, ErrorCode
+from robol2l_deploy.common.contracts import ExecutionResult
+from robol2l_deploy.common.errors import ApiError, ErrorCode
 
 
 class FixedPoseTests(unittest.TestCase):

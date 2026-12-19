@@ -1,9 +1,9 @@
 """ARX motion-counted versions with immutable, individually archived programs."""
 import time
 
-from .program import ProgramExecutor
-from .recording import AttemptRecording
-from .reset import AttemptMotionAudit
+from robol2l_deploy.cap.program import ProgramExecutor
+from robol2l_deploy.cap.recording import AttemptRecording
+from robol2l_deploy.cap.reset import AttemptMotionAudit
 
 POLICY_NAME = 'measured_motion_v1'
 PROTOCOL = '''

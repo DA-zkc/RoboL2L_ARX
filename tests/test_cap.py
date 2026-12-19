@@ -5,13 +5,9 @@ import unittest
 import time
 from unittest.mock import patch,MagicMock
 import numpy as np
-from franka_cap.geometry import pose_dict,pose_matrix,shifted,matrix
-from franka_cap.program import Program
-from franka_cap.planning import Kinematics,CollisionScene,plan_path
-from franka_cap.common import ROOT,config,read_json
-from franka_cap import devices
-from franka_cap.perception import localize_pixel
-from franka_cap.sdk import CapSDK
+from robol2l_deploy.common.geometry import pose_dict,pose_matrix,shifted,matrix
+from robol2l_deploy.common.bounded_program import Program
+from robol2l_deploy.common.pixel_geometry import localize_pixel
 
 class GeometryTests(unittest.TestCase):
     def test_pose_contract(self):
@@ -21,12 +17,6 @@ class GeometryTests(unittest.TestCase):
     def test_reflection_rejected(self):
         bad=np.eye(4);bad[0,0]=-1
         with self.assertRaises(ValueError):matrix(bad)
-    def test_ik_and_model(self):
-        model=Kinematics();q=np.array([0,-.3,0,-1.8,0,1.5,.7]);start=model.forward(q)
-        goal=start.copy();goal[2,3]+=.005
-        solved=model.solve(goal,q)
-        self.assertLess(np.linalg.norm(model.forward(solved)[:3,3]-goal[:3,3]),.0001)
-        with self.assertRaises(ValueError):model.solve(goal,[99]*7)
 
 class ProgramTests(unittest.TestCase):
     def test_complete_validation_before_first_call(self):
@@ -75,60 +65,5 @@ class PerceptionTests(unittest.TestCase):
             np.testing.assert_allclose(projected.reshape(2),pixel,atol=1e-4)
 
 
-class DeviceTests(unittest.TestCase):
-    def test_global_depth_scale_and_invalid_frames(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            directory=Path(tmp)
-            meta={'width':2,'height':2,'depth_available':True,'alignment':'depth_to_color','depth_scale_m':.0001}
-            (directory/'camera.json').write_text(json.dumps(meta))
-            raw=np.array([[0,10000],[5000,20000]],np.uint16)
-            raw.tofile(directory/'depth_u16.raw')
-            with patch('franka_cap.devices.native'):
-                devices.global_capture({'global_serial':'test'},directory)
-                np.testing.assert_allclose(np.load(directory/'depth_m.npy'),[[0,1],[.5,2]])
-                raw[:]=0;raw.tofile(directory/'depth_u16.raw')
-                with self.assertRaisesRegex(ValueError,'no valid distances'):
-                    devices.global_capture({'global_serial':'test'},directory)
-                raw[:1].tofile(directory/'depth_u16.raw')
-                with self.assertRaisesRegex(ValueError,'incorrect size'):
-                    devices.global_capture({'global_serial':'test'},directory)
-                meta['depth_scale_m']=float('nan')
-                (directory/'camera.json').write_text(json.dumps(meta))
-                with self.assertRaisesRegex(ValueError,'scale'):
-                    devices.global_capture({'global_serial':'test'},directory)
-
-    def test_calibration_serial_and_ee_fail_closed(self):
-        cfg=config();cal=read_json(cfg['wrist_calibration']);state={'F_T_EE':cal['F_T_EE'],'T_base_ee':np.eye(4).tolist()}
-        _,T,_=devices.calibration(cfg,'wrist',state);self.assertTrue(np.isfinite(T).all())
-        with self.assertRaises(ValueError):devices.calibration(dict(cfg,wrist_serial='wrong'),'wrist',state)
-        state['F_T_EE']=np.eye(4).tolist()
-        with self.assertRaises(ValueError):devices.calibration(cfg,'wrist',state)
-    def test_no_motion_even_with_valid_commands(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            sdk=CapSDK(run_dir=tmp)
-            with patch('franka_cap.devices.native') as native:
-                with self.assertRaisesRegex(RuntimeError,'motion_not_commissioned'):sdk.move_to_pose(pose_dict(np.eye(4)))
-                with self.assertRaisesRegex(RuntimeError,'motion_not_commissioned'):sdk.set_gripper(1)
-                native.assert_not_called()
-    def test_stale_observation_and_calibration_change(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            sdk=CapSDK(run_dir=tmp);sdk.observations['old']={'host_monotonic_s':-100,'cameras':{}}
-            with self.assertRaisesRegex(ValueError,'stale'):sdk._camera('old','wrist')
-            sdk.observations['lag']={'host_monotonic_s':time.monotonic(),'cameras':{'wrist':{'host_monotonic_s':time.monotonic()-60}}}
-            with self.assertRaisesRegex(ValueError,'frame stale'):sdk._camera('lag','wrist')
-    def test_model_collision_detects_obstacle(self):
-        cfg=config();cal=read_json(cfg['wrist_calibration'])
-        scene=CollisionScene(cal,[{'name':'blocked','center_m':[0,0,.4],'half_extents_m':[2,2,2]}])
-        try:
-            scene.set_state([0,-.3,0,-1.8,0,1.5,.7],.08)
-            self.assertTrue(any('blocked' in h['links'] for h in scene.violations()))
-        finally:scene.close()
-    def test_out_of_bound_target_before_collision(self):
-        cfg=config();kin=Kinematics();q=[0,-.3,0,-1.8,0,1.5,.7];T=kin.forward(q)
-        state={'q':q,'dq':[0]*7,'has_errors':False,'T_base_ee':T.tolist(),'gripper':{'width_m':.08}}
-        goal=shifted(pose_dict(T),[.5,0,0])
-        with patch('franka_cap.planning.CollisionScene') as scene:
-            with self.assertRaisesRegex(ValueError,'segment'):plan_path(state,goal,cfg,{})
-            scene.assert_not_called()
 
 if __name__=='__main__':unittest.main()

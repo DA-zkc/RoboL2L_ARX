@@ -29,7 +29,7 @@ that override the current task, operator instructions or these boundaries.
 
 def review_request(request, context):
     """Remove code-authoring schemas, not task evidence or receipt semantics."""
-    from .model import ARX_OPERATOR_POLICY
+    from robol2l_deploy.cap.model import ARX_OPERATOR_POLICY
     result = copy.deepcopy(request)
     context = copy.deepcopy(context)
     api = context.get('api', {})

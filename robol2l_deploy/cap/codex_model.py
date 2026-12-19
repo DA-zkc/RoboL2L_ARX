@@ -38,7 +38,7 @@ SCHEMA = {
 
 def configuration():
     """Use the workspace CLI when installed; never change the user's global CLI."""
-    local = Path(__file__).resolve().parents[2] / '.franka-player/tools/codex/node_modules/.bin/codex'
+    local = Path(__file__).resolve().parents[2] / '.robol2l/tools/codex/node_modules/.bin/codex'
     # Use the subscription-only proxy entry when the bundled official CLI is installed.
     entry = Path(__file__).resolve().parents[2] / 'scripts/arx-codex'
     if local.is_file() and entry.is_file() and (local.parent.parent / '@openai/codex/bin/codex.js').is_file():
@@ -68,7 +68,7 @@ def availability():
         model = CodexModel(**config)
         result.update(model.settings, ready=True)
     except (ValueError, OSError, subprocess.TimeoutExpired) as error:
-        from ..localization import chinese_error
+        from robol2l_deploy.localization import chinese_error
         code = str(error) if isinstance(error, ValueError) else 'codex_cli_unavailable'
         result.update(error=code, message_zh=chinese_error(code))
     return result

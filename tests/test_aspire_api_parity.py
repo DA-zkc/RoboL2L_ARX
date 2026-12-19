@@ -12,14 +12,14 @@ from unittest.mock import patch
 import numpy as np
 from cap_harness.api import CapApi
 from cap_harness.registry import SHARED_PUBLIC_TOOL_NAMES
-from robol2l_deploy import contracts as c
+from robol2l_deploy.common import contracts as c
 from robol2l_deploy.adapters.mock import MockAdapter
 from robol2l_deploy.cap.api import PublicAPI
 from robol2l_deploy.cap.program import ProgramExecutor
 from robol2l_deploy.cap.tasks import MockReachTask
 from robol2l_deploy.operator import OperatorConsole
 from robol2l_deploy.runtime import StationRuntime
-from robol2l_deploy.errors import ApiError, ErrorCode
+from robol2l_deploy.common.errors import ApiError, ErrorCode
 
 
 class FixturePerception:
@@ -42,7 +42,7 @@ class AspireParityTests(unittest.TestCase):
     def tearDown(self):self.runtime.close();self.temp.cleanup()
 
     def test_all_upstream_public_tools_registered_with_additive_perception_keywords(self):
-        upstream=Path(os.environ.get('ASPIRE_CHECKOUT', '/home/solution/AgenticRSI/ASPIRE')) / 'src/cap_harness/api.py'
+        upstream=Path(__file__).with_name('aspire_api.pyi') if not os.environ.get('ASPIRE_CHECKOUT') else Path(os.environ['ASPIRE_CHECKOUT'])/'src/cap_harness/api.py'
         source=ast.parse(upstream.read_text());local=ast.parse(Path('cap_harness/api.py').read_text())
         def signatures(tree):
             cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='CapApi')
@@ -102,10 +102,19 @@ class AspireParityTests(unittest.TestCase):
     def test_constructed_changed_repeated_and_sync_trajectories_execute(self):
         state=self.runtime.get_robot_state();q=np.stack([state.joint_positions['primary'],np.full(7,.04)])
         trajectory=c.Trajectory(q,.7,state.joint_names['primary'],'agent_authored',False,state,embodiment=state.embodiment)
-        self.assertTrue(self.tools['execute_trajectory'](trajectory).ok)
-        self.assertTrue(self.tools['execute_trajectory'](trajectory).ok)
+        execute=self.tools['execute_trajectory']
+        self.assertTrue(execute(trajectory).ok)
+        self.assertEqual(execute(trajectory).error.code.value,'stale_plan')
+        self.assertEqual(self.adapter.executions,1)
+        current=self.runtime.get_robot_state()
+        self.assertTrue(execute(replace(trajectory,expected_start=current,joint_positions=q[::-1].copy())).ok)
         plan=self.tools['plan_motion'](np.full(7,.02));self.adapter.generation+=1
-        self.assertTrue(self.tools['execute_trajectory'](plan.trajectory).ok)
+        self.assertEqual(execute(plan.trajectory).error.code.value,'stale_plan')
+        self.assertEqual(self.adapter.executions,2)
+        plan=self.tools['plan_motion'](np.full(7,.02))
+        self.assertTrue(execute(plan.trajectory).ok)
+        state=self.runtime.get_robot_state()
+        q=np.stack([state.joint_positions['primary'],np.full(7,.04)])
         sync=c.SynchronizedTrajectory({'primary':q},.7,state.joint_names,'agent_authored',False,state,embodiment=state.embodiment)
         self.assertTrue(self.tools['execute_trajectory'](sync).ok)
         self.assertEqual(self.adapter.executions,4)

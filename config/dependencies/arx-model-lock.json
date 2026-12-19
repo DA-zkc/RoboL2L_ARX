@@ -1,0 +1,25 @@
+{
+  "model_repository": "https://github.com/ARXroboticsX/ARX_Model",
+  "model_commit": "a45e8dbb4b1844ae7aef62d16182e5f1724da6d3",
+  "model_subdirectory": "X5/X5-2023",
+  "assets": {
+    "X5.urdf": {
+      "path": "urdf/X5.urdf",
+      "sha256": "f65bb597b75f4acf54f08edf9989cca42a4c196fe138d7e975e48b140526ec87"
+    },
+    "meshes/link7.STL": {
+      "path": "meshes/link7.STL",
+      "sha256": "257656e27b47bfc099c502463599680bc94b68b1d58f6c853ea20327d5f7964a"
+    },
+    "meshes/link8.STL": {
+      "path": "meshes/link8.STL",
+      "sha256": "0b9bf8d8ec1b12b684c8e45ac68e8bbfb8ef3c2323bbe90a4defbfe530e0a944"
+    },
+    "package.xml": {
+      "path": "package.xml",
+      "sha256": "c9e3e374174d0484cea9f3167d57feda4ca0a7bee9233cd4b8b99ee8e7c81e7c"
+    }
+  },
+  "sdk_model_path": "bimanual/models/X5-2023/urdf/X5-2023.urdf",
+  "sdk_model_sha256": "b843943e07562a5abde076b33ea896fd045e8d020da806b0b5a2ea146b504589"
+}

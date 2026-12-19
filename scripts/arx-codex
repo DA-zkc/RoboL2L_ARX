@@ -6,7 +6,7 @@ import sys
 
 
 def main():
-    data = Path(__file__).resolve().parents[1] / '.franka-player'
+    data = Path(__file__).resolve().parents[1] / '.robol2l'
     cli = data / 'tools/codex/node_modules/@openai/codex/bin/codex.js'
     args = sys.argv[1:]
     # The installed entry is also used for API profiles. Respect their separate

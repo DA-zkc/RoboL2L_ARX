@@ -11,9 +11,9 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
-from robol2l_deploy.adapters.arx import ARXDriver
-from robol2l_deploy.adapters.arx_dual import DualARXStation
-from robol2l_deploy.adapters.arx_payload import PayloadModels, combine, compose_urdf, file_sha256, read_link6
+from robol2l_deploy.platforms.arx.adapters.arx import ARXDriver
+from robol2l_deploy.platforms.arx.adapters.arx_dual import DualARXStation
+from robol2l_deploy.platforms.arx.adapters.arx_payload import PayloadModels, combine, compose_urdf, file_sha256, read_link6
 
 try:
     from bimanual import SingleArm
@@ -23,7 +23,7 @@ except ImportError:
     SingleArm = None
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / 'config/arx-x5-2023-dual-payload.json'
+CONFIG = ROOT / 'config/reference/arx-x5-2023-dual-payload.json'
 
 
 class PayloadTests(unittest.TestCase):

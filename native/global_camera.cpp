@@ -12,7 +12,7 @@
 static volatile std::sig_atomic_t running=1;
 static void stopStream(int){running=0;}
 int main(int argc,char** argv){try{
-  if(argc!=3)throw std::runtime_error("Usage: franka_cap_global SERIAL OUTPUT_DIRECTORY");
+  if(argc!=3)throw std::runtime_error("Usage: orbbec_rgbd_stream SERIAL OUTPUT_DIRECTORY");
   const bool streaming=std::string(argv[2])=="--stream";
   std::signal(SIGTERM,stopStream);std::signal(SIGINT,stopStream);
   std::filesystem::path out(argv[2]);if(!streaming)std::filesystem::create_directories(out);

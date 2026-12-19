@@ -2,8 +2,8 @@
 import json
 import hashlib
 from functools import lru_cache
-from ..localization import chinese_error
-from .continuation import RESUMABLE
+from robol2l_deploy.localization import chinese_error
+from robol2l_deploy.cap.continuation import RESUMABLE
 
 
 @lru_cache(maxsize=128)

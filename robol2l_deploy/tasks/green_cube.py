@@ -8,8 +8,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation
-from ..contracts import Pose
-from ..manipulation import Box, Scene
+from robol2l_deploy.common.contracts import Pose
+from robol2l_deploy.common.manipulation import Box, Scene
 
 
 def load_camera(folder, name):

@@ -1,4 +1,5 @@
 """Do not turn partial model output into an executable decision."""
+import itertools
 import json
 import unittest
 from unittest.mock import Mock, patch
@@ -52,7 +53,7 @@ class StreamingTests(unittest.TestCase):
         r=response([]);r.iter_lines.return_value=broken()
         with self.assertRaisesRegex(RuntimeError,'^model_transport_failed$'):self.call(r)
     def test_total_deadline(self):
-        with patch('robol2l_deploy.cap.experiment_models.time.monotonic',side_effect=[0,601]),self.assertRaisesRegex(RuntimeError,'^model_request_timeout$'):
+        with patch('robol2l_deploy.cap.experiment_models.time.monotonic',side_effect=itertools.chain([0], itertools.repeat(self.model.timeout_s + 1))),self.assertRaisesRegex(RuntimeError,'^model_request_timeout$'):
             self.call(response([event('{}',finish='stop'),b'[DONE]']))
     def test_invalid_json_or_choice(self):
         for events in [[event('broken',finish='stop'),b'[DONE]'],[{'choices':[{'index':1,'delta':{'content':'{}'}}]}]]:

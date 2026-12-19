@@ -18,10 +18,8 @@ runs/
 /vendor/
 /native/build/
 /build/
-
 /Log/
 experiment-model-settings.json
-
 # Public deployment repository: local artifacts and external dependencies
 *.log
 *.npz
@@ -37,5 +35,9 @@ experiment-model-settings.json
 /ARX5_beta/
 /dist/
 /.coverage
-
 .venv-dev/
+# Local state and generated deployment artifacts
+.robol2l/
+node_modules/
+**/native/build/
+**/runs/

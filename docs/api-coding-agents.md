@@ -101,8 +101,8 @@ Node.js 22+ is required by this Claude Code package. Install official packages
 in the project-local tooling directories, or use an existing installation:
 
 ```sh
-npm install --prefix .franka-player/tools/codex --save-exact @openai/codex@0.171.0
-npm install --prefix .franka-player/tools/claude-code --save-exact @anthropic-ai/claude-code@2.1.335
+npm install --prefix .robol2l/tools/codex --save-exact @openai/codex@0.171.0
+npm install --prefix .robol2l/tools/claude-code --save-exact @anthropic-ai/claude-code@2.1.335
 ```
 
 The Claude Code package needs its native optional dependency and postinstall
@@ -111,7 +111,7 @@ step. `--ignore-scripts` alone leaves a placeholder, not a usable CLI. Use
 Otherwise the project-local installation is preferred, then `PATH`.
 
 For the ARX bundled Codex CLI in ChatGPT subscription mode, the optional
-`.franka-player/panel/openai-proxy-port` file holds a decimal port on
+`.robol2l/panel/openai-proxy-port` file holds a decimal port on
 `127.0.0.1`. The workstation launcher for this CLI reads the file on each
 subscription request and passes the HTTPS proxy to that child process.
 With no file, the CLI keeps its inherited environment. API profiles keep their

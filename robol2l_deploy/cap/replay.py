@@ -5,15 +5,15 @@ import threading
 import time
 from uuid import uuid4
 
-from .program import ProgramExecutor
-from .recording import AttemptRecording
+from robol2l_deploy.cap.program import ProgramExecutor
+from robol2l_deploy.cap.recording import AttemptRecording
 
 
 class ExperimentReplay:
     def replay_version(self, session_id, version, confirmed, expected_attempt,
                        expected_replays, record_global=False, record_global_depth=False):
         from cap_harness.runtime import _ProgramValidator
-        from .experiment import TERMINAL, WAITING
+        from robol2l_deploy.cap.experiment import TERMINAL, WAITING
 
         with self.lock:
             if confirmed is not True or type(record_global) is not bool or type(record_global_depth) is not bool:
@@ -123,14 +123,14 @@ class ExperimentReplay:
                     _, after = self.observe('replay-' + run['id'] + '-after')
                     update(after=after)
                 except Exception as error:
-                    from ..runtime import public
-                    from ..errors import ApiError
+                    from robol2l_deploy.runtime import public
+                    from robol2l_deploy.common.errors import ApiError
                     update(observation_error=public(error) if isinstance(error, ApiError) else str(error))
                     status = 'observation_failed'
             terminal_status = status
         except Exception as error:
-            from ..runtime import public
-            from ..errors import ApiError
+            from robol2l_deploy.runtime import public
+            from robol2l_deploy.common.errors import ApiError
             update(status='paused' if stopped() else 'error', reason=str(error),
                    error_details=public(error) if isinstance(error, ApiError) else None)
         finally:

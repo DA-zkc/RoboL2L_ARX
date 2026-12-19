@@ -483,7 +483,16 @@
      if level != 0 or name not in ALLOWED_IMPORTS:
          raise ImportError(f"import of {name!r} is not allowed in generated programs")
      return importlib.import_module(name)
-@@ -246,7 +251,7 @@
+@@ -230,7 +235,7 @@
+             parent[path[-1]] = _ToolNamespace(branches[path])
+         return MappingProxyType(root)
+ 
+-    def execute_program(self, code: str) -> ProgramExecutionResult:
++    def execute_program(self, code: str, *, output_limit: int | None = None) -> ProgramExecutionResult:
+         """Execute one complete program; this never performs an implicit robot step."""
+         self._calls = []
+         if not isinstance(code, str) or not code.strip():
+@@ -246,11 +251,16 @@
              )
  
          environment: dict[str, object] = {
@@ -492,6 +501,16 @@
              **_SAFE_CONSTRUCTORS,
              **self.public_namespace(),
          }
+-        output = io.StringIO()
++        class CapturedOutput(io.StringIO):
++            def write(self, text):
++                if output_limit is not None and self.tell() + len(text) > output_limit:
++                    raise ValueError('program_output_budget_exceeded')
++                return super().write(text)
++        output = CapturedOutput()
+         try:
+             with contextlib.redirect_stdout(output):
+                 # Execute AST-validated programs; process isolation is still required for untrusted code.
 --- a/cap_harness/providers/__init__.py
 +++ b/cap_harness/providers/__init__.py
 @@ -1,23 +1,4 @@

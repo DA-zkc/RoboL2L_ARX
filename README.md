@@ -1,65 +1,131 @@
-# RoboL2L ARX Studio
+# RoboL2L Studio · ARX X5
 
-An experiment console for two ARX X5 (2023) arms and three RGB-D cameras. An operator defines a task and its success criteria. A coding agent sees the frozen observation, writes a program and reviews the recorded outcome. The resident station Runtime owns CAN and hardware dispatch.
+[Project page](https://robolearn2learn.github.io/) · [Real-robot demonstrations](https://robolearn2learn.github.io/#real) · [Operator tutorial](TUTORIAL.md)
 
-| Where are you starting? | First step | What you should see |
-| --- | --- | --- |
-| At an installed station | Open [Experiment desk](http://127.0.0.1:8772/panel) and the [operator tutorial](TUTORIAL.md) | The station connection screen or the connected operator desk |
-| Developing without hardware | Run the software tests below | Mock experiment, stop, recovery and Meta checks pass without a robot or model account |
-| Installing on a new computer | Verify requirements and bindings before starting the station setup | The correct two arm identities, three cameras, model, perception and calibration |
-| Moving to a different workcell | Commission its devices, geometry, tooling and supported poses | Local acceptance evidence for this installation |
+RoboL2L Studio provides a code-as-policy experiment environment for two ARX X5 (2023) robot arms. A coding agent receives the task, a captured observation and optional Meta guidance, generates a complete robot program, and reviews measured execution feedback. Researchers can inspect every program revision and tool receipt, intervene between attempts, and export the evidence for subsequent analysis.
 
-The Franka and ARX deployments share Studio navigation and experiment terminology. ARX has its own arm support, stop channel, positioning and speed semantics.
+![ARX simulated Studio workspace](docs/images/experiment-setup.png)
+
+*Software simulation. The separate operator console uses live feedback from the commissioned workcell.*
+
+## Overview
+
+- **Experiment workflow.** Evaluate a fixed task with or without a named Meta library. Record generation, program revisions, measured feedback, video, model assessment and operator decisions.
+- **Operator control.** Confirm the initial return, authorize each further counted attempt, take manual control of either arm, and manage software stop and recovery using the resident owner.
+- **Reproducible evidence.** Inspect a stored observation, code and individual call receipts, compare run outcomes, and export the original evidence ZIP. Archived replay is a separate, explicitly authorized operation.
+
+```mermaid
+flowchart LR
+    A[Studio: task, Meta, review] --> B[Experiment controller and public tools]
+    B --> C[Runtime: validation and authorization]
+    C --> D[Resident ARX owner]
+    D --> E[Left and right X5 arms]
+    C --> F[RGB-D and SAM3 services]
+    E --> G[Measured states and receipts]
+    F --> G
+    G --> A
+```
+
+`cap_harness/` contains the adapted ASPIRE public API. The experiment controller, evidence components and common utilities provide the shared protocol. The ARX platform package owns the two-arm integration, CAN, calibration and tool geometry. The resident owner handles device access and dispatch. Physical runs require a commissioned dual-arm workcell.
 
 ## Get the source
 
+For the combined ZIP, verify the accompanying SHA-256, extract it, and enter `Deployment_ARX`. If you have access to the platform branch, you can also clone it:
+
 ```bash
-git clone git@github.com:DA-zkc/RoboL2L_ARX.git "$HOME/RoboL2L_ARX"
+git clone --branch Deployment_ARX --single-branch https://github.com/Wzz-D/RoboL2L.git "$HOME/RoboL2L_ARX"
 cd "$HOME/RoboL2L_ARX"
 git rev-parse HEAD
 ```
 
-Record the complete revision when reproducing a run. If you received a Git bundle instead, verify its supplied `SHA256SUMS` and `REVISION` before cloning. SDKs, perception weights, server credentials and experiment evidence are separate from Git. See the [reproduction notes](docs/arx-reproduction.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
+Record the exact revision or ZIP digest with experiments. The [Ubuntu checklist](docs/ubuntu-preflight.md) explains archive versus Git integrity verification. A standalone Git bundle can also be verified using its `SHA256SUMS` and `REVISION` files, as described in the [installation and reproduction guide](docs/install-and-reproduce.md).
 
 ## Try it without hardware
 
-On Ubuntu 24.04 x86-64, use CPython 3.12 and a separate development environment.
+Python 3.12 alone is sufficient for the Studio preview and simulator. Run these commands from the repository root in two terminals:
 
 ```bash
-sudo apt-get install -y python3.12-venv libgl1 libglib2.0-0
-python3.12 -m venv .venv-dev
-.venv-dev/bin/python -m pip install -r docs/software-requirements-py312.txt -e .
-.venv-dev/bin/python -m pip check
-PYTHONPATH=.:tests .venv-dev/bin/python -m unittest test_studio_meta test_arx_startup_reads test_studio_manual_control
-.venv-dev/bin/python -m unittest discover -s studio_preview/tests -p 'test_*.py'
-.venv-dev/bin/python studio_preview/server.py web --port 18782 --peer 18783
+# Terminal 1 — isolated software simulation state
+python3.12 -B studio/server.py engine --port 8783 --state-dir "$PWD/.robol2l/preview-demo"
 ```
 
-Open the [development preview](http://127.0.0.1:18782/panel). With no ARX Runtime, status is unavailable and physical controls stay locked. The separate simulation requires its own engine; see the [preview guide](studio_preview/README.md). Stop the foreground process with Ctrl+C. Avoid device probe scripts when running software tests.
+```bash
+# Terminal 2 — loopback web service
+python3.12 -B studio/server.py web --port 8782 --peer 8783
+```
 
-For additional checks, use Node.js 22 or later. Run `node --test studio_preview/tests/*.test.mjs`. Install Playwright locally and its matching Chromium for the [native browser regression](studio_preview/tests/production-browser.cjs). Supply `ARX_PYTHON` with the absolute path to the development Python; the fixture starts its own ephemeral loopback Runtime. It never establishes an ARX hardware identity.
+Open [the interactive simulation](http://127.0.0.1:8782/simulation) and follow [the offline walkthrough](TUTORIAL.md#0-try-studio-offline). It contains a synthetic task, simulated controls, history and calibration. The [read-only workspace](http://127.0.0.1:8782/panel) can display feedback from a local Runtime if present; otherwise the station reports unavailable. The simulation has its own state and never controls devices. Stop both foreground processes with Ctrl+C. If the ports are occupied, choose two unused loopback ports and set `--peer` to the engine port.
 
-To run the release checks together on a new developer machine:
+| What you want to do | Where to start |
+| --- | --- |
+| Explore Studio without devices or model credentials | Follow the preview above to run the simulator and inspect synthetic runs. |
+| Check a release on Ubuntu without devices | Run [software acceptance](#run-software-acceptance) with local fixtures. |
+| Run or replay a physical experiment | Commission two CAN-bound ARX arms and calibrated cameras before following the [operator tutorial](TUTORIAL.md). |
+
+## Workcell and dependencies
+
+| Component | Reference configuration |
+| --- | --- |
+| Host | Ubuntu 24.04 x86-64; CPython 3.12 |
+| Robot | Two ARX X5 (2023) arms; supported grippers; fixed left/right USB-CAN bindings |
+| RGB-D | Fixed Orbbec Gemini 335; one Gemini 305 on each wrist |
+| Motion | Pinned [ARX SDK](config/dependencies/arx-sdk-lock.json), local camera/tool payload models; inspection of plan coverage |
+| Perception | Local SAM3 service, calibrated RGB-D and geometry; separate CUDA environment |
+| Coding agent | Codex plan, Codex Responses API or Claude Code Messages API, as configured on the service host |
+
+The [model lock](config/dependencies/arx-model-lock.json) identifies the official geometry. Software setup fetches the pinned source assets, verifies their hashes and generates the reference payload models under `.robol2l/models/`. Those generated files are installed locally. The example workcell records and fictional camera IDs support offline inspection. A real workcell needs its own device identities, accepted measurements, tool/load review and starting pose.
+
+## Run software acceptance
+
+Follow the [Ubuntu checklist](docs/ubuntu-preflight.md) for host packages (including libseccomp2), Node.js 22, archive integrity and isolation. Create a separate test environment from the repository root:
+
+```bash
+python3.12 -m venv .venv-dev
+.venv-dev/bin/python -m pip install -r docs/offline-fixtures.txt -e .
+PYTHONPATH=. .venv-dev/bin/python -B tools/prepare_arx_models.py
+```
+
+Install browser tooling while connected to the Internet:
+
 ```bash
 npm install --prefix /tmp/arx-studio-browser playwright@1.62.1
-/tmp/arx-studio-browser/node_modules/.bin/playwright install chromium
-NODE_PATH=/tmp/arx-studio-browser/node_modules bash scripts/check-studio-software.sh
+/tmp/arx-studio-browser/node_modules/.bin/playwright install --with-deps chromium
 ```
+
+Disconnect external networking and devices for the software tests:
+
+```bash
+PYTHONPATH=. .venv-dev/bin/python -B tools/prepare_arx_models.py --offline
+.venv-dev/bin/python -B scripts/preflight.py --software
+ARX_PYTHON="$PWD/.venv-dev/bin/python" \
+  NODE_PATH=/tmp/arx-studio-browser/node_modules bash scripts/check-studio-software.sh
+```
+
+The suite uses fixtures and temporary loopback services. To check the native-workflow UI explicitly, run this additional fixture-only browser test:
+
+```bash
+ARX_PYTHON="$PWD/.venv-dev/bin/python" NODE_PATH=/tmp/arx-studio-browser/node_modules node studio/tests/native-workflows-browser.cjs
+```
+
+Both suites use simulated device responses. The native SDK-specific tests need the pinned SDK and separate installation steps in the checklist. Inspect every failure or skip. Software success does not establish physical safety, camera accuracy or real task success.
 
 ## Prepare a physical station
 
-1. Verify the [station configuration](config/arx-x5-2023-dual.json). The reference installation maps left/right to `can1`/`can3` and global/left wrist/right wrist to `CP0B163000CK`, `CV2A961001AK` and `CV2A961000DJ`. Check the physical labels and USB-CAN identity. The bundled values cannot identify another workcell.
-2. Use Ubuntu 24.04 x86-64, compatible GPU drivers for the CUDA 12.8 perception environment, sufficient disk, and the operator's model account. Start the installer as the intended service user from the checkout.
-   ```bash
-   bash scripts/setup-arx.sh --station
-   ```
-   The system/base stage installs dependencies and the [pinned ARX SDK](config/arx-sdk-lock.json). A matching local SDK can be specified with `ARX5_SDK_DIR`. The codex stage checks the local CLI and login. SAM3 uses a separate GPU environment, verifies its source and weight digest and should report `weights_loaded: true`. See the [perception lock](config/perception-lock.json). The devices stage configures CAN and USB access and reads each camera only after operator confirmation. Support both arms and verify exclusive ownership before that step. A resumed `--from` installation continues through the remaining stages.
-3. Choose the provider in **Tasks & models → Model profiles**. The API provider must support the required tool calls. Configure secrets in the server environment. A systemd service may have a different environment from an interactive terminal. See [model configuration](docs/api-coding-agents.md). ARX uses SAM3 by default.
-4. Verify gripper calibration, frames, pose, tool geometry and payload. A new installation or a change of mounting needs local commissioning and independent [calibration checks](docs/arx-calibration.md). Support the arms during maintenance that may stop their motors.
+1. Follow the [workcell commissioning guide](docs/workcell.md) to create local bindings **before** running the station wizard. Commission the empty grippers and camera geometry, review the local load and tool, and install the accepted `.robol2l/workcell/active.json` profile.
+2. Follow the [installation and reproduction guide](docs/install-and-reproduce.md) for the SDK, local perception service and coding agent. `--station --software-only` prepares the software stack without device setup. `--api-only` skips subscription login in the attended wizard. Read [coding-agent setup](docs/api-coding-agents.md) for credentials and the installed agent contract.
+3. Verify the local stop procedure, arm support, camera roles and entire motion envelope. Default plans do not establish scene collision clearance. ARX's available sampled arm-to-arm checks have limited coverage.
 
 ## Open the commissioned station
 
-For an installed service, run `systemctl --user start robol2l-arx-studio.service` and open [8772/panel](http://127.0.0.1:8772/panel). On a new station, first install and enable its unit after setup:
+Start the launcher from the checkout:
+
+```bash
+bash scripts/start-studio.sh
+```
+
+Open [the station launcher](http://127.0.0.1:8772/station). On the accepted, supported workcell, choose **Connect ARX** and wait for **Open experiment desk**. Connection can initialize both arms. Follow the [tutorial](TUTORIAL.md#1-prepare-the-experiment) to check Hardware, save the arm and gripper target, configure the model, and begin an experiment.
+
+For a systemd user service, the bundled unit expects `$HOME/RoboL2L_ARX` as its checkout. Install only on the commissioned workstation:
 
 ```bash
 install -Dm644 config/systemd/robol2l-arx-studio.service "$HOME/.config/systemd/user/robol2l-arx-studio.service"
@@ -67,17 +133,29 @@ systemctl --user daemon-reload
 systemctl --user enable --now robol2l-arx-studio.service
 ```
 
-A foreground alternative is `bash scripts/start-studio.sh`. Run just one launcher for the workstation. Port 8772 is the ARX launcher; 8773 is the resident Runtime. Ports 8782/8783 are the dedicated preview. Keep 8770/8771 available for Franka.
+The [service guide](docs/install-and-reproduce.md#service-setup) covers custom paths. Run one launcher. Port 8772 is the launcher, 8773 the Runtime and 8782/8783 the separate preview. View startup logs with `journalctl --user -u robol2l-arx-studio.service -n 60 --no-pager`. Runtime and perception logs are under `.robol2l/panel/sessions/` and `.robol2l/perception/`.
 
-Opening the desk never starts an experiment. Verify both arms, three camera roles and the stop channel before use. Inspect `journalctl --user -u robol2l-arx-studio.service -n 60 --no-pager` for startup problems. Check the session log under `.franka-player/panel/sessions/` for Runtime errors, and the perception log under `.franka-player/perception/`. Never use a test move to prove installation. See [station operations](docs/arx-production-studio.md), [device reliability](docs/device-reliability.md) and the [operator tutorial](TUTORIAL.md).
+## Documentation and source map
 
-## Code map
-
-| Component | Source |
+| Guide | Purpose |
 | --- | --- |
-| Operator and read-only surfaces | [Studio components](studio_preview/static/), [same-origin integration](studio_preview/native_ui.py) |
-| Process and device ownership | [Launcher](robol2l_deploy/launcher.py), [Runtime](robol2l_deploy/runtime.py), [resident owner](robol2l_deploy/arx_owner.py) |
-| Program generation, evidence and retries | [Experiment controller](robol2l_deploy/cap/experiment.py), [experiment protocol](docs/single-task-experiment.md) |
-| Device adapters and frozen references | [Adapters](robol2l_deploy/adapters/), [Meta libraries](meta/README.md) |
+| [TUTORIAL.md](TUTORIAL.md) | Complete simulated and physical Studio workflow, including every operator workspace |
+| [Installation and reproduction](docs/install-and-reproduce.md) · [Workcell](docs/workcell.md) | Supported host, SDK, bindings, calibration, commissioning and release reproduction |
+| [Calibration](docs/calibration.md) · [Device recovery](docs/station-recovery.md) | Site-specific maintenance and verified device state |
+| [Model configuration](docs/api-coding-agents.md) · [History playback](docs/arx-history-playback.md) | Agent access and recorded evidence |
+| [Architecture](docs/architecture.md) · [Studio preview](studio/README.md) | Source boundaries, preview and Runtime contracts |
 
-The shared package names `franka_player` and `franka_cap` are retained for compatibility. The ARX installation does not require Franka drivers.
+| Source | Responsibility |
+| --- | --- |
+| `studio/` | Studio interfaces and isolated previews |
+| `robol2l_deploy/common/`, `experiment_player/`, `cap_harness/` | Shared contracts, experiment data and adapted ASPIRE API |
+| `robol2l_deploy/cap/`, `runtime.py`, `web.py`, `launcher.py` | Deployment integration and experiment orchestration |
+| `robol2l_deploy/platforms/arx/`, `native/` | ARX-specific ownership, devices, geometry and calibration |
+| `config/reference/`, `config/dependencies/`, `scripts/`, `tools/` | Reference configuration, pinned dependencies and setup/maintenance entry points |
+| `references/meta/`, `tests/`, `studio/tests/` | Frozen guidance examples and software regression suites |
+
+## Research use and licensing
+
+For the reference Meta condition, import the [frozen hardware demonstration reference](references/meta/README.md) by following the tutorial. Record the goal, criteria, exact source revision, workcell binding, starting target, model and provider, selected Meta, experiment and return factors, and run ID. Preserve the evidence ZIP and record physical outcomes independently.
+
+This deployment includes an adapted ASPIRE API, with pinned source listed in [`cap_harness/UPSTREAM.json`](cap_harness/UPSTREAM.json). See the [ASPIRE project](https://research.nvidia.com/labs/gear/aspire/) for its research context. For RoboL2L research information see the [project page](https://robolearn2learn.github.io/). Retain the [component licensing and attribution](LICENSING.md) and [third-party notices](THIRD_PARTY_NOTICES.md) in redistributed source.

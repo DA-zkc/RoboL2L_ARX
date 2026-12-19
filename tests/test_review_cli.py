@@ -36,7 +36,8 @@ class ReviewCLITests(unittest.TestCase):
                     first=json.dumps(server.requests[0])
                     self.assertIn('unique-complete-review-feedback-123',first)
                     self.assertTrue('input_image' in first if provider=='openai' else 'image/jpeg' in first)
-                    self.assertEqual(len(server.requests),2)
+                    # Claude ends at the accepted submit_decision (claude/endTurn).
+                    self.assertEqual(len(server.requests),1 if provider == 'claude' else 2)
                     self.assertEqual([x['tool'] for x in model.agent_trace['tools']],['submit_decision'])
                     self.assertTrue(model.agent_trace['completion']['completed'])
                     print(json.dumps(dict(provider=provider,requests=len(server.requests),direct_image=True,

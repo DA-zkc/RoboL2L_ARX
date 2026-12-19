@@ -12,8 +12,8 @@ from pathlib import Path
 import sys
 import time
 
-from . import player_pre
-from .storage import write_json
+from robol2l_deploy.cap import player_pre
+from robol2l_deploy.cap.storage import write_json
 
 FIELDS = ('pre_a', 'pre_b', 'post', 'assist_type', 'assist_evidence')
 MAX_TEXT = 512_000

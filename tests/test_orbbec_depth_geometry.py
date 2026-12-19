@@ -88,7 +88,7 @@ class NativeAlignTests(unittest.TestCase):
         self.assertGreater(np.count_nonzero(rectify(legacy)[1]!=self.frame.depth_m),0)
 
     def source_fixture(self):
-        from robol2l_deploy.adapters.orbbec_pair import OrbbecSource
+        from robol2l_deploy.platforms.arx.adapters.orbbec_pair import OrbbecSource
         source=OrbbecSource('fixture', None)
         cp=self.color.get_stream_profile().as_video_stream_profile()
         source.k=cp.get_intrinsic();source.distortion=cp.get_distortion()
@@ -117,7 +117,7 @@ class NativeAlignTests(unittest.TestCase):
     def test_authorized_service_deadline_and_explicit_shutdown_unblock_reader(self):
         source = self.source_fixture()
         source.pipe.wait_for_frames = Mock(side_effect=[None, None, self.pair])
-        with patch('robol2l_deploy.adapters.orbbec_pair.time.monotonic', side_effect=[0., 1., 6.]):
+        with patch('robol2l_deploy.platforms.arx.adapters.orbbec_pair.time.monotonic', side_effect=[0., 1., 6.]):
             with self.assertRaisesRegex(Exception, 'camera_frame_timeout'):
                 source.read()
         self.assertEqual(source.pipe.wait_for_frames.call_count, 1)

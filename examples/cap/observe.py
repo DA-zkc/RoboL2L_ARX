@@ -1,4 +1,3 @@
-def run(api):
-    state = api.get_robot_state()
-    observation = api.get_observation()
-    return {"state": state, "observation": observation}
+state = get_robot_state()
+obs = get_observation()
+result = {"arms": list(state.arms), "cameras": list(obs.cameras), "base": state.base_frame}

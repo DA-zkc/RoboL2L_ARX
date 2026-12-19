@@ -2,8 +2,22 @@
 # Bring up the two ARX USB2CAN adapters on this PC. No motor commands are sent.
 set -euo pipefail
 
-readonly adapter_a=/dev/serial/by-id/usb-ARX_USB2CAN_003800444C48570920373330-if00
-readonly adapter_b=/dev/serial/by-id/usb-ARX_USB2CAN_002000314C48570B20353734-if00
+project="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+station=${1:-${ROBOL2L_ARX_STATION:-$project/.robol2l/workcell/active.json}}
+station=$(realpath -e -- "$station")
+cd "$project"
+map=$("$project/.venv/bin/python" -m robol2l_deploy.platforms.arx.workcell can-map "$station")
+adapter_a=$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["can1"])' "$map")
+adapter_b=$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["can3"])' "$map")
+readonly adapter_a adapter_b
+for interface in can1 can3; do
+    device=$adapter_a
+    if [[ $interface == can3 ]]; then device=$adapter_b; fi
+    if [[ -e /sys/class/net/$interface ]] && ! pgrep -fx -- "/usr/bin/slcand -o -f -s8 $device $interface" >/dev/null; then
+        echo "Unexpected owner for $interface" >&2
+        exit 1
+    fi
+done
 
 for adapter in "$adapter_a" "$adapter_b"; do
     if [[ ! -c $adapter ]]; then
@@ -21,7 +35,7 @@ sudo modprobe can_raw
 
 start_can() {
     local adapter=$1 interface=$2 slcand_bin
-    slcand_bin=$(command -v slcand)
+    slcand_bin=/usr/bin/slcand
 
     if [[ -e /sys/class/net/$interface ]] &&
         ! pgrep -fx -- "$slcand_bin -o -f -s8 $adapter $interface" >/dev/null; then

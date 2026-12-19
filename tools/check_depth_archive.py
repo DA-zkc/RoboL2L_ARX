@@ -8,11 +8,11 @@ import numpy as np
 from cap_harness.contracts import Segmentation
 from cap_harness.depth import DepthSelectionError
 from cap_harness.geometry import mask_to_point_cloud, estimate_oriented_bounding_box
-from robol2l_deploy.observations import load_observation
+from robol2l_deploy.common.observations import load_observation
 
 ROOT = Path(__file__).resolve().parents[1]
-HARDWARE = ROOT/'.franka-player/panel/sessions/7ef324daa5da4e47aa705542efc0d19d/hardware'
-AUDIT = ROOT/'.franka-player/diagnostics/20261124-sam3-system-audit'
+HARDWARE = ROOT/'.robol2l/panel/sessions/7ef324daa5da4e47aa705542efc0d19d/hardware'
+AUDIT = ROOT/'.robol2l/diagnostics/20261124-sam3-system-audit'
 
 
 def check():

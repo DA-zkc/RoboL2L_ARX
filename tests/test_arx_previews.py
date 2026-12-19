@@ -8,7 +8,7 @@ import time
 import cv2
 import numpy as np
 
-from robol2l_deploy import arx_preview as preview
+from robol2l_deploy.platforms.arx import arx_preview as preview
 
 
 class FakeCapture:

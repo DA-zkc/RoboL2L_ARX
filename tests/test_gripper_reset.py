@@ -11,8 +11,8 @@ from unittest.mock import patch
 from robol2l_deploy.adapters.mock import MockAdapter
 from robol2l_deploy.runtime import StationRuntime
 from robol2l_deploy.cap.experiment import ExperimentController
-from robol2l_deploy.contracts import ExecutionResult
-from robol2l_deploy.errors import ApiError, ErrorCode
+from robol2l_deploy.common.contracts import ExecutionResult
+from robol2l_deploy.common.errors import ApiError, ErrorCode
 
 
 class GripperResetTests(unittest.TestCase):
@@ -157,8 +157,8 @@ class GripperResetTests(unittest.TestCase):
 
     def test_frozen_review_http_actions_use_receipts_and_reject_stale_clicks(self):
         import requests
-        from franka_player.core import Console
-        from franka_player.server import Server, handler
+        from experiment_player.core import Console
+        from experiment_player.server import Server, handler
         from robol2l_deploy.web import hardware_handler
 
         reviewing, finish = threading.Event(), threading.Event()

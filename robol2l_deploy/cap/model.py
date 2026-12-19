@@ -4,10 +4,10 @@ import json
 import re
 from urllib.parse import urlparse
 import cv2
-from franka_player.runtime import request_decision
-from .program import compact
-from .prompt_history import prompt_history
-from .speed_guidance import ARX_SPEED_GUIDANCE
+from experiment_player.runtime import request_decision
+from robol2l_deploy.cap.program import compact
+from robol2l_deploy.cap.prompt_history import prompt_history
+from robol2l_deploy.cap.speed_guidance import ARX_SPEED_GUIDANCE
 
 SYSTEM = '''You are the RoboL2L deployment Player's basic Code-as-Policy agent.
 Write explanations, checkpoint messages and failure explanations in Chinese.
@@ -45,6 +45,8 @@ verify class identity. Prompt language, point selection, retries, other tools an
 whether to continue remain your decisions; these capabilities prescribe no sequence.
 station plan_motion performs IK and native trajectory generation without an obstacle
 model or collision prediction. collision_checked=False means not checked, not clear.
+On stale_plan take fresh state and replan. Do not replay old commands after a pause or dispatch.
+Inspect collision_coverage. Inter-arm sample checks do not cover obstacles or held objects.
 No scene, target registration or software held-object consistency is required to
 move or operate the gripper. Use the gripper feedback advertised by the station
 and images to assess a grasp. Grasp generation does not authorize or register a required target.

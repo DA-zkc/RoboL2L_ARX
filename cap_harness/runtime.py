@@ -235,7 +235,7 @@ class ProgramExecutor:
             parent[path[-1]] = _ToolNamespace(branches[path])
         return MappingProxyType(root)
 
-    def execute_program(self, code: str) -> ProgramExecutionResult:
+    def execute_program(self, code: str, *, output_limit: int | None = None) -> ProgramExecutionResult:
         """Execute one complete program; this never performs an implicit robot step."""
         self._calls = []
         if not isinstance(code, str) or not code.strip():
@@ -255,7 +255,12 @@ class ProgramExecutor:
             **_SAFE_CONSTRUCTORS,
             **self.public_namespace(),
         }
-        output = io.StringIO()
+        class CapturedOutput(io.StringIO):
+            def write(self, text):
+                if output_limit is not None and self.tell() + len(text) > output_limit:
+                    raise ValueError('program_output_budget_exceeded')
+                return super().write(text)
+        output = CapturedOutput()
         try:
             with contextlib.redirect_stdout(output):
                 # Execute AST-validated programs; process isolation is still required for untrusted code.

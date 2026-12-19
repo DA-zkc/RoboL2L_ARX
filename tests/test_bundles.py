@@ -5,8 +5,8 @@ from pathlib import Path
 import tempfile
 import unittest
 import zipfile
-from franka_player.bundle import parse_bundle,SCHEMA
-from franka_player.core import Console
+from experiment_player.bundle import parse_bundle,SCHEMA
+from experiment_player.core import Console
 
 
 def bundle(extra=None,manifest_extra=None):
@@ -22,6 +22,14 @@ def bundle(extra=None,manifest_extra=None):
 
 
 class BundleTests(unittest.TestCase):
+    def test_previous_bundle_schema_is_readable_and_writer_uses_current_schema(self):
+        old = bundle(manifest_extra={'schema':'franka-experiment-bundle/v1'})
+        with tempfile.TemporaryDirectory() as tmp:
+            console=Console(tmp)
+            console.import_bundle(old)
+            self.assertEqual(Path(console._selected()['bundle']['archive_path']).read_bytes(), old)
+            self.assertIsNone(console.worker)
+
     def test_import_preserves_archive_and_empty_guidance_without_start(self):
         data=bundle({'reference/calibration.json':b'{"reference_only":true}'})
         with tempfile.TemporaryDirectory() as tmp:
@@ -35,9 +43,9 @@ class BundleTests(unittest.TestCase):
             with self.assertRaises(ValueError):parse_bundle(data)
     def test_nonempty_guidance_frozen_and_no_config_installed(self):
         with tempfile.TemporaryDirectory() as tmp:
-            console=Console(tmp);console.import_bundle(bundle({'guidance/AC.md':b'look before planning','config/station.json':b'{"motion_enabled":true}'}))
+            console=Console(tmp);console.import_bundle(bundle({'guidance/AC.md':b'look before planning','config/reference/arx-x5-2023-dual.json':b'{"motion_enabled":true}'}))
             self.assertEqual(console._selected()['guidance'][0]['sha256'],hashlib.sha256(b'look before planning').hexdigest())
-            self.assertFalse((Path(tmp)/'config/station.json').exists());self.assertEqual(console.state['config']['station'],'')
+            self.assertFalse((Path(tmp)/'config/reference/arx-x5-2023-dual.json').exists());self.assertEqual(console.state['config']['station'],'')
     def test_duplicate_and_symlink_rejected(self):
         for symlink in (False,True):
             stream=io.BytesIO()
@@ -62,7 +70,7 @@ class BundleHttpTests(unittest.TestCase):
         import threading
         import urllib.request
         import urllib.error
-        from franka_player.server import Server,handler
+        from experiment_player.server import Server,handler
         with tempfile.TemporaryDirectory() as tmp:
             console=Console(tmp);server=Server(('127.0.0.1',0),handler(console))
             worker=threading.Thread(target=server.serve_forever,daemon=True);worker.start()

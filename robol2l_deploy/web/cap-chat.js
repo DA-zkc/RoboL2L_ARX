@@ -31,7 +31,6 @@
       return `${zh}反馈异常或连接不可用，暂时无法继续操作。请查看详细反馈，确认是设备故障还是掉线。 / ${en}: fault reported or connection unavailable. Check detailed feedback to identify the cause.`;
     }
     const rules=[
-      ['Connection to FCI refused','请在 Franka Desk 开启 FCI，再点重新连接。 / Enable FCI in Desk, then reconnect.'],
       ['session_changed','连接已切换，请重新打开面板。 / Connection changed; reopen the panel.'],
       ['Failed to fetch','连接已断开。点击上方连接入口重新进入。 / Disconnected; use the Connection link above.'],
       ['station_busy','正在处理上一项操作，请稍候。 / An operation is still running.'],

@@ -8,9 +8,9 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from robol2l_deploy.arx_owner import OwnerState, OwnerClient, OwnerRejected
+from robol2l_deploy.platforms.arx.arx_owner import OwnerState, OwnerClient, OwnerRejected
 from robol2l_deploy.runtime import StationRuntime
-from robol2l_deploy.errors import ErrorCode
+from robol2l_deploy.common.errors import ErrorCode
 from test_arx_dual import fixture_station
 
 
@@ -85,7 +85,7 @@ class OwnerStopTests(StopFixture):
             self.call('release_emergency_stop', expected_stop_id=second)
         with self.assertRaisesRegex(ValueError, 'stop_changed'):
             self.call('release_emergency_stop', confirmed=True, expected_stop_id=first)
-        with patch('robol2l_deploy.adapters.arx_native.query', return_value=dict(
+        with patch('robol2l_deploy.platforms.arx.adapters.arx_native.query', return_value=dict(
                 joints_finished=False, gripper_finished=True)):
             with self.assertRaisesRegex(ValueError, 'reference_finished'):
                 self.call('release_emergency_stop', confirmed=True, expected_stop_id=second)
@@ -148,7 +148,7 @@ class RuntimeStopTests(StopFixture):
                 return self.owner.handle(body)
             except Exception as error:
                 raise OwnerRejected(str(error)) from error
-        self.rpc = patch('robol2l_deploy.arx_owner.rpc', side_effect=rpc_fixture)
+        self.rpc = patch('robol2l_deploy.platforms.arx.arx_owner.rpc', side_effect=rpc_fixture)
         self.rpc.start(); self.addCleanup(self.rpc.stop)
         # Ensure cleanup does not use a socket after its patch is removed.
         self.addCleanup(setattr, self.station, 'owner_client', None)
@@ -208,7 +208,7 @@ class RuntimeStopTests(StopFixture):
         self.assertTrue(self.client.emergency_stopped)
 
     def test_active_motion_is_replaced_and_cannot_continue_to_next_target(self):
-        from robol2l_deploy.arx_owner import RemoteArm
+        from robol2l_deploy.platforms.arx.arx_owner import RemoteArm
         # Separate console-side adapters from the owner-side native fixture arms.
         remote = fixture_station()
         remote.owner_client = self.client
@@ -249,10 +249,10 @@ class RuntimeStopTests(StopFixture):
 
     def test_http_stop_ignores_busy_control_lock_but_checks_origin_and_session(self):
         import requests
-        from franka_player.core import Console
-        from franka_player.server import Server, handler
+        from experiment_player.core import Console
+        from experiment_player.server import Server, handler
         from robol2l_deploy.web import hardware_handler
-        from robol2l_deploy.arx_teach import TeachKey
+        from robol2l_deploy.platforms.arx.arx_teach import TeachKey
         console = Console(Path(self.tmp.name)/'console')
         server = Server(('127.0.0.1', 0), hardware_handler(handler(console), self.runtime))
         thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()

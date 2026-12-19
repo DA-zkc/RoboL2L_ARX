@@ -39,7 +39,7 @@ def rectify(frame):
 class CameraOwner:
     """Latest-frame cache with bounded waits, cancellation and independent recovery."""
     def __init__(self, source, *, budgets=None):
-        from .reliability import IOBudgets
+        from robol2l_deploy.reliability import IOBudgets
         self.source = source
         self.serial = getattr(source, 'serial', 'unidentified')
         self.budgets = budgets or IOBudgets()
@@ -105,7 +105,7 @@ class CameraOwner:
             self.condition.notify_all()
 
     def latest(self, *, after=0, timeout=None, cancel=None, deadline=None):
-        from .reliability import camera_error, cancelled
+        from robol2l_deploy.reliability import camera_error, cancelled
         self.start()
         limit = time.monotonic() + (self.budgets.observation_s if timeout is None else timeout)
         deadline = limit if deadline is None else min(limit, deadline)
@@ -124,7 +124,7 @@ class CameraOwner:
                 self.condition.wait(min(remaining, .05))
 
     def status(self):
-        from .runtime import public
+        from robol2l_deploy.runtime import public
         with self.condition:
             age = None if self.frame is None else max(0., time.monotonic()-self.frame.monotonic_s)
             stale = age is not None and age > self.budgets.camera_stale_s
@@ -143,7 +143,7 @@ class CameraOwner:
         if self.thread:
             self.thread.join(self.budgets.camera_close_s*3 + .5)
             if self.thread.is_alive():
-                from .reliability import camera_error
+                from robol2l_deploy.reliability import camera_error
                 raise camera_error(self.serial, 'camera_worker_exit_unconfirmed')
 
     def recover(self, *, cancel=None):

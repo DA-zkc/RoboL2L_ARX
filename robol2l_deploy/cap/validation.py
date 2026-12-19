@@ -1,10 +1,10 @@
 """Two independent software cases: fresh model generation and seeded repair."""
 from pathlib import Path
-from ..adapters.mock import MockAdapter
-from ..runtime import StationRuntime
-from .session import CapSession
-from .storage import write_json
-from .tasks import MockReachTask
+from robol2l_deploy.adapters.mock import MockAdapter
+from robol2l_deploy.runtime import StationRuntime
+from robol2l_deploy.cap.session import CapSession
+from robol2l_deploy.cap.storage import write_json
+from robol2l_deploy.cap.tasks import MockReachTask
 
 
 class ValidationModel:
@@ -36,7 +36,7 @@ def run_validation(model, directory, max_turns=6):
     report = {"synthetic": True, "physical_task_success": False, "cases": {}}
     for name, probe in (("generation", False), ("repair", True)):
         provider = ValidationModel(model, repair_probe=probe)
-        runtime = StationRuntime(MockAdapter(), root / name / "runtime", allow_motion=True)
+        runtime = StationRuntime(MockAdapter(6), root / name / "runtime", allow_motion=True)
         try:
             session = CapSession(runtime, MockReachTask(), provider, root / name / "session", max_turns=max_turns)
             state = session.run()

@@ -7,13 +7,13 @@ import stat
 import struct
 import time
 from urllib.parse import quote
-from .camera_timeout import CameraTimeoutSnapshot
-from .errors import ApiError, ErrorCode
-from .reliability import IOBudgets, camera_error, cancelled
+from robol2l_deploy.camera_timeout import CameraTimeoutSnapshot
+from robol2l_deploy.common.errors import ApiError, ErrorCode
+from robol2l_deploy.reliability import IOBudgets, camera_error, cancelled
 
 
 def _capture(connection, stop, serial, trace_directory, budgets):
-    from .adapters.orbbec_pair import OrbbecBus, OrbbecSource
+    from robol2l_deploy.platforms.arx.adapters.orbbec_pair import OrbbecBus, OrbbecSource
     import pyorbbecsdk as ob
     source = OrbbecSource(serial, OrbbecBus(), trace_directory=trace_directory,
                           frame_timeout_s=budgets.camera_frame_s)

@@ -7,8 +7,8 @@ import unittest
 import cv2
 import numpy as np
 
-from robol2l_deploy.arx_preview import RGBDPreviews
-from robol2l_deploy.adapters.arx_dual import DualARXStation
+from robol2l_deploy.platforms.arx.arx_preview import RGBDPreviews
+from robol2l_deploy.platforms.arx.adapters.arx_dual import DualARXStation
 from robol2l_deploy.cap.api import PublicAPI
 from robol2l_deploy.cameras import CameraOwner, Frame
 from robol2l_deploy.cap.physical_task import DualJointTask

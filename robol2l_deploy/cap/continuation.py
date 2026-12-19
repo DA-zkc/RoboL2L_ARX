@@ -9,7 +9,7 @@ def load_history(directory, state):
     if path.exists():
         return json.loads(path.read_text())
     # Older sessions predate history.json. Rebuild from their immutable records.
-    from .presentation import read, turns
+    from robol2l_deploy.cap.presentation import read, turns
     history = []
     for row in turns(directory, state):
         turn = row['turn']
@@ -28,8 +28,8 @@ def load_history(directory, state):
 
 
 def task_from_state(state):
-    from .tasks import MockReachTask, VisualPreparationTask
-    from .physical_task import DualJointTask, PhysicalPickPlaceTask, PhysicalProbeTask
+    from robol2l_deploy.cap.tasks import MockReachTask, VisualPreparationTask
+    from robol2l_deploy.cap.physical_task import DualJointTask, PhysicalPickPlaceTask, PhysicalProbeTask
     context = state['task']
     name = context['task_name']
     if name == 'dual-joint-task':return DualJointTask(context['language'])

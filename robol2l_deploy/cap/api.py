@@ -5,11 +5,11 @@ import inspect
 import numpy as np
 from cap_harness.api import CapApi
 from cap_harness.registry import ToolRegistry
-from .. import contracts as c
-from ..errors import ApiError, ErrorCode
-from ..runtime import OutcomeUnknown, fingerprint
-from ..adapters.arx_gripper_feedback import ARX_GRASP_SEMANTICS
-from .speed_guidance import ARX_SPEED_GUIDANCE
+from robol2l_deploy.common import contracts as c
+from robol2l_deploy.common.errors import ApiError, ErrorCode
+from robol2l_deploy.runtime import OutcomeUnknown, fingerprint
+from robol2l_deploy.platforms.arx.adapters.arx_gripper_feedback import ARX_GRASP_SEMANTICS
+from robol2l_deploy.cap.speed_guidance import ARX_SPEED_GUIDANCE
 
 CONSTRUCTORS = {name:getattr(c,name) for name in (
     'Pose','MotionStrategy','ArmCommand','RobotAction','Trajectory','SynchronizedTrajectory')}
@@ -48,7 +48,26 @@ class StationEnvironment:
         # boolean masks as well as Segmentation objects. Geometry filters depth.
         self.perception_camera_name = next((name for name,camera in observation.cameras.items()
             if segmentation.camera_name in (name,camera.frame)),segmentation.camera_name)
-        return segmentation
+        # Preserve raw sparse masks by default. The optional surface profile
+        # rejects edges and isolated depth spikes before projection.
+        from robol2l_deploy.dispatch_checks import station_config
+        mode = station_config(self.runtime.adapter).get('projection_filter', 'raw')
+        if mode == 'raw':
+            return segmentation
+        if mode != 'surface':
+            raise ValueError('unknown_projection_filter')
+        from scipy import ndimage
+        depth = observation.cameras[self.perception_camera_name].depth_m
+        valid = np.isfinite(depth) & (depth > 0)
+        interior = ndimage.binary_erosion(segmentation.mask, structure=np.ones((5,5), bool))
+        median = ndimage.median_filter(np.where(valid, depth, 0.), size=3)
+        consistent = valid & (median > 0) & (np.abs(depth-median) <= .03*median)
+        labels, _ = ndimage.label(interior & consistent)
+        sizes = np.bincount(labels.ravel())
+        keep = (labels != 0) & (sizes[labels] >= 9)
+        self.runtime.event('projection_filter', mode=mode, observation_id=self.observation_id,
+                           removed_small_component_pixels=int(np.count_nonzero((labels != 0) & ~keep)))
+        return replace(segmentation, mask=keep)
 
     def monitor_snapshot(self):
         return self.runtime.snapshot()
@@ -66,8 +85,8 @@ class StationEnvironment:
     def get_planning_context(self):
         state = self.get_robot_state()
         adapter = self.runtime.adapter
-        model = getattr(adapter, 'model_name', 'fr3' if self.embodiment == 'franka_fr3' else 'mock')
-        ee_link = getattr(adapter, 'end_effector_link', 'fr3_hand_tcp')
+        model = getattr(adapter, 'model_name', 'mock')
+        ee_link = getattr(adapter, 'end_effector_link', 'link6')
         transforms = {arm: np.eye(4) for arm in state.arms}
         if state.base_frame == "arm_local":
             calibrated = adapter.collision.base
@@ -162,7 +181,7 @@ class PublicAPI:
     def __init__(self, runtime, task_context, *, providers=None):
         self.runtime, self.task_context = runtime, task_context
         self.environment = StationEnvironment(runtime, task_context)
-        from ..providers.perception import configured_providers
+        from robol2l_deploy.providers.perception import configured_providers
         self.providers = configured_providers(self.environment) if providers is None else providers
         planner = StationPlanner(runtime, self.environment)
         # Home is captured by Runtime on the first measured state; no constructor I/O.
@@ -222,14 +241,14 @@ class PublicAPI:
                 'confidence':'Inspect ok/error and diagnostics: raw_scores, text_confidence_threshold, rejection_reason and token count. NO_SEGMENTATION is recoverable: revise the visual description or choose a point from the supplied image; do not lower thresholds or assume the query label confirms class. Point scores measure mask quality and are not text confidence.',
                 'points':'segment_points(camera_name, [[x,y]]) accepts exactly one positive image pixel, x=column and y=row; no negative or multi-point prompts. Choose it on the target visible in that camera and frozen observation. Inspect candidates against the image; ranking alone does not confirm target identity.',
                 'reuse':'After choosing a mask s from segment_points(...).segmentations, use mask_to_point_cloud(s, camera_name) then estimate_geometry(cloud), or localize_object(original_query, camera_name=..., segmentation=s). The latter performs no text inference. Reuse the same frozen RGB-D: do not refresh, move, or independently text-localize between mask selection and projection. Retained/raw masks remain accepted; caller is responsible for snapshot correspondence. localize_object ok means selected-mask geometry, not verified class or physically verified size.'},
-            'grasp_semantics':'generate_grasps poses are already converted from model grasp frame to configured FR3 Hand TCP, in base. width_m is predicted opening, not a measured object width. The transform is model-derived, not physically commissioned.',
+            'grasp_semantics':'generate_grasps poses are already converted from model grasp frame to configured X5 TCP, in base. width_m is predicted opening, not a measured object width. The transform is model-derived, not physically commissioned.',
             'physical_motion_for_generated_programs':bool(self.runtime.physical_session and self.runtime.physical_session.permits(self.task_context.task_name)),
             'units':'metres, radians, seconds, quaternion wxyz; named frames; arm primary',
             'motion_speed_guidance':'For station pose planning, MotionStrategy(ik_solver="station", pose_planner="station", time_dilation_factor=s) selects this plan\'s native speed factor. Default/recommended s=0.05; choose lower near contact, with held objects or uncertain geometry, and within the native speed-factor range for clear transfers. Must satisfy the native domain 0<s<=1; no additional project speed cap. Smaller is slower; actual duration is provider-dependent, not a linear task-time guarantee. Check plan.diagnostics.speed_factor and duration_s. Omit strategy to use the configured default. This does not change subsequent plans, gripper speed, controller gains, collision settings or the server limit.',
             'observation_semantics':'The model receives camera RGB images each decision turn. get_observation returns RGB-D arrays, intrinsics, camera poses and robot state. Explicit perception calls share that frozen snapshot; raw masks and retained result references are accepted, and the caller selects which snapshot to use. The agent chooses whether to segment, localize or generate grasps. Planning and gripper operations never trigger perception, build an obstacle model or require a registered target.',
-            'step_semantics':'step sends one joint target over the configured control_period_s (default 1/30 s); native FR3 dynamics can reject a target too far for that duration. Use move_to_joints for full native planned moves. Camera capture follows execution; this Python API is not a 1 kHz streaming servo.',
+            'step_semantics':'step sends one joint target over the configured control_period_s (default 1/30 s); native controller dynamics can reject a target too far for that duration. Use move_to_joints for full native planned moves. Camera capture follows execution; this Python API is not a 1 kHz streaming servo.',
             'home_semantics':'go_home explicitly moves to configured home joints, or the session first measured joints persisted in home.json. It never runs automatically.',
-            'execution_semantics':'All 24 public ASPIRE tools are registered. Single-arm dictionary operations use primary. Hand columns execute at change waypoints with blocking dwell, not simultaneous servo timing. Public constructed trajectories use their supplied dt; registration and single-use are not required. plan_motion solves IK and time-parameterizes a native trajectory; collision_checked=False. No software scene, collision or held-object inference blocks dispatch. close_gripper performs native force-contact closing; set_gripper commands opening width. Native ok/is_grasped/width and measured pose are feedback, not independent proof of task success.'}
+            'execution_semantics':'All 24 public ASPIRE tools are registered. Single-arm dictionary operations use primary. Hand columns execute at change waypoints with blocking dwell, not simultaneous servo timing. Public constructed trajectories use their supplied dt; replan after pause, dispatch, binding or start-state changes. Check collision_coverage. Environment and held objects are not checked. close_gripper performs native force-contact closing; set_gripper commands opening width. Native ok/is_grasped/width and measured pose are feedback, not independent proof of task success.'}
         if self.environment.embodiment in ('arx_x5_2023', 'arx_x5_2023_dual'):
             description.update(
                 ik_diagnostics='ARX solve_ik reports diagnostics.sdk_converged and diagnostics.sdk_residual on both solver success and nonconvergence. sdk_residual is the unchanged native solver residual, not a Cartesian position error in metres or physical arrival verification. Invalid inputs rejected before the solver have no solver residual.',

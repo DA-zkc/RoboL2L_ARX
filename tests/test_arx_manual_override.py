@@ -160,10 +160,10 @@ class ManualOverrideHttpTests(RuntimeStopTests):
         for unit in self.station.arms.values(): unit.gripper = (.02, 4.8)
         import requests
         from pathlib import Path
-        from franka_player.core import Console
-        from franka_player.server import Server, handler
+        from experiment_player.core import Console
+        from experiment_player.server import Server, handler
         from robol2l_deploy.web import hardware_handler
-        from robol2l_deploy.arx_teach import TeachKey
+        from robol2l_deploy.platforms.arx.arx_teach import TeachKey
         console=Console(Path(self.tmp.name)/'manual-console')
         server=Server(('127.0.0.1',0),hardware_handler(handler(console),self.runtime))
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()

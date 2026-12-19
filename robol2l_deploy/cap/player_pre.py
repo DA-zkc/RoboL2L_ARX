@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from .storage import write_json
+from robol2l_deploy.cap.storage import write_json
 
 POLICY = 'player_pre_v1'
 PROMPT_POLICY = 'player_prompt_v2'

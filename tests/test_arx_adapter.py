@@ -8,13 +8,13 @@ from unittest.mock import patch
 import numpy as np
 
 from robol2l_deploy.adapters import make_station_adapter
-from robol2l_deploy.adapters.arx import ARXStationAdapter, EMBODIMENT, JOINT_NAMES
+from robol2l_deploy.platforms.arx.adapters.arx import ARXStationAdapter, EMBODIMENT, JOINT_NAMES
 from robol2l_deploy.cap.api import PublicAPI
 from robol2l_deploy.cap.program import ProgramExecutor
 from robol2l_deploy.cap.tasks import MockReachTask
 from robol2l_deploy.cameras import Frame
-from robol2l_deploy.contracts import Trajectory
-from robol2l_deploy.errors import ApiError
+from robol2l_deploy.common.contracts import Trajectory
+from robol2l_deploy.common.errors import ApiError
 from robol2l_deploy.runtime import StationRuntime
 
 
@@ -116,10 +116,10 @@ class ARXAdapterTests(unittest.TestCase):
         return adapter
 
     def fast_feedback(self, duration):
-        return patch('robol2l_deploy.adapters.arx.time.monotonic', side_effect=(0., duration))
+        return patch('robol2l_deploy.platforms.arx.adapters.arx.time.monotonic', side_effect=(0., duration))
 
     def test_factory_defaults_to_disconnected_and_hides_uncalibrated_tools(self):
-        config = Path(__file__).resolve().parents[1] / 'config/arx-x5-2023.json'
+        config = Path(__file__).resolve().parents[1] / 'config/reference/arx-x5-2023.json'
         adapter = make_station_adapter(config, EMBODIMENT)
         self.addCleanup(adapter.close)
         with self.assertRaisesRegex(ApiError, 'explicit_enable'):
@@ -187,6 +187,11 @@ class ARXAdapterTests(unittest.TestCase):
         plan = self.runtime.plan_motion([.05, 0, 0, 0, 0, 0])
         self.assertTrue(plan.ok, plan.error)
         self.arm.q[0] = .1
+        rejected = self.runtime.execute_trajectory(plan.trajectory)
+        self.assertFalse(rejected.ok)
+        self.assertEqual(rejected.error.code.value, 'stale_plan')
+        self.assertEqual(len(self.arm.commands), 0)
+        plan = self.runtime.plan_motion([.05, 0, 0, 0, 0, 0])
         self.assertTrue(self.runtime.execute_trajectory(plan.trajectory).ok)
         self.assertEqual(len(self.arm.commands), 1)
 

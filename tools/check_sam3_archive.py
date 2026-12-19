@@ -14,11 +14,11 @@ from unittest.mock import Mock
 import numpy as np
 from cap_harness.api import CapApi
 from cap_harness.providers.sam3.client import Sam3Provider
-from robol2l_deploy.observations import load_observation
+from robol2l_deploy.common.observations import load_observation
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_AUDIT = ROOT/'.franka-player/diagnostics/20261124-sam3-system-audit'
-DEFAULT_OBSERVATION = ROOT/'.franka-player/panel/sessions/7ef324daa5da4e47aa705542efc0d19d/hardware/observation-e5d7b04eae61423caef2c529c3814e7e'
+DEFAULT_AUDIT = ROOT/'.robol2l/diagnostics/20261124-sam3-system-audit'
+DEFAULT_OBSERVATION = ROOT/'.robol2l/panel/sessions/7ef324daa5da4e47aa705542efc0d19d/hardware/observation-e5d7b04eae61423caef2c529c3814e7e'
 
 
 def encode(array):

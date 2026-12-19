@@ -4,19 +4,6 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 
-def completed_motion(receipt):
-    """Accept only normal completion evidence from the installed native backends."""
-    if receipt.get('has_errors') is not False or receipt.get('mode_name') != 'idle':
-        return False
-    report = receipt.get('controller_report', {})
-    if receipt.get('source') == 'physical_FR3_franky':
-        return report.get('completed') is True
-    if receipt.get('source') == 'physical_FR3_panda_py':
-        duration = report.get('curve_duration_s', 0)
-        elapsed = report.get('control_duration_s', -1)
-        return (isinstance(duration, (int, float)) and isinstance(elapsed, (int, float))
-            and np.isfinite([duration, elapsed]).all() and duration > 0 and elapsed >= duration)
-    return False
 
 
 def endpoint_accuracy(goal_joints, goal_pose, receipt, tolerance_rad=None, *, joint_count=7):
@@ -59,20 +46,13 @@ def deviation_only(value):
     if get(error,'message') in ('gripper_target_not_verified','gripper_target_not_reached'):
         return (get(value,'ok') is False and receipt.get('ok') is True
             and isinstance(receipt.get('width_m'),(float,int)) and np.isfinite(receipt['width_m']))
-    if get(error,'message') in ('grasp_lost','untracked_held_object'):
-        # Preserve old records, but a removed software inference must not keep
-        # latching a normally completed native motion after reload.
-        return get(value,'ok') is False and completed_motion(receipt)
-    return (get(value, 'ok') is False and get(error, 'message') == 'endpoint_not_verified'
-        and completed_motion(get(diagnostics, 'native_receipt', {})))
+    # A controller failure or lost grasp is never reclassified from an unrelated receipt.
+    return False
 
 
 def motion_not_started(diagnostics):
-    """The native init guard rejected the start before nextCommandImpl ran."""
-    return (get(diagnostics,'driver')=='franky'
-        and get(diagnostics,'cause_type')=='RuntimeError'
-        and get(diagnostics,'cause_message')=='franky_trajectory_start_state_changed'
-        and get(get(diagnostics,'control_trace',{}),'samples')==0)
+    """ARX reports known pre-dispatch rejection via its explicit settled-pair receipt."""
+    return False
 
 
 def settled_pair_feedback(value):
@@ -102,7 +82,7 @@ def stops_runtime(value):
 
 
 def feedback(value):
-    from .localization import chinese_error
+    from robol2l_deploy.localization import chinese_error
     value = execution_value(value)
     diagnostics = get(value, 'diagnostics', {})
     accuracy = get(diagnostics, 'endpoint_accuracy')

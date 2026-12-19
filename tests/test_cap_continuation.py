@@ -9,7 +9,7 @@ from robol2l_deploy.runtime import StationRuntime
 from robol2l_deploy.cap.session import CapController
 from robol2l_deploy.cap.tasks import MockReachTask
 from robol2l_deploy.cap.presentation import turns
-from robol2l_deploy.errors import ApiError, ErrorCode
+from robol2l_deploy.common.errors import ApiError, ErrorCode
 
 REACH = '''state = get_robot_state()
 goal = Pose([0, 0, .31], state.end_effector_poses['primary'].quaternion_wxyz, 'base')
@@ -112,8 +112,8 @@ class ContinuationTests(unittest.TestCase):
 
     def test_http_continue_unpauses_and_keeps_original_task(self):
         import requests,threading,time
-        from franka_player.core import Console
-        from franka_player.server import Server,handler
+        from experiment_player.core import Console
+        from experiment_player.server import Server,handler
         from robol2l_deploy.web import hardware_handler
         accepted=self.controller.start(model(dict(kind='assist',reason='Mock checkpoint')),self.task)
         self.join();self.runtime.pause(True)

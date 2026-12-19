@@ -1,7 +1,7 @@
 """Service I/O budgets and typed failures, not motion/arrival safety limits."""
 from dataclasses import dataclass
 import math
-from .errors import ApiError, ErrorCode
+from robol2l_deploy.common.errors import ApiError, ErrorCode
 
 
 @dataclass(frozen=True)

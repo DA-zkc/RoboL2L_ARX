@@ -1,5 +1,5 @@
 """Physical task language; completion judgment belongs to the agent."""
-from ..contracts import TaskContext
+from robol2l_deploy.common.contracts import TaskContext
 
 
 class PhysicalProbeTask:

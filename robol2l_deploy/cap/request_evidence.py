@@ -13,8 +13,8 @@ import queue
 import re
 from uuid import uuid4
 
-from .storage import write_json
-from .program import compact
+from robol2l_deploy.cap.storage import write_json
+from robol2l_deploy.cap.program import compact
 
 
 def request_digest(messages):
@@ -36,7 +36,7 @@ class ModelCallFailure(RuntimeError):
                             code=self.code, error_type=record['error_type'],
                             elapsed_s=record['finished_s']-record['started_s'],
                             failure=record['failure'])
-        from .experiment_models import ModelRequestError
+        from robol2l_deploy.cap.experiment_models import ModelRequestError
         if isinstance(error, ModelRequestError):
             self.details.update(error.diagnostics)
         super().__init__(self.code)
@@ -59,7 +59,7 @@ def model_failure_evidence(error):
         'codex_usage_limit_reached', 'codex_chatgpt_login_required', 'codex_model_unavailable',
         'codex_unexpected_tool_activity', 'codex_turn_not_completed',
     }
-    from .official_agent import AGENT_ERRORS
+    from robol2l_deploy.cap.official_agent import AGENT_ERRORS
     safe_codes.update(AGENT_ERRORS)
     chain, seen = [], set()
     current = error
@@ -97,7 +97,7 @@ def cancellable_decision(model, messages, cancel):
     be finishing; late responses are discarded, never applied to another run.
     Official coding agents are joined on cancel, including their offline tools.
     """
-    from ..reliability import cancelled
+    from robol2l_deploy.reliability import cancelled
     if cancel(): raise cancelled('model')
     if not _pending.acquire(blocking=False): raise RuntimeError('model_requests_still_finishing')
     # Official CLIs cancel their entire process group before returning, so keep

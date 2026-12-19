@@ -14,13 +14,13 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-from ..contracts import TaskContext
-from .program import ProgramExecutor, compact
-from .model import messages
-from .session import decision
-from .storage import write_json
-from .request_evidence import record_model_call, MODEL_RETRY_TIMEOUT_S
-from .replay import ExperimentReplay
+from robol2l_deploy.common.contracts import TaskContext
+from robol2l_deploy.cap.program import ProgramExecutor, compact
+from robol2l_deploy.cap.model import messages
+from robol2l_deploy.cap.session import decision
+from robol2l_deploy.cap.storage import write_json
+from robol2l_deploy.cap.request_evidence import record_model_call, MODEL_RETRY_TIMEOUT_S
+from robol2l_deploy.cap.replay import ExperimentReplay
 
 TERMINAL = {'completed', 'exhausted', 'stopped'}
 WAITING = {'waiting_reset', 'paused', 'interrupted', 'waiting_operator', 'error'}
@@ -141,7 +141,7 @@ class ExperimentController(ExperimentReplay):
         self.directory.mkdir(parents=True, exist_ok=True)
         self.skills = skills
         self._record_reference_cache = {}
-        from .initial_pose import FixedInitialPose
+        from robol2l_deploy.cap.initial_pose import FixedInitialPose
         self.fixed_initial_pose = FixedInitialPose(runtime, self.directory.parent / "fixed-initial-pose.json")
         self.lock = threading.RLock()
         self._review_condition = threading.Condition(self.lock)
@@ -206,7 +206,7 @@ class ExperimentController(ExperimentReplay):
     def snapshot(self, *, summary=False):
         with self.lock:
             if summary and self.state:
-                from .prompt_history import prompt_history, feedback_summary, bounded
+                from robol2l_deploy.cap.prompt_history import prompt_history, feedback_summary, bounded
                 result = copy.deepcopy({k: v for k, v in self.state.items() if k not in ('history', 'versions')})
                 result['history'] = copy.deepcopy(prompt_history(self.state['history']))
                 result['versions'] = []
@@ -313,7 +313,7 @@ class ExperimentController(ExperimentReplay):
             def retry():
                 self._revoke()
                 if failed['phase'] == 'generate':
-                    from .motion_attempts import run_cycle
+                    from robol2l_deploy.cap.motion_attempts import run_cycle
                     run_cycle(self, resume=self._generation_resume, request=failed['request'])
                 else:
                     value = self._decide(self.model_factory(), failed['observation'], 'review',
@@ -346,8 +346,8 @@ class ExperimentController(ExperimentReplay):
             try:
                 fn()
             except Exception as error:
-                from ..errors import ApiError
-                from ..runtime import public
+                from robol2l_deploy.common.errors import ApiError
+                from robol2l_deploy.runtime import public
                 # Do not persist provider response bodies, URLs with secrets or headers.
                 # These prefixes are fixed internal codes, safe to surface: without
                 # them a timeout reaches the operator as a bare "RuntimeError".
@@ -355,10 +355,10 @@ class ExperimentController(ExperimentReplay):
                     ('model_configuration_error_', 'model_request_failed_http_', 'model_request_timeout', 'model_transport_failed',
                      'api_key_missing', 'model_name_missing', 'codex_', 'model_assistance_protocol_error')
                 ) else type(error).__name__
-                from .experiment_models import ModelConfigurationError, ModelRequestError
-                from .official_agent import AGENT_ERRORS
+                from robol2l_deploy.cap.experiment_models import ModelConfigurationError, ModelRequestError
+                from robol2l_deploy.cap.official_agent import AGENT_ERRORS
                 if str(error) in AGENT_ERRORS: reason = str(error)
-                from .request_evidence import ModelCallFailure
+                from robol2l_deploy.cap.request_evidence import ModelCallFailure
                 diagnostics = error.details if isinstance(error, ModelCallFailure) else error.diagnostics if isinstance(error, ModelRequestError) else None
                 if isinstance(error, ModelCallFailure): reason = error.code
                 if isinstance(error, ApiError): reason = error.message
@@ -380,7 +380,7 @@ class ExperimentController(ExperimentReplay):
         if self.runtime.adapter.synthetic:
             self.runtime.allow_motion = False
         else:
-            from ..physical import revoke
+            from robol2l_deploy.physical import revoke
             revoke(self.runtime)
 
     def _authorize(self):
@@ -389,7 +389,7 @@ class ExperimentController(ExperimentReplay):
         if self.runtime.adapter.synthetic:
             self.runtime.allow_motion = True
         else:
-            from ..physical import authorize
+            from robol2l_deploy.physical import authorize
             authorize(self.runtime, self.context().task_name, self.state['authorization'])
 
     def context(self):
@@ -445,12 +445,14 @@ class ExperimentController(ExperimentReplay):
     def start(self, goal, criteria, confirmed, authorization='', task_metadata=None, speed_factor=None,
               record_cameras=None, reset_speed_multiplier=0.3, meta_condition=None, meta_library=None, expected_start_pose=None):
         with self.lock:
+            if getattr(self.runtime.adapter, 'calibration_only', False) is True:
+                raise ValueError('calibration_only_station')
             if self.busy() or self.active(): raise ValueError('experiment_already_active')
             if confirmed is not True: raise ValueError('experiment_confirmation_required')
             if not all(isinstance(x, str) and x.strip() for x in (goal, criteria)):
                 raise ValueError('task_and_completion_criteria_required')
             cameras = list(record_cameras or [])
-            from .recording import recording_streams
+            from robol2l_deploy.cap.recording import recording_streams
             recording_streams(cameras, self.runtime.adapter.cameras)
             speed = (1. if self.is_arx else DEFAULT_SPEED) if speed_factor is None else speed_factor
             if (not isinstance(speed, (int, float)) or isinstance(speed, bool) or not math.isfinite(speed)
@@ -494,7 +496,7 @@ class ExperimentController(ExperimentReplay):
             self.folder.mkdir()
             if meta_block is not None:
                 write_json(self.folder / 'meta-input.json', meta_block)
-            from .record_summary import configured_references
+            from robol2l_deploy.cap.record_summary import configured_references
             self.state = dict(session_id=session, status='capturing', goal=goal, criteria=criteria,
                 reference_material=reference or configured_references(self.skills), maximum_attempts=self.maximum_attempts,
                 authorization=authorization or 'Human started and confirmed this experiment: ' + goal,
@@ -507,12 +509,12 @@ class ExperimentController(ExperimentReplay):
                 device_binding=self.runtime.adapter.device_binding(),
                 start_policy='return_then_capture' if fixed_pose else 'mock_capture_only',
                 model=getattr(model, 'settings', {'model': model.label}), task_metadata=task_metadata or {})
-            from .official_agent import OfficialCodingAgent
-            from .player_pre import PROMPT_POLICY
+            from robol2l_deploy.cap.official_agent import OfficialCodingAgent
+            from robol2l_deploy.cap.player_pre import PROMPT_POLICY
             if isinstance(model, OfficialCodingAgent):
                 self.state['player_protocol'] = PROMPT_POLICY
             if self.is_arx:
-                from .motion_attempts import POLICY_NAME
+                from robol2l_deploy.cap.motion_attempts import POLICY_NAME
                 self.state['attempt_policy'] = POLICY_NAME
                 self.state['record_schema'] = 2
             self.save('returning' if fixed_pose else 'capturing')
@@ -666,7 +668,7 @@ class ExperimentController(ExperimentReplay):
         """The exact payload sent to the model, so the console can show it."""
         executor = ProgramExecutor(self.runtime, self.context())
         request = messages(executor.api, observation, self.state['history'] if history is None else history, {})
-        from .motion_attempts import POLICY_NAME, PROTOCOL
+        from robol2l_deploy.cap.motion_attempts import POLICY_NAME, PROTOCOL
         motion_counted = self.state.get('attempt_policy') == POLICY_NAME
         policy = PROTOCOL if motion_counted else POLICY
         if self.is_arx and not motion_counted:
@@ -739,15 +741,15 @@ class ExperimentController(ExperimentReplay):
         block = self._prompt_meta()
         if block: context['skills'] = block
         if self.state.get('player_protocol') == 'player_pre_v1':
-            from . import player_pre
+            from robol2l_deploy.cap import player_pre
             context['experiment']['player'] = player_pre.context(self.state, self.folder, phase)
             request[0]['content'] += '\n' + player_pre.GUIDANCE
         elif self.state.get('player_protocol') == 'player_prompt_v2':
-            from .player_pre import COMBINED_GUIDANCE
+            from robol2l_deploy.cap.player_pre import COMBINED_GUIDANCE
             request[0]['content'] += '\n' + COMBINED_GUIDANCE
         request[1]['content'][0]['text'] = json.dumps(context, ensure_ascii=False)
         if phase == 'review' and self.state.get('player_protocol') == 'player_prompt_v2':
-            from .review_input import review_request
+            from robol2l_deploy.cap.review_input import review_request
             return review_request(request, context)
         return request, context
 
@@ -820,7 +822,7 @@ class ExperimentController(ExperimentReplay):
                 self.save()
 
     def _decide(self, model, observation, phase, *, request=None, is_retry=False):
-        from .request_evidence import ModelCallFailure
+        from robol2l_deploy.cap.request_evidence import ModelCallFailure
         self._model_progress = None
         progress_session = self.state['session_id']
         def on_progress(value):
@@ -835,8 +837,8 @@ class ExperimentController(ExperimentReplay):
         else:
             request = copy.deepcopy(request)
         if self.state.get('player_protocol') == 'player_pre_v1':
-            from .official_agent import OfficialCodingAgent
-            from . import player_pre
+            from robol2l_deploy.cap.official_agent import OfficialCodingAgent
+            from robol2l_deploy.cap import player_pre
             if not isinstance(model, OfficialCodingAgent):
                 raise RuntimeError('player_official_agent_required')
             contract = json.loads(request[1]['content'][0]['text'])['experiment']['player']
@@ -920,7 +922,7 @@ class ExperimentController(ExperimentReplay):
         return {'kind': 'assist', 'reason': 'three_invalid_model_responses'}
 
     def _accept_player_records(self, model, value):
-        from . import player_pre
+        from robol2l_deploy.cap import player_pre
         contract = model.player_context
         archive = model.player_archive
         stage = json.loads(archive.read_text()) if archive.exists() else {}
@@ -944,7 +946,7 @@ class ExperimentController(ExperimentReplay):
     def _dispatch_pre(self, value):
         if self.state.get('player_protocol') != 'player_pre_v1':
             return {}
-        from . import player_pre
+        from robol2l_deploy.cap import player_pre
         current = player_pre.context(self.state, self.folder, 'generate')
         if current['post_target']:
             raise ValueError('player_previous_post_required')
@@ -998,7 +1000,7 @@ class ExperimentController(ExperimentReplay):
             self.save('waiting_reset', reason=value['reason'], pending=None)
 
     def _cycle(self):
-        from .motion_attempts import POLICY_NAME, run_cycle
+        from robol2l_deploy.cap.motion_attempts import POLICY_NAME, run_cycle
         if self.state.get('attempt_policy') == POLICY_NAME:
             return run_cycle(self)
         # Legacy archives retain their original counter, but an earlier reset
@@ -1028,8 +1030,8 @@ class ExperimentController(ExperimentReplay):
         self.state['versions'].append(entry)
         self.save('executing', attempts=self.state['attempts']+1, pending=None)
         self.step('RUN')
-        from .recording import AttemptRecording
-        from .reset import ResetMotionAudit
+        from robol2l_deploy.cap.recording import AttemptRecording
+        from robol2l_deploy.cap.reset import ResetMotionAudit
         audit = ResetMotionAudit(self._reset_robot_state(), observation.robot_state)
         with self.runtime.audit_motion(audit), AttemptRecording(self.runtime, self.folder,
                               self.state.get('record_cameras'), version) as recording:
@@ -1064,7 +1066,7 @@ class ExperimentController(ExperimentReplay):
         self._handle(value, 'review')
 
     def _archive_summary(self, value, folder):
-        from .record_summary import archived_references, summarize_record
+        from robol2l_deploy.cap.record_summary import archived_references, summarize_record
         files = sorted((folder / 'model-requests').glob('*.json'))
         signature = (json.dumps(value.get('reference_material'), sort_keys=True),
                      tuple((v.get('version'), v.get('outcome'), bool(v.get('post'))) for v in value.get('versions', [])),
@@ -1147,7 +1149,7 @@ class ExperimentController(ExperimentReplay):
         buffer = io.BytesIO() if output is None else output
         with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as bundle:
             for item in sorted(folder.rglob('*')):
-                if item.is_file():
+                if item.is_file() and not item.is_symlink():
                     bundle.write(item, str(Path(session_id) / item.relative_to(folder)),
                                  compress_type=zipfile.ZIP_STORED if item.suffix in ('.zip', '.mp4') else zipfile.ZIP_DEFLATED)
         if output is None:
@@ -1241,7 +1243,7 @@ class ExperimentController(ExperimentReplay):
                     reference, block = self._select_meta(meta_condition, meta_library)
                     self.state.update(reference_material=reference, _preview_meta=block)
                     if self.is_arx:
-                        from .motion_attempts import POLICY_NAME
+                        from robol2l_deploy.cap.motion_attempts import POLICY_NAME
                         self.state['attempt_policy'] = POLICY_NAME
                 observation = self.runtime.get_observation()
                 request, context = self.build_request(observation, phase)
@@ -1303,7 +1305,7 @@ class ExperimentController(ExperimentReplay):
         """Shared return through Runtime, without changing experiment history."""
         self.check_session(self.state['session_id'], require_initial=not initializing)
         targets = self._reset_robot_state()['joint_positions']
-        from .initial_pose import saved_gripper_targets
+        from robol2l_deploy.cap.initial_pose import saved_gripper_targets
         grippers = saved_gripper_targets(self._reset_robot_state()) if self.is_arx else None
         try:
             self._authorize()

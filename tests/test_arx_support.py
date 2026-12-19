@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from robol2l_deploy.adapters.arx_support import preserve_support
+from robol2l_deploy.platforms.arx.adapters.arx_support import preserve_support
 from robol2l_deploy.runtime import StationRuntime
 from test_arx_dual import fixture_station, wrist
 from test_arx_gripper_grasp import Clock
@@ -23,7 +23,7 @@ class SupportTests(TestCase):
         self.right = self.station.arms['right'].driver.arm
         self.left.gripper = 2.513634685
         self.clock = Clock()
-        p = patch('robol2l_deploy.adapters.arx_dual.time', self.clock)
+        p = patch('robol2l_deploy.platforms.arx.adapters.arx_dual.time', self.clock)
         p.start()
         self.addCleanup(p.stop)
 
@@ -102,20 +102,28 @@ class SupportTests(TestCase):
         self.assertEqual(len(self.left.commands), 1)
         self.assert_support_retained()
 
-    def test_idle_arm_velocity_does_not_block_dispatch_or_completion(self):
+    def test_idle_arm_velocity_gates_dispatch_without_fault(self):
         # Recorded v04/v05 left J1 values; repeat symmetrically for either idle arm.
         for idle, active in (('left', 'right'), ('right', 'left')):
-            for speed in (.08351648351648322, .1098901098901095):
+            for speed in (.01, .08351648351648322, .1098901098901095):
                 with self.subTest(idle=idle, speed=speed):
                     idle_arm = self.station.arms[idle].driver.arm
                     active_arm = self.station.arms[active].driver.arm
                     before = len(idle_arm.commands)
+                    active_before = len(active_arm.commands)
                     target = active_arm.q.copy()
                     target[-1] += .01
                     with patch.object(idle_arm, 'get_joint_velocities', return_value=np.array([speed,0,0,0,0,0])):
                         plan = self.rt.plan_motion(target, arm=active)
                         self.assertTrue(plan.ok, plan.error)
                         result = self.rt.execute_trajectory(plan.trajectory)
+                    if speed > .03:
+                        self.assertFalse(result.ok)
+                        self.assertIn('arm_not_stationary',result.error.message)
+                        self.assertEqual(len(idle_arm.commands), before)
+                        self.assertEqual(len(active_arm.commands), active_before)
+                        self.assertFalse(self.rt.faulted)
+                        continue
                     self.assertTrue(result.ok, result.error)
                     self.assertFalse(self.rt.faulted)
                     self.assertEqual(len(idle_arm.commands), before)
@@ -134,7 +142,7 @@ class SupportTests(TestCase):
         self.assertFalse(self.rt.faulted)
         self.assertAlmostEqual(result.diagnostics['per_arm']['left']['max_error_rad'], .02)
 
-    def test_noop_side_in_synchronized_plan_has_no_idle_velocity_gate(self):
+    def test_noop_side_in_synchronized_plan_requires_stationary_start(self):
         for idle, active in (('left', 'right'), ('right', 'left')):
             with self.subTest(idle=idle):
                 idle_arm = self.station.arms[idle].driver.arm
@@ -144,6 +152,13 @@ class SupportTests(TestCase):
                 with patch.object(idle_arm, 'get_joint_velocities', return_value=np.full(6, .11)):
                     state = self.rt.get_robot_state()
                     trajectory, payload = self.station._plan(state, goals, synchronized=True)
+                    self.assertIn('segment_not_stationary', self.station.check_execution(payload))
+                    active_before = len(self.station.arms[active].driver.arm.commands)
+                    self.assertFalse(self.rt.execute_trajectory(trajectory).ok)
+                    self.assertEqual(len(self.station.arms[active].driver.arm.commands), active_before)
+                    self.assertEqual(len(idle_arm.commands), before)
+                with patch.object(idle_arm, 'get_joint_velocities', return_value=np.zeros(6)):
+                    trajectory, payload = self.station._plan(self.rt.get_robot_state(), goals, synchronized=True)
                     self.assertIsNone(self.station.check_execution(payload))
                     result = self.rt.execute_trajectory(trajectory)
                 self.assertTrue(result.ok, result.error)

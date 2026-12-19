@@ -2,8 +2,8 @@
 import numpy as np
 from scipy.spatial import cKDTree
 from cap_harness.geometry import mask_to_point_cloud
-from ..contracts import Segmentation, Pose
-from ..manipulation import Box, Scene
+from robol2l_deploy.common.contracts import Segmentation, Pose
+from robol2l_deploy.common.manipulation import Box, Scene
 
 
 def observed_scene(observation, observation_id, binding, *, camera_name='global', target=None,

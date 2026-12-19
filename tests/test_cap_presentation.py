@@ -5,43 +5,15 @@ from types import SimpleNamespace
 from pathlib import Path
 import json
 from robol2l_deploy.cap.presentation import summary, failure, turns, turn_detail
-from robol2l_deploy.execution_feedback import motion_not_started
 from robol2l_deploy.runtime import StationRuntime, OutcomeUnknown
 from robol2l_deploy.adapters.mock import MockAdapter
-from robol2l_deploy.errors import ErrorCode
+from robol2l_deploy.common.errors import ErrorCode
 
-REJECTED = dict(driver='franky', cause_type='RuntimeError',
-                cause_message='franky_trajectory_start_state_changed', control_trace={'samples':0})
+
+REJECTED = {'cause_message': 'controller_outcome_unknown', 'cause_type': 'RuntimeError'}
 
 class CapPresentationTest(unittest.TestCase):
-    def test_zero_commands_required_for_retryable_rejection(self):
-        self.assertTrue(motion_not_started(REJECTED))
-        self.assertFalse(motion_not_started(dict(REJECTED,control_trace={'samples':1})))
-        self.assertFalse(motion_not_started(dict(REJECTED,cause_type='ControlException')))
-        with TemporaryDirectory() as directory:
-            runtime = StationRuntime(MockAdapter(),directory,allow_motion=True)
-            def reject(): raise OutcomeUnknown('native init failed',diagnostics=REJECTED)
-            result = runtime._dispatch('execute_trajectory',reject)
-            self.assertEqual(result.error.code,ErrorCode.STALE_PLAN)
-            self.assertEqual(result.steps_executed,0)
-            self.assertFalse(runtime.faulted)
-            runtime.close()
 
-    def test_old_rejection_keeps_evidence_without_false_fault(self):
-        with TemporaryDirectory() as directory:
-            path=Path(directory)/'events.jsonl'
-            events=[{'kind':'dispatch'},{'kind':'outcome_unknown','diagnostics':REJECTED}]
-            path.write_text('\n'.join(json.dumps(e) for e in events)+'\n')
-            runtime=StationRuntime(MockAdapter(),directory)
-            self.assertFalse(runtime.faulted)
-            self.assertTrue(runtime.last_execution['can_continue'])
-            runtime.close()
-            # An earlier true fault must survive a later harmless rejection.
-            events.insert(0,{'kind':'outcome_unknown','diagnostics':dict(REJECTED,cause_type='ControlException')})
-            path.write_text('\n'.join(json.dumps(e) for e in events)+'\n')
-            runtime=StationRuntime(MockAdapter(),directory)
-            self.assertTrue(runtime.faulted)
-            runtime.close()
 
     def test_assist_uses_model_reason_not_previous_corrected_error(self):
         state={'status':'waiting_operator','reason':'请重新调整观察视角'}

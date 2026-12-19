@@ -14,10 +14,19 @@ import stat
 import subprocess
 import time
 
-BINDINGS = {
-    'can1': '/dev/serial/by-id/usb-ARX_USB2CAN_003800444C48570920373330-if00',
-    'can3': '/dev/serial/by-id/usb-ARX_USB2CAN_002000314C48570B20353734-if00',
-}
+import re
+
+MAP = Path('/etc/robol2l-arx-can.json')
+
+
+def load_bindings(path=MAP):
+    mapping = json.loads(path.read_text())
+    if (not isinstance(mapping, dict) or set(mapping) != {'can1', 'can3'} or
+            any(not isinstance(device, str) or not re.fullmatch(
+                '/dev/serial/by-id/usb-ARX_USB2CAN_[a-zA-Z0-9]{4,64}-if00', device)
+                for device in mapping.values()) or mapping['can1'] == mapping['can3']):
+        raise ValueError('invalid_fixed_can_bindings')
+    return mapping
 
 
 def matches(argv, device, interface):
@@ -42,7 +51,7 @@ def run(*args):
 
 
 def recover(interface):
-    device=BINDINGS[interface]
+    device=load_bindings()[interface]
     if not stat.S_ISCHR(Path(device).stat().st_mode): raise RuntimeError('bound_usb_can_device_missing')
     path=Path('/sys/class/net')/interface
     pids=owners(device,interface)
@@ -78,7 +87,7 @@ def recover(interface):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('interface',choices=tuple(BINDINGS))
+    parser.add_argument('interface',choices=('can1','can3'))
     args=parser.parse_args()
     if os.geteuid()!=0: raise RuntimeError('fixed_can_recovery_service_requires_root')
     print(json.dumps(recover(args.interface)))

@@ -67,15 +67,12 @@ RULES = (
     ('model_name_missing', 'API 模型名称未配置；请打开“模型 API 配置”填写模型名。任务尚未启动'),
     ('invalid_model_endpoint', 'API 地址格式无效，需要完整的 http(s) 服务地址，例如 https://urtoken.ai/v1；请检查模型 API 配置。任务尚未启动'),
 
-    ("speed_factor must be at least", "所选速度系数低于当前 panda_py 轨迹生成器的原生下限；原始错误包含具体数值"),
     ("Motion activation belongs to Runtime", "运动启用由工作台 Runtime 管理；站点配置保持只读启动"),
     ('step_observation_failed_after_motion', '机械臂动作已有成功回执，但随后读取相机失败；请检查相机，动作不会重放'),
     ('action_must_name_primary', '单臂动作必须使用 primary，并传入 RobotAction 与 ArmCommand'),
     ('positions_must_name_primary', '夹爪字典必须使用 primary，例如 {"primary": 0.5}'),
     ('arm_unavailable', '该机械臂不存在；本站单臂名称为 primary'),
     ('home_robot_identity_changed', 'Home 记录属于其他机器人或关节定义，请更新本站 Home 配置'),
-    ('joint_target_outside_native_range', '目标关节角超出 FR3 原生关节行程，请调整目标'),
-    ('library_curve_joint_margin', '原生时间曲线超出 FR3 关节行程，请调整目标或路径'),
     ('robot_identity_changed', '轨迹的机器人型号或关节名称与当前设备不一致'),
 
     ('grasp_target_missing_or_ambiguous', '尚未登记唯一抓取目标，请重新感知并生成目标的抓取候选；夹爪指令未发送，可修订后继续'),
@@ -95,22 +92,18 @@ RULES = (
     ('codex_unexpected_tool_activity', 'Codex 返回了程序生成之外的工具活动，本次结果未交给机器人执行'),
     ('codex_turn_not_completed', 'Codex 没有返回完整结果，可重新运行 CaP；无需重启机器人'),
     ('speed_factor_out_of_range', '速度系数超出允许范围，本次未规划或执行；默认值、上限和请求值见详情'),
-    ('franky_trajectory_start_state_changed', '轨迹启动前的状态校验未通过，本次轨迹未开始；请重新读取状态并规划'),
     ('configured_turn_budget_exhausted', '本轮达到配置的运行轮数，任务尚未确认完成'),
     ('process_restarted_no_replay', '工作台进程曾重启，任务记录已保留；点击“继续当前任务”后重新观察，不会自动重放动作'),
     ('observation_verification_or_model_transport_failed', '读取观测、核验任务或调用模型时发生错误，请查看错误类型和接口反馈'),
-    ('cartesian_reflex', 'FR3 触发接触反射保护（cartesian_reflex），运动已中止；未自动恢复，请检查现场接触情况'),
-    ('motion aborted by reflex', 'FR3 触发反射保护，运动已中止；具体控制器错误见详情'),
     ('Net Exception', '设备网络连接中断，请重新连接；不会重发动作'),
     ('NetworkException', '设备网络连接中断，请重新连接；不会重发动作'),
     ('gripper_target_not_reached', '夹爪未到达要求宽度，详情包含目标、实测值与偏差'),
     ('grasp_not_confirmed', '夹爪未确认抓住物体，请根据实测开度和图像调整抓取'),
-    ('Connection to FCI refused', 'FR3 拒绝 FCI 连接，请在 Franka Desk 开启 FCI'),
     ('IK did not reach', '逆运动学未找到满足目标的关节姿态，请修改目标位姿'),
     ('IK solver did not converge', '逆运动学求解器未收敛，请根据求解反馈调整目标或初始姿态'),
     ('empty_start_required', '新任务启动时夹爪报告正在持物；若是在继续原任务，请使用“继续当前任务”'),
     ('Spline violates joint margin', '轨迹超出机器人关节行程，未发送动作，请调整目标位姿'),
-    ('Provider unavailable', '感知服务无法连接，请查看 SAM3 / Contact-GraspNet 服务状态'),
+    ('Provider unavailable', '感知服务无法连接，请查看 SAM3 服务状态'),
     ('provider_unavailable', '感知服务无法连接，请查看服务状态'),
     ('No segmentation', '图像中未识别到该目标，请调整文本描述或观察视角'),
     ('no_segmentation', '图像中未识别到该目标，请调整文本描述或观察视角'),
@@ -129,7 +122,6 @@ RULES = (
     ('expired', '观测或计划已过期，请重新观察并规划'),
     ('stale', '观测或计划与当前状态不一致，请重新观察并规划'),
     ('start_state_changed', '机器人位置已改变，请从实测位置重新规划'),
-    ('robot_not_idle', '机器人未处于空闲状态或控制器存在错误，请在 Franka Desk 解除错误或退出引导模式后重试'),
     ('invalid_reference_path', '结果引用无效，请先完成前一步并选择有效候选'),
     ('tuple index out of range', '没有该编号的候选，请先查看识别结果'),
     ('unsupported', '当前设备尚不支持此操作'),
@@ -145,3 +137,4 @@ def chinese_error(message, details=None):
     for key, label in RULES:
         if key in text:return label
     return '操作未完成，请查看错误详情：' + text
+

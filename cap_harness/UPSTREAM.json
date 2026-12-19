@@ -29,7 +29,7 @@
     "api.py": "b76d17942c7ec6249a1cee3e72ce4c85a2bb2561d686d609fb31e87bba0d1886",
     "contracts.py": "44ddb52f2d52f14605c305b00e260a0eeb110ad5544c154c33e3ca9bb800c820",
     "errors.py": "ad89c5a07cc5953baa130fd0ad5805b245b30e261fe082e89fe8011043cdc13c",
-    "runtime.py": "5d40c4590c3c28d74beeecd98df012a147bd84809e43dbf086d17dcdaa24b0ef",
+    "runtime.py": "2c53dbc6de00f0e4731bcbeec3c9366f7bcc59375c50563ba76d486f0b39c029",
     "providers/__init__.py": "a7f58d63cc7d58b95cc93f895c58687f6df4c7c60c3597e55dc03d16bb105c44",
     "providers/http.py": "1fea574c831063d191346e1bf82fd8a01567cf1097d1914f4c6a77d7b2171ae5",
     "providers/service_runtime.py": "fe994a021e584e60306ff079180edf7b671d6f147e1fade4f131ee2169843577",
@@ -55,6 +55,7 @@
     "Native planner timing and explicit-start forwarding without implicit scene acquisition",
     "Dual X5 six-axis local frames, native move goal verification, and optional inter-arm collision requirement",
     "SAM3 text confidence rejection and tokenizer diagnostics; additive model_query and caller-selected segmentation reuse",
-    "Explicit mask-bounded depth range and seed continuity selection with projection quality evidence; no implicit geometry filtering"
+    "Explicit mask-bounded depth range and seed continuity selection with projection quality evidence; no implicit geometry filtering",
+    "Optional captured stdout character budget for isolated generated programs"
   ]
 }

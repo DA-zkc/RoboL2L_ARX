@@ -9,13 +9,13 @@ import unittest
 from unittest.mock import Mock, patch
 import requests
 import numpy as np
-from franka_player.core import Console
-from franka_player.server import Server, handler
+from experiment_player.core import Console
+from experiment_player.server import Server, handler
 from robol2l_deploy.adapters.mock import MockAdapter
 from robol2l_deploy.cap.session import CapController
 from robol2l_deploy.cap.api import PublicAPI
 from robol2l_deploy.cap.tasks import MockReachTask
-from robol2l_deploy.contracts import Segmentation, SegmentationSet
+from robol2l_deploy.common.contracts import Segmentation, SegmentationSet
 from robol2l_deploy.operator import OperatorConsole
 from robol2l_deploy.runtime import StationRuntime
 from robol2l_deploy.web import hardware_handler
@@ -61,7 +61,7 @@ class OperatorTests(unittest.TestCase):
             with self.assertRaises(ValueError):self.operator.submit('bad',op,{})
         self.assertEqual(self.runtime.adapter.executions,0)
     def test_connection_reports_measurements_and_failures_without_enabling_motion(self):
-        from robol2l_deploy.errors import ApiError, ErrorCode
+        from robol2l_deploy.common.errors import ApiError, ErrorCode
         from dataclasses import FrozenInstanceError
         self.assertEqual(self.runtime.snapshot()['connection']['status'],'not_connected')
         self.call('get_observation')
@@ -130,7 +130,7 @@ class PanelHttpTests(unittest.TestCase):
                 self.assertTrue(evidence['artifacts'])
                 artifact=evidence['artifacts'][0]
                 self.assertEqual(client.get(base+'/api/hardware/artifact',params={'path':artifact}).status_code,200)
-                self.assertEqual(client.get(base+'/api/hardware/artifact',params={'path':'../../config/station.json'}).status_code,409)
+                self.assertEqual(client.get(base+'/api/hardware/artifact',params={'path':'../../config/reference/arx-x5-2023-dual.json'}).status_code,409)
                 self.assertEqual(post('operator/revoke',{},Origin='http://evil').status_code,403)
                 self.assertEqual(post('cap/start',dict(model_mode='fixture',task='probe',authorization='mock',probe_distance_m=.02,confirmed=True)).status_code,409)
                 self.assertEqual(post('session/end',{'confirmed':True}).status_code,200)
@@ -142,41 +142,25 @@ class LauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, socket.socket() as listener:
             listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
             listener.bind(('127.0.0.1',0));listener.listen()
-            manager=HarnessLauncher(folder,'config/station.json',runtime_port=listener.getsockname()[1])
+            manager=HarnessLauncher(folder,'config/reference/arx-x5-2023-dual.json',runtime_port=listener.getsockname()[1])
             with patch('subprocess.Popen') as start:
                 with self.assertRaises(OSError):manager.start('mock')
                 start.assert_not_called()
-    def test_backend_selection_builds_only_the_selected_fixed_process_command(self):
-        for backend in ('panda_py','franky'):
-            with tempfile.TemporaryDirectory() as folder:
-                manager=HarnessLauncher(folder,'config/station.json',runtime_port=0)
-                manager.probe=lambda: {'session_id':manager.record['session_id']} if manager.record.get('active') else None
-                process=Mock(pid=12345);process.poll.return_value=None
-                manager.client.post=Mock(return_value=Mock())
-                with patch('subprocess.Popen',return_value=process) as start, patch('robol2l_deploy.providers.services.ensure_local_services'):
-                    manager.start(backend)
-                    command=start.call_args.args[0]
-                    self.assertEqual(command[command.index('--robot-backend')+1],backend)
-                    self.assertNotIn('--hardware-motion',command)
-                    self.assertNotIn('shell',start.call_args.kwargs)
-                    self.assertEqual(manager.client.post.call_args.kwargs['json']['operation'],'get_observation')
-                    with self.assertRaises(ValueError):manager.start('mock')
-                with self.assertRaises(ValueError):manager.start('arbitrary-command')
     def test_real_mock_process_starts_ends_and_restart_does_not_launch(self):
         with tempfile.TemporaryDirectory() as folder:
             with socket.socket() as port:port.bind(('127.0.0.1',0));number=port.getsockname()[1]
-            manager=HarnessLauncher(folder,'config/station.json',runtime_port=number)
+            manager=HarnessLauncher(folder,'config/reference/arx-x5-2023-dual.json',runtime_port=number)
             try:
                 result=manager.start('mock');self.assertTrue(result['running'])
                 self.assertEqual(result['session']['backend'],'mock')
-                observer=HarnessLauncher(folder,'config/station.json',runtime_port=number)
+                observer=HarnessLauncher(folder,'config/reference/arx-x5-2023-dual.json',runtime_port=number)
                 self.assertIsNone(observer.process)
                 self.assertTrue(observer.snapshot()['running'])
                 result=manager.stop();self.assertFalse(result['running'])
                 # Immediate reuse must work even with previous HTTP TIME_WAIT sockets.
                 self.assertTrue(manager.start('mock')['running'])
                 self.assertFalse(manager.stop()['running'])
-                restored=HarnessLauncher(folder,'config/station.json',runtime_port=number)
+                restored=HarnessLauncher(folder,'config/reference/arx-x5-2023-dual.json',runtime_port=number)
                 self.assertIsNone(restored.process);self.assertFalse(restored.snapshot()['running'])
             finally:
                 if manager.process and manager.process.poll() is None:manager.stop()

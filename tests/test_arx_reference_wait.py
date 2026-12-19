@@ -7,8 +7,8 @@ import unittest
 
 import numpy as np
 
-from robol2l_deploy.adapters.arx_native import query, ReferenceUpdateMonitor
-from robol2l_deploy.errors import ErrorCode
+from robol2l_deploy.platforms.arx.adapters.arx_native import query, ReferenceUpdateMonitor
+from robol2l_deploy.common.errors import ErrorCode
 import test_arx_dual
 
 

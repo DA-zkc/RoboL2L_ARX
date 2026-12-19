@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from robol2l_deploy.adapters.arx_native import query
+from robol2l_deploy.platforms.arx.adapters.arx_native import query
 from robol2l_deploy.cap.experiment import ExperimentController
 import test_arx_adapter
 import test_arx_owner
@@ -182,8 +182,8 @@ class ExperimentPolicyTests(unittest.TestCase):
         self.assertEqual(context['experiment']['operator_speed_recommendation']['time_dilation_factor'], .25)
 
     def test_all_experiment_return_paths_use_frozen_product(self):
-        from robol2l_deploy.contracts import ExecutionResult
-        from robol2l_deploy.errors import ApiError, ErrorCode
+        from robol2l_deploy.common.contracts import ExecutionResult
+        from robol2l_deploy.common.errors import ApiError, ErrorCode
         self.controller.state.update(speed_factor=.25, speed_default_factor=.4,
                                      speed_recommendation_factor=.1,
                                      reset_speed_multiplier=.5, reset_speed_factor=.2)

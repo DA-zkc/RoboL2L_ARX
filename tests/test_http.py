@@ -4,8 +4,8 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-from franka_player.core import Console
-from franka_player.server import Server, handler
+from experiment_player.core import Console
+from experiment_player.server import Server, handler
 
 class HttpTests(unittest.TestCase):
     def setUp(self):

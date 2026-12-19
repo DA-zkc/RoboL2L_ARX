@@ -1,0 +1,33 @@
+name: Offline release checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check tracked sources and scripts
+        run: python -B scripts/preflight.py
+      - name: Install fixture dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/checks"
+          "$RUNNER_TEMP/checks/bin/python" -m pip install -r docs/offline-fixtures.txt
+      - name: Test Git checkout and ZIP extraction
+        run: |
+          set -euo pipefail
+          py="$RUNNER_TEMP/checks/bin/python"
+          PYTHONPATH=. "$py" -B tools/prepare_arx_models.py
+          "$py" -B scripts/preflight.py --software
+          git archive --format=zip HEAD -o "$RUNNER_TEMP/release.zip"
+          unzip -q "$RUNNER_TEMP/release.zip" -d "$RUNNER_TEMP/clean checkout"
+          cd "$RUNNER_TEMP/clean checkout"
+          PYTHONPATH=. "$py" -B tools/prepare_arx_models.py
+          "$py" -B scripts/preflight.py --software

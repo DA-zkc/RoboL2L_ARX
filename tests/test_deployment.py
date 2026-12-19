@@ -8,8 +8,8 @@ import unittest
 import numpy as np
 from robol2l_deploy.runtime import StationRuntime,OutcomeUnknown
 from robol2l_deploy.adapters.mock import MockAdapter
-from robol2l_deploy.contracts import Pose,MotionStrategy
-from robol2l_deploy.errors import ApiError,ErrorCode
+from robol2l_deploy.common.contracts import Pose,MotionStrategy
+from robol2l_deploy.common.errors import ApiError,ErrorCode
 from robol2l_deploy.cameras import Frame,rectify
 
 GOAL=Pose([0,0,.3],[1,0,0,0],'base')
@@ -27,8 +27,16 @@ class DeploymentTests(unittest.TestCase):
         for bad in [float('nan'),-1,2,True]:
             with self.assertRaises(ValueError):self.r.set_gripper(bad)
     def test_unsupported_never_actuates(self):
-        for name in ['step','go_home','move_to_pose','move_to_joints','set_grippers']:
-            self.assertEqual(getattr(self.r,name)(None).error.code.value,'unsupported')
+        for name in ['step','move_to_pose','move_to_joints','set_grippers']:
+            with self.subTest(name=name):
+                result=getattr(self.r,name)(None)
+                self.assertFalse(result.ok)
+                self.assertEqual(result.error.code.value,'invalid_request')
+                self.assertEqual(self.a.executions,0)
+        with self.assertRaises(TypeError):
+            self.r.go_home(None)
+        self.a.unsupported_operations={'step'}
+        self.assertEqual(self.r.step(None).error.code.value,'unsupported')
         self.assertFalse(self.r.plan_motion(GOAL,strategy=MotionStrategy()).ok);self.assertEqual(self.a.executions,0)
     def test_plan_start_binding_mutation_and_single_use(self):
         p=self.r.plan_motion(GOAL);self.a.q[0]=.1
@@ -127,7 +135,7 @@ class DeploymentTests(unittest.TestCase):
         s=self.r.get_robot_state()
         with self.assertRaises(ValueError):s.joint_positions['primary'][0]=1
     def test_fixed_upstream_contract_changes(self):
-        from robol2l_deploy import contracts, errors
+        from robol2l_deploy.common import contracts, errors
         from cap_harness import contracts as upstream, errors as upstream_errors
         self.assertIs(contracts.Pose, upstream.Pose)
         self.assertIs(contracts.RobotState, upstream.RobotState)
@@ -137,29 +145,12 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(upstream.JOINT_DIMENSIONS['franka_fr3'],7)
 
 
-class NativeParityTests(unittest.TestCase):
-    def test_native_time_curve_matches_python(self):
-        import subprocess
-        from scipy.interpolate import CubicSpline
-        from franka_cap.planning import Kinematics
-        binary=Path('native/build/franka_cap_motion')
-        if not binary.exists():self.skipTest('native helper not built')
-        q=np.array([0,-.3,0,-1.8,0,1.5,.7]);knots=np.linspace(q,q+np.array([.001,0,0,0,0,0,0]),101)
-        start=Kinematics().forward(q)
-        with tempfile.TemporaryDirectory() as directory:
-            file=Path(directory)/'plan.txt'
-            header=[*start.reshape(-1,order='F'),0,0,0,20,knots[-1,2],.08,101]
-            file.write_text('FRANKA_CAP_JOINT_V1\n'+' '.join(map(str,header))+'\n'+'\n'.join(' '.join(map(str,row)) for row in knots))
-            output=subprocess.check_output([str(binary),'--sample-time',str(file)],text=True)
-        actual=np.array([json.loads(line) for line in output.splitlines()]);u=np.linspace(0,1,1001)
-        expected=CubicSpline(np.linspace(0,1,101),knots,bc_type='natural')(u**4*(35+u*(-84+u*(70-20*u))))
-        np.testing.assert_allclose(actual,expected,atol=1e-12,rtol=0)
 
 class HardwareHttpTests(unittest.TestCase):
     def test_operator_unlock_route_returns_the_receipt_and_keeps_the_latch(self):
         from urllib.request import Request,urlopen
-        from franka_player.server import Server,handler
-        from franka_player.core import Console
+        from experiment_player.server import Server,handler
+        from experiment_player.core import Console
         from robol2l_deploy.web import hardware_handler
         with tempfile.TemporaryDirectory() as directory:
             runtime=StationRuntime(MockAdapter(),Path(directory)/'hw')
@@ -176,8 +167,8 @@ class HardwareHttpTests(unittest.TestCase):
     def test_workbench_freeze_plan_dispatch_and_origin(self):
         from urllib.request import Request,urlopen
         from urllib.error import HTTPError
-        from franka_player.server import Server,handler
-        from franka_player.core import Console
+        from experiment_player.server import Server,handler
+        from experiment_player.core import Console
         from robol2l_deploy.web import hardware_handler
         with tempfile.TemporaryDirectory() as directory:
             runtime=StationRuntime(MockAdapter(),Path(directory)/'hw',allow_motion=True)
@@ -196,7 +187,9 @@ class HardwareHttpTests(unittest.TestCase):
                     time.sleep(.01)
                 self.fail('job timeout')
             try:
-                self.assertIn(b'Hardware Workbench',request('/hardware'))
+                page=request('/hardware')
+                self.assertIn(b'ROBOT CONTROL',page)
+                self.assertIn(b'id="gripper-release"',page)
                 with self.assertRaises(HTTPError) as error:request('/api/hardware/jobs',dict(request_id='x',operation='get_robot_state',arguments={}),{'Origin':'http://evil','X-Console-Request':'1'})
                 self.assertEqual(error.exception.code,403)
                 obs=job('obs','get_observation',{});self.assertEqual(obs['status'],'completed')
@@ -207,7 +200,7 @@ class HardwareHttpTests(unittest.TestCase):
                 run=job('exec','execute_trajectory',{'plan_id':plan['result']['diagnostics']['plan_id']});self.assertTrue(run['result']['ok'])
                 again=job('exec','execute_trajectory',{'plan_id':plan['result']['diagnostics']['plan_id']});self.assertEqual(runtime.adapter.executions,1)
                 self.assertEqual(again['status'],'completed')
-                from robol2l_deploy.manipulation import Box,Scene
+                from robol2l_deploy.common.manipulation import Box,Scene
                 runtime.install_scene(Scene((Box('test_object',runtime.adapter.pose,(.04,.04,.04),True),),
                     (0.,0.,0.),(0.,0.,1.),'synthetic-http',runtime.adapter.device_binding(),time.time(),True))
                 self.assertTrue(job('grasp','close_gripper',{})['result']['ok'])
@@ -220,7 +213,7 @@ class CameraStartupTests(unittest.TestCase):
     def source(self, skews):
         from unittest.mock import MagicMock
         from types import SimpleNamespace
-        from robol2l_deploy.adapters.rgbd import RealSenseSource
+        from robol2l_deploy.platforms.arx.adapters.rgbd import RealSenseSource
         source=RealSenseSource('test');source.pipe=MagicMock();source.align=MagicMock();source.profile=MagicMock();source.rs=MagicMock()
         source.profile.get_device.return_value.first_depth_sensor.return_value.get_depth_scale.return_value=.001
         source.profile.get_device.return_value.get_info.return_value='test'

@@ -3,7 +3,7 @@ import math
 import secrets
 from uuid import uuid4
 
-from .contracts import Pose
+from robol2l_deploy.common.contracts import Pose
 
 
 def number(x):
@@ -86,8 +86,8 @@ class ManualControl:
 
     def dispatch(self, action, args, fn):
         generation = self.rt._abort_generation
-        from .operator import MANUAL_TASK
-        from .physical import authorize
+        from robol2l_deploy.operator import MANUAL_TASK
+        from robol2l_deploy.physical import authorize
         def invoke(_):
             if generation != self.rt._abort_generation:
                 raise ValueError('station_or_control_changed')

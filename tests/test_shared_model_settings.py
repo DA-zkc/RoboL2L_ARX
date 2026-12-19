@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-from franka_player.core import Console,MODEL_FIELDS
+from experiment_player.core import Console,MODEL_FIELDS
 from robol2l_deploy.cap.model import ConfiguredModel
 from robol2l_deploy.localization import chinese_error
 

@@ -229,7 +229,7 @@ class SkillLibrary:
                     skipped.append({'file': member, 'why': 'path_outside_library'})
                     continue
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(text, encoding='utf-8')
+                target.write_bytes(text.encode('utf-8'))
                 kept.append({'file': member, 'bytes': size, 'title': _title(member, text)})
                 total += size
             if not kept:
@@ -286,3 +286,4 @@ def _title(member, text):
         if line and not line.startswith(('"""', "'''", '//', '/*')):
             return line[:120]
     return Path(member).stem
+

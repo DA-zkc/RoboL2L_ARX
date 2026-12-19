@@ -6,24 +6,24 @@ build-backend = "setuptools.build_meta"
 name = "robol2l-arx"
 version = "0.1.0"
 description = "ARX X5 physical deployment: CaP, Runtime, adapters, RGB-D and perception services"
-requires-python = ">=3.10"
+requires-python = ">=3.12,<3.13"
 dependencies = ["numpy>=1.26,<3", "scipy>=1.12", "requests>=2.32", "PyYAML>=6"]
 
 [project.scripts]
-franka-player = "franka_player.server:main"
-franka-cap = "franka_cap.cli:main"
+robol2l-console = "robol2l_deploy.platforms.arx.console:main"
 robol2l-cap = "robol2l_deploy.cap.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["franka_player*", "franka_cap*", "robol2l_deploy*", "cap_harness*", "studio_preview"]
+include = ["experiment_player*", "robol2l_deploy*", "cap_harness*", "studio*"]
 
 [tool.setuptools.package-data]
-studio_preview = ["static/*.mjs", "static/*.json", "static/*.js", "static/*.css", "static/*.html", "static/assets/*"]
-franka_player = ["web/*"]
-franka_cap = ["models/*.urdf", "models/*.srdf", "models/*.json", "models/LICENSE", "models/meshes/*.stl"]
+studio = ["static/*.mjs", "static/*.json", "static/*.js", "static/*.css", "static/*.html", "static/assets/*"]
+experiment_player = ["web/*"]
 
 cap_harness = ["UPSTREAM.json", "LICENSE", "NOTICE"]
-robol2l_deploy = ["provenance.json", "UPSTREAM-LICENSE*", "web/*", "models/arx-x5-2023-gripper/*", "models/arx-x5-2023-gripper/meshes/*.STL", "models/arx-x5-2023-payload/*"]
+robol2l_deploy = ["provenance.json", "UPSTREAM-LICENSE*", "web/*"]
+
+"robol2l_deploy.platforms.arx" = ["models/arx-x5-2023-gripper/NOTICE.md", "models/arx-x5-2023-payload/NOTICE.md"]
 
 [project.optional-dependencies]
 cap = ["numpy==2.2.6", "scipy>=1.14,<2", "opencv-python==4.11.0.86", "pybullet==3.2.7", "matplotlib>=3.9,<4"]

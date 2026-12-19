@@ -8,13 +8,13 @@ from unittest.mock import patch
 
 import numpy as np
 
-from robol2l_deploy.adapters.arx_collision import PairCollision
+from robol2l_deploy.platforms.arx.adapters.arx_collision import PairCollision
 from robol2l_deploy.cap.api import PublicAPI
 from robol2l_deploy.cap.tasks import MockReachTask
-from robol2l_deploy.contracts import ArmCommand, RobotAction, MotionStrategy
+from robol2l_deploy.common.contracts import ArmCommand, RobotAction, MotionStrategy
 from robol2l_deploy.runtime import StationRuntime
 from test_arx_dual import CONFIG, fixture_station, wrist
-from robol2l_deploy.adapters.arx_dual import DualARXStation
+from robol2l_deploy.platforms.arx.adapters.arx_dual import DualARXStation
 
 
 class ControlTests(TestCase):

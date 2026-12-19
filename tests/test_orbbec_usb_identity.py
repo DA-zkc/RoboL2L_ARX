@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
 
-from robol2l_deploy.adapters.orbbec_pair import _bound_device
+from robol2l_deploy.platforms.arx.adapters.orbbec_pair import _bound_device
 
 
 class SerialBinding(unittest.TestCase):

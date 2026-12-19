@@ -78,11 +78,11 @@ class ModelProfiles:
         value['api_key_env_editable'] = True
         value['api_test_supported'] = True
         value['connection_mode_supported'] = True
-        from .official_agent import PROBE_TIMEOUT_S
+        from robol2l_deploy.cap.official_agent import PROBE_TIMEOUT_S
         value['api_test_mode'] = 'cli_smoke_v1'
         value['api_test_timeout_s'] = PROBE_TIMEOUT_S
         value['openai_streaming_supported'] = True
-        from .official_agent import availability
+        from robol2l_deploy.cap.official_agent import availability
         value['api_coding_agent_supported'] = True
         value['api_agent_harnesses'] = availability()
         for profile in value['profiles'].values():
@@ -186,18 +186,18 @@ class ModelProfiles:
         cfg = self.read()
         if cfg['mode'] == 'fixture':
             if not synthetic: raise ValueError('fixture_requires_mock_runtime')
-            from .model import FeedbackFixture
+            from robol2l_deploy.cap.model import FeedbackFixture
             return FeedbackFixture()
         if cfg['mode'] == 'codex':
-            from .codex_model import configuration
-            from .official_agent import CodexPlanAgent
-            from .experiment import DECISION_FIELDS
+            from robol2l_deploy.cap.codex_model import configuration
+            from robol2l_deploy.cap.official_agent import CodexPlanAgent
+            from robol2l_deploy.cap.experiment import DECISION_FIELDS
             settings = configuration()
             if cfg['codex_model']: settings['model'] = cfg['codex_model']
             settings['reasoning'] = cfg['reasoning']
             # Declare the experiment record fields, or the output schema drops them.
             return CodexPlanAgent(**settings, extra_fields=DECISION_FIELDS)
-        from .official_agent import OfficialCodingAgent
+        from robol2l_deploy.cap.official_agent import OfficialCodingAgent
         return OfficialCodingAgent(cfg)
 
     def test_api(self, body):
@@ -211,7 +211,7 @@ class ModelProfiles:
         cfg.update(profile_id=key, provider=cfg['profiles'][key]['provider'])
         start = time.monotonic()
         code = 'ok'
-        from .official_agent import AGENT_ERRORS, OfficialCodingAgent
+        from robol2l_deploy.cap.official_agent import AGENT_ERRORS, OfficialCodingAgent
         try:
             model = OfficialCodingAgent(cfg)
             if not model.probe():

@@ -15,7 +15,7 @@ class CodexProxyEntry(unittest.TestCase):
             entry = root / 'scripts/arx-codex'
             entry.parent.mkdir()
             shutil.copy2(src, entry)
-            data = root / '.franka-player'
+            data = root / '.robol2l'
             cli = data / 'tools/codex/node_modules/@openai/codex/bin/codex.js'
             cli.parent.mkdir(parents=True)
             cli.write_text('#!/usr/bin/python3\nimport os, sys, json\nprint(json.dumps([os.getenv("HTTPS_PROXY"), os.getenv("https_proxy"), sys.argv[1:]]))\n')

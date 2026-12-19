@@ -9,8 +9,8 @@ from robol2l_deploy.adapters.mock import MockAdapter
 from robol2l_deploy.runtime import StationRuntime, public
 from robol2l_deploy.cap.experiment import ExperimentController
 from robol2l_deploy.cap.reset import ResetMotionAudit
-from robol2l_deploy.contracts import Trajectory, ExecutionResult
-from robol2l_deploy.errors import ErrorCode, ApiError
+from robol2l_deploy.common.contracts import Trajectory, ExecutionResult
+from robol2l_deploy.common.errors import ErrorCode, ApiError
 
 
 class FirstAttemptTests(unittest.TestCase):
@@ -268,7 +268,7 @@ class ResetTests(unittest.TestCase):
         self.assertFalse(audit.result()['eligible'])
 
     def test_arx_right_arm_out_and_back_requires_fresh_reset_authorization(self):
-        from robol2l_deploy.contracts import RobotState, SynchronizedTrajectory
+        from robol2l_deploy.common.contracts import RobotState, SynchronizedTrajectory
         pose = self.runtime.adapter.pose
         state = RobotState({'left': np.zeros(6), 'right': np.zeros(6)},
                            {'left': np.zeros(6), 'right': np.zeros(6)},
@@ -387,7 +387,7 @@ class ARXResetConsentTests(unittest.TestCase):
         self.assertEqual(len(state['versions'][0]['programs']), 1)
 
     def test_threshold_boundary_is_inclusive_for_arx(self):
-        from robol2l_deploy.contracts import Pose
+        from robol2l_deploy.common.contracts import Pose
         from robol2l_deploy.cap.reset import JOINT_THRESHOLD_RAD, TCP_THRESHOLD_M
         initial = public(self.runtime.get_robot_state())
         for joint, tcp in ((JOINT_THRESHOLD_RAD, 0.), (0., TCP_THRESHOLD_M)):

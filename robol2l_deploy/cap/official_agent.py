@@ -17,12 +17,12 @@ import tempfile
 import time
 from urllib.parse import urlparse
 
-from .agent_tools import FIELDS, coding_toolset, validate_source
-from . import player_pre
-from .codex_model import DISABLED_FEATURES
-from .experiment_models import ModelConfigurationError, request_timeout, validate_api_key
-from .agent_progress import AgentProgress
-from .agent_transport import TransportObserver
+from robol2l_deploy.cap.agent_tools import FIELDS, coding_toolset, validate_source
+from robol2l_deploy.cap import player_pre
+from robol2l_deploy.cap.codex_model import DISABLED_FEATURES
+from robol2l_deploy.cap.experiment_models import ModelConfigurationError, request_timeout, validate_api_key
+from robol2l_deploy.cap.agent_progress import AgentProgress
+from robol2l_deploy.cap.agent_transport import TransportObserver
 
 AGENT_ERRORS = frozenset({
     'agent_codex_not_installed', 'agent_claude_not_installed', 'agent_cli_unavailable',
@@ -80,7 +80,7 @@ def claude_input(workspace):
 
 def executable(provider):
     name = 'codex' if provider == 'openai' else 'claude'
-    local = Path(__file__).resolve().parents[2] / '.franka-player/tools' / (
+    local = Path(__file__).resolve().parents[2] / '.robol2l/tools' / (
         'codex/node_modules/.bin/codex' if provider == 'openai' else 'claude-code/node_modules/.bin/claude')
     override = os.environ.get('ROBOL2L_CODEX_BIN' if provider == 'openai' else 'ROBOL2L_CLAUDE_BIN')
     return shutil.which(override or (str(local) if local.is_file() else name))
@@ -378,7 +378,7 @@ class OfficialCodingAgent:
                 path = workspace / 'decision.json'
                 if not path.is_file(): raise RuntimeError('agent_submission_missing')
                 value = json.loads(path.read_text())
-                from .session import decision
+                from robol2l_deploy.cap.session import decision
                 value = decision(value, extra=FIELDS)
                 if value['kind'] == 'program': validate_source(value['source'])
                 self.agent_trace['status'] = 'submitted'
@@ -587,7 +587,7 @@ class CodexPlanAgent(OfficialCodingAgent):
     chatgpt_login = True
 
     def __init__(self, model, reasoning='medium', timeout_s=900, executable=None, extra_fields=()):
-        from .codex_model import CodexModel
+        from robol2l_deploy.cap.codex_model import CodexModel
         # Reuse the established login/version check, never its generation-only path.
         login = CodexModel(model, reasoning, timeout_s, executable, extra_fields)
         self.binary = login.executable
@@ -603,7 +603,7 @@ class CodexPlanAgent(OfficialCodingAgent):
         self.player_archive = None
 
     def environment(self, root):
-        from .codex_model import cli_environment
+        from robol2l_deploy.cap.codex_model import cli_environment
         # Keep CLI-owned credentials in place; ignore user config in command().
         # No API keys, provider overrides, credential copies or auth-file writes.
         return cli_environment()

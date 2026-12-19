@@ -375,7 +375,7 @@ function template(name) {
     plan_synchronized_motion:{targets:{primary:{$pose:pose()}}},
     move_synchronized:{targets:{primary:{$pose:pose()}}},
     step:{action:{$type:'RobotAction',arms:{primary:{$type:'ArmCommand',mode:'joint_position',
-      target:ref('get_robot_state',['joint_positions','primary']),embodiment:robotState?.embodiment||state?.capabilities?.embodiment||'franka_fr3'}}}}};
+      target:ref('get_robot_state',['joint_positions','primary']),embodiment:robotState?.embodiment||state?.capabilities?.embodiment||'arx_x5_2023'}}}}};
   if (state?.capabilities?.robot_backend === 'arx_x5_2023_dual') {
     const joints = side => ref('get_robot_state',['joint_positions',side]);
     const targets = {left:joints('left'),right:joints('right')};
@@ -442,25 +442,40 @@ function updateControls() {
   $('pause').hidden=c.paused;$('resume').hidden=!c.paused;
   document.querySelectorAll('[data-motion]').forEach(button=>button.disabled=!canMove);
   if (experimentGrippersLocked) for (const id of ['gripper','open-gripper','close-gripper']) $(id).disabled=true;
-  for (const id of ['connect','state','observe','use-current','offset','ik','plan','segment','localize','project','geometry','grasps','select-grasp','perception-freeze','perceive-all','arm']) $(id).disabled=busy;
+  for (const id of ['connect','state','observe','use-current','offset','ik','plan','segment','localize','project','geometry','perception-freeze','perceive-all','arm']) $(id).disabled=busy;
   const tool=catalogue?.tools.find(item=>item.name===$('api-tool').value);
   const gripperTool = ['set_gripper','set_grippers','open_gripper','close_gripper'].includes(tool?.name);
+  const perceptionChain = ['get_observation','segment_text','mask_to_point_cloud','estimate_geometry'];
+  $('perceive-all').disabled = busy || !perceptionChain.every(name=>catalogue?.tools.some(item=>item.name===name&&item.supported));
   $('api-call').disabled=!tool?.supported||busy||(tool.motion&&!canMove)||(gripperTool&&experimentGrippersLocked);
   if (c.robot_backend === 'arx_x5_2023_dual') {
-    for (const id of ['move-offset','preview-offset','use-current','offset','ik','plan','execute','manual-gripper','gripper','open-gripper','close-gripper','grasps','select-grasp','perceive-all']) $(id).disabled=true;
-    if (!c.camera_extrinsics_calibrated) for (const id of ['segment','localize','project','geometry','perception-freeze']) $(id).disabled=true;
+    for (const id of ['move-offset','preview-offset','use-current','offset','ik','plan','execute','manual-gripper','gripper','open-gripper','close-gripper' ]) $(id).disabled=true;
+    if (!c.camera_extrinsics_calibrated) for (const id of ['segment','localize','project','geometry','perception-freeze','perceive-all']) $(id).disabled=true;
     document.querySelectorAll('[data-manual-width]').forEach(button=>button.disabled=true);
   }
   $('end-session').disabled=busy;
-  const task=$('cap-task').value,model=$('cap-model').value,physical=['probe','pick-place','joint'].includes(task);
-  $('joint-goal-label').hidden=task!=='joint';
-  $('cap-start').disabled=(task==='joint' && (c.robot_backend!=='arx_x5_2023_dual'||!$('joint-goal').value.trim())) ||
-    (c.robot_backend==='arx_x5_2023_dual' && task!=='joint') || busy||c.paused||c.faulted||
-    (task==='mock'&&(!c.synthetic||!c.motion_enabled))||
-    ((task==='visual'||physical)&&(c.synthetic||model==='fixture'));
-  $('cap-continuation').hidden=!capState?.session_id||!['waiting_operator','paused','interrupted','error'].includes(capState.status);
-  $('cap-continue').disabled=busy||!capState?.presentation?.can_continue||(!c.synthetic&&model==='fixture');
-  $('cap-authorization').disabled=!physical;$('cap-distance').disabled=task!=='probe';
+  const dual = c.robot_backend === 'arx_x5_2023_dual';
+  const joint = dual && c.synthetic === false && c.station_phase === 'active';
+  const mock = !dual && c.synthetic === true;
+  const allowedTask = joint ? 'joint' : mock ? 'mock' : '';
+  for (const option of $('cap-task').options) {
+    option.hidden = option.value !== allowedTask;
+    option.disabled = option.value !== allowedTask || !allowedTask;
+  }
+  $('cap-task').value = allowedTask;
+  $('cap-task').disabled = !allowedTask;
+  const fixture = $('cap-model').querySelector('option[value="fixture"]');
+  fixture.disabled = !mock; fixture.hidden = !mock;
+  if (!mock && $('cap-model').value === 'fixture') $('cap-model').value = 'configured';
+  const model = $('cap-model').value;
+  $('joint-goal-label').hidden = !joint;
+  $('cap-start').disabled = !allowedTask || busy || c.paused || c.faulted ||
+    (joint && (!$('joint-goal').value.trim() || model === 'fixture')) || (mock && !c.motion_enabled);
+  const taskName = joint ? 'dual-joint-task' : 'mock-reach-and-gripper';
+  const compatible = !!allowedTask && capState?.task?.task_name === taskName && capState?.synthetic === c.synthetic;
+  $('cap-continuation').hidden = !compatible || !capState?.session_id || !['waiting_operator','paused','interrupted','error'].includes(capState.status);
+  $('cap-continue').disabled = !compatible || busy || !capState?.presentation?.can_continue || (!c.synthetic && model === 'fixture');
+  $('cap-authorization').disabled = !joint;
 }
 async function refresh() {
   if (polling||ending) return;
@@ -470,7 +485,7 @@ async function refresh() {
     if(sessionId&&state.session_id&&sessionId!==state.session_id){ending=true;window.location.assign(launcherURL);return;}
     const c=state.capabilities;
     if (catalogue) catalogue.cap_running=['ready','running'].includes(cap.status);
-    const stationName=c.robot_backend?.startsWith('arx_')?'ARX X5':'FR3';
+    const stationName='ARX X5';
     $('backend').textContent=c.synthetic?'软件模拟 / Simulation':c.robot_backend+' · '+stationName;
     $('backend').className='badge'+(c.synthetic?' amber':'');
     const speed=c.motion_speed;$('motion-speed').hidden=!speed;
@@ -604,6 +619,7 @@ $('disarm').onclick=act(async()=>{await request('operator/revoke',{});await refr
 $('segment').onclick=act(async()=>{await call('segment_text',{camera_name:$('perception-camera').value,text:$('query').value});await evidence();});
 $('localize').onclick=act(async()=>{await call('localize_object',{query:$('query').value,camera_name:$('perception-camera').value,target_frame:state?.capabilities?.perception_frame || 'base'});await evidence();});
 $('perceive-all').onclick=act(async()=>{
+  if ($('perceive-all').disabled) return;
   const camera=$('perception-camera').value;
   $('perception-output').textContent='正在冻结 RGB-D / Capturing RGB-D…';
   await call('get_observation');
@@ -614,13 +630,11 @@ $('perceive-all').onclick=act(async()=>{
   const mask=reference('segment_text',['segmentations',0]);
   const cloud=await call('mask_to_point_cloud',{mask,camera_name:camera,target_frame:state?.capabilities?.perception_frame || 'base'});
   await call('estimate_geometry',{point_cloud:{$ref:cloud.handle}});
-  $('perception-output').textContent='已定位，Contact-GraspNet 正在生成抓取姿态 / Located; generating grasps…';
-  await call('generate_grasps',{camera_name:camera,mask,max_candidates:Number($('grasp-count').value)});await evidence();
+  $('perception-output').textContent='几何估计已完成 / Geometry estimated';
+  await evidence();
 });
 $('project').onclick=act(()=>call('mask_to_point_cloud',{mask:reference('segment_text',['segmentations',Number($('candidate').value)]),camera_name:$('perception-camera').value,target_frame:state?.capabilities?.perception_frame || 'base'}));
 $('geometry').onclick=act(()=>call('estimate_geometry',{point_cloud:reference('mask_to_point_cloud')}));
-$('grasps').onclick=act(async()=>{await call('generate_grasps',{camera_name:$('perception-camera').value,mask:reference('segment_text',['segmentations',Number($('candidate').value)]),max_candidates:Number($('grasp-count').value)});await evidence();});
-$('select-grasp').onclick=act(()=>call('select_grasp',{grasps:reference('generate_grasps'),strategy:'top_down'}));
 $('api-tool').onchange=selectTool;
 $('api-call').onclick=act(()=>call($('api-tool').value,JSON.parse($('api-arguments').value)));
 $('cap-task').onchange=updateControls;
@@ -633,7 +647,7 @@ $('cap-model').onchange=act(async()=>{
 $('cap-start').onclick=act(async()=>{
   const task=$('cap-task').value,body={model_mode:$('cap-model').value,task};
   if (task==='joint') body.goal=$('joint-goal').value;
-  if (['probe','pick-place','joint'].includes(task)) Object.assign(body,{authorization:$('cap-authorization').value,probe_distance_m:Number($('cap-distance').value),confirmed:true});
+  if (task==='joint') Object.assign(body,{authorization:$('cap-authorization').value,probe_distance_m:0.004,confirmed:true});
   show(await request('cap/start',body),'CaP');await refresh();
 });
 $('cap-pause').onclick=act(async()=>{await request('cap/pause',{});await refresh();});
@@ -644,7 +658,6 @@ $('cap-continue').onclick=act(async()=>{
     $('cap-message').value='';
   } finally {calling=false;await refresh();}
 });
-$('cap-prepare').onclick=act(async()=>show(await request('cap/prepare',{})));
 $('refresh-evidence').onclick=act(evidence);
 $('end-session').onclick=$('disconnect-top').onclick=act(async()=>{
   ending=true;notice('正在结束控制台会话 / Ending console session…');
@@ -697,7 +710,7 @@ async function serviceStatus(){
   renderModelStatus();updateControls();
 }
 (async()=>{
-  try {const session=await request('session');launcherURL=session.launcher_url;sessionId=session.session_id;$('real-link').href=launcherURL;$('launcher-link').href=launcherURL;$('launcher-top').href=launcherURL;await refresh();await loadCatalogue(true);if(!$('cap-task').dataset.restored)$('cap-task').value=state.capabilities.robot_backend==='arx_x5_2023_dual'?'joint':state.capabilities.synthetic?'mock':'visual';if(state.capabilities.synthetic)$('cap-model').value='fixture';updateControls();}
+  try {const session=await request('session');launcherURL=session.launcher_url;sessionId=session.session_id;$('real-link').href=launcherURL;$('launcher-link').href=launcherURL;$('launcher-top').href=launcherURL;await refresh();await loadCatalogue(true);if(state.capabilities.synthetic)$('cap-model').value='fixture';updateControls();}
   catch(error) {notice(error);}
   const selectedPanel=Array.from(document.querySelectorAll('[data-panel]')).find(button=>'#'+button.dataset.panel===location.hash);
   if(selectedPanel)selectedPanel.click();

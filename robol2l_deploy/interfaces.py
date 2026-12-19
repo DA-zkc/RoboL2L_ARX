@@ -1,7 +1,7 @@
 """Ports implemented by installed station components (no vendor imports)."""
 from typing import Protocol
-from .contracts import RobotState,Observation,Trajectory,ExecutionResult,IKResult
-from .cameras import Frame
+from robol2l_deploy.common.contracts import RobotState, Observation, Trajectory, ExecutionResult, IKResult
+from robol2l_deploy.cameras import Frame
 
 class CameraSource(Protocol):
     def open(self) -> None: ...

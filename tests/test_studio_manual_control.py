@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from test_arx_dual import fixture_station
-from robol2l_deploy.arx_teach import TeachKey
+from robol2l_deploy.platforms.arx.arx_teach import TeachKey
 from robol2l_deploy.cap.session import CapController
 from robol2l_deploy.manual_control import ManualControl
 from robol2l_deploy.operator import OperatorConsole
@@ -156,8 +156,8 @@ class ManualHTTPTests(unittest.TestCase):
         import os
         import requests
         from unittest.mock import patch
-        from franka_player.core import Console
-        from franka_player.server import Server, handler
+        from experiment_player.core import Console
+        from experiment_player.server import Server, handler
         from robol2l_deploy.web import hardware_handler
         for enabled in (False,True):
             with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as td, patch.dict(

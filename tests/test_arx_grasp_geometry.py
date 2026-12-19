@@ -10,9 +10,9 @@ import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from robol2l_deploy.adapters.arx_grasp_geometry import GraspGeometry
-from robol2l_deploy.adapters.arx_gripper_model import MODEL, official_gripper_record
-from robol2l_deploy.adapters.arx_dual import DualARXStation
+from robol2l_deploy.platforms.arx.adapters.arx_grasp_geometry import GraspGeometry
+from robol2l_deploy.platforms.arx.adapters.arx_gripper_model import MODEL, official_gripper_record
+from robol2l_deploy.platforms.arx.adapters.arx_dual import DualARXStation
 from robol2l_deploy.cap.api import PublicAPI
 from robol2l_deploy.cap.program import ProgramExecutor
 from robol2l_deploy.cap.tasks import MockReachTask

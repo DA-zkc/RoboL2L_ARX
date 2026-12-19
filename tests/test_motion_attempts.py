@@ -10,7 +10,7 @@ import numpy as np
 from robol2l_deploy.adapters.mock import MockAdapter
 from robol2l_deploy.cap.experiment import ExperimentController
 from robol2l_deploy.cap.reset import AttemptMotionAudit
-from robol2l_deploy.contracts import ExecutionResult, Pose
+from robol2l_deploy.common.contracts import ExecutionResult, Pose
 from robol2l_deploy.runtime import StationRuntime, public, OutcomeUnknown
 
 
@@ -323,22 +323,21 @@ class MotionAttemptsTests(unittest.TestCase):
             self.assertTrue(audit.result()['counted'])
             self.assertAlmostEqual(audit.result()['max_joint_travel_rad'], .03)
 
-    def test_known_pre_dispatch_rejection_is_free_but_failed_dispatch_is_blocked(self):
-        from robol2l_deploy.errors import ApiError, ErrorCode
-        for outcome, expected in [('not_started', 'below_motion_threshold'), ('aborted', 'unknown')]:
-            diagnostics = {'outcome': outcome}
-            if outcome == 'not_started':
-                diagnostics.update(driver='franky', cause_type='RuntimeError',
-                    cause_message='franky_trajectory_start_state_changed', control_trace={'samples': 0})
-            failure = ExecutionResult(False, 0, error=ApiError(ErrorCode.STALE_PLAN, 'fixture'),
-                                      diagnostics=diagnostics)
-            with patch.object(self.runtime.adapter, 'execute', return_value=failure):
-                state = self.start([MOVE, FINISH])
-            self.assertEqual(state['attempts'], 0)
-            self.assertEqual(state['versions'][0]['motion']['classification'], expected)
-            self.assertEqual(state['status'], 'completed' if outcome == 'not_started' else 'waiting_operator')
-            self.controller.state['status'] = 'stopped'
 
+
+    def test_known_pre_dispatch_rejection_is_free_but_failed_dispatch_is_blocked(self):
+        from robol2l_deploy.common.errors import ApiError, ErrorCode
+        before = self.runtime.get_robot_state()
+        audit = AttemptMotionAudit(public(before), before)
+        # A refusal without a device dispatch cannot create motion evidence.
+        self.assertTrue(audit.result()['eligible'])
+        self.assertEqual(audit.result()['classification'], 'below_motion_threshold')
+        audit.event('dispatch', {'operation': 'execute_trajectory'})
+        result = ExecutionResult(False, 0, error=ApiError(ErrorCode.OUTCOME_UNKNOWN, 'controller_unknown'),
+                                 diagnostics={'outcome': 'aborted'})
+        audit.event('execution', {'result': result})
+        self.assertFalse(audit.result()['eligible'])
+        self.assertEqual(audit.result()['classification'], 'unknown')
 
 if __name__ == '__main__':
     unittest.main()

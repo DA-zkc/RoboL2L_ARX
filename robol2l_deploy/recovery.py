@@ -3,7 +3,7 @@ import copy
 import threading
 import time
 from uuid import uuid4
-from .cap.storage import write_json
+from robol2l_deploy.cap.storage import write_json
 
 
 class RecoveryCoordinator:
@@ -75,7 +75,12 @@ class RecoveryCoordinator:
                             native_health=health)
                 return
             if can_down:
-                from .can_health import require_installed
+                from robol2l_deploy.platforms.arx.can_health import require_installed
+                from robol2l_deploy.platforms.arx.workcell import RECOVERY, bindings, read, digest
+                current = read(self.launcher.station)
+                if (digest(current) != self.launcher.record.get('station_digest')
+                        or bindings(current) != read(RECOVERY)):
+                    raise ValueError('CAN recovery map or station changed; inspect installed bindings')
                 require_installed(can_down)  # Fail before stopping a supported controller.
             self.update('preserving_interruption')
             self.request('POST','/api/hardware/recovery/prepare',{})
@@ -86,7 +91,7 @@ class RecoveryCoordinator:
                         self.update('stopping_supported_controllers')
                         self.launcher.maintenance()
                         self.update('restoring_can')
-                        from .can_health import recover
+                        from robol2l_deploy.platforms.arx.can_health import recover
                         links=recover(can_down)
                         self.update('can_restored',can=links)
                         self.launcher.start(self.launcher.record['backend'],history_directory=self.launcher.record['directory'])
@@ -126,7 +131,7 @@ class RecoveryCoordinator:
 
 def recover_devices(runtime, *, restore_hold=False, hardware_supported=False, inspection_confirmed=False,
                     expected_abort_generation=None):
-    from .reliability import cancelled
+    from robol2l_deploy.reliability import cancelled
     if expected_abort_generation is not None and runtime._abort_generation != expected_abort_generation:
         raise cancelled('recovery')
     if restore_hold and not hardware_supported:
@@ -150,10 +155,10 @@ def recover_devices(runtime, *, restore_hold=False, hardware_supported=False, in
     if runtime.cancelled(): raise cancelled('recovery')
     hold=None
     if restore_hold:
-        from .arx_owner import OwnerRejected
-        from .errors import ApiError, ErrorCode
-        from .contracts import ExecutionResult
-        from .runtime import OutcomeUnknown
+        from robol2l_deploy.platforms.arx.arx_owner import OwnerRejected
+        from robol2l_deploy.common.errors import ApiError, ErrorCode
+        from robol2l_deploy.common.contracts import ExecutionResult
+        from robol2l_deploy.runtime import OutcomeUnknown
         runtime.operation_progress(component='robot',phase='restoring_current_hold')
         job_id=getattr(runtime._local,'job',None)
         runtime.event('dispatch',operation='restore_current_hold',job_id=job_id,dispatch='sent')

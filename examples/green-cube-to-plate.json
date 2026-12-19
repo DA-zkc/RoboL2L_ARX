@@ -6,5 +6,5 @@
   "guidance": [],
   "pipeline": "cap",
   "execution_policy": "read_perceive_plan",
-  "validation_criteria": "本轮只验证 FR3/夹爪状态读取、腕部与全局 RGB-D、绿色物体候选与盘子可见表面感知，以及从当前姿态出发的局部离线规划（例如向上 5 mm）。记录模型生成代码、执行结果及反馈；不得以此声明实际抓取放置成功。"
+  "validation_criteria": "本轮只验证 ARX X5 双臂及夹爪状态读取、腕部与全局 RGB-D、绿色物体候选与盘子可见表面感知，以及从当前姿态出发的局部离线规划（例如向上 5 mm）。记录模型生成代码、执行结果及反馈；不得以此声明实际抓取放置成功。"
 }

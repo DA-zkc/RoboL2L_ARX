@@ -11,8 +11,8 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from robol2l_deploy.arx_calibration import CalibrationSession, make_board
-from robol2l_deploy.arx_teach import TeachKey
+from robol2l_deploy.platforms.arx.arx_calibration import CalibrationSession, make_board
+from robol2l_deploy.platforms.arx.arx_teach import TeachKey
 from robol2l_deploy.runtime import StationRuntime
 from robol2l_deploy.cameras import Frame
 from test_arx_dual import fixture_station
@@ -52,8 +52,8 @@ class CaptureQualityTests(unittest.TestCase):
 class AutoHTTPTests(unittest.TestCase):
     def test_removed_auto_start_and_stale_release_do_not_capture(self):
         import requests
-        from franka_player.core import Console
-        from franka_player.server import Server, handler
+        from experiment_player.core import Console
+        from experiment_player.server import Server, handler
         from robol2l_deploy.web import hardware_handler
         with tempfile.TemporaryDirectory() as directory:
             station = fixture_station()

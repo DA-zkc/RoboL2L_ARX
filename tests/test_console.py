@@ -5,8 +5,8 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
-from franka_player.core import Console
-from franka_player.runtime import model_messages, validate_decision
+from experiment_player.core import Console
+from experiment_player.runtime import model_messages, validate_decision
 
 class ConsoleTests(unittest.TestCase):
     def setUp(self):
@@ -22,7 +22,7 @@ class ConsoleTests(unittest.TestCase):
         self.assertFalse(self.console.worker.is_alive())
     def test_demo_has_no_model_or_hardware_calls(self):
         self.create(guidance=[{"kind":"AC","name":"a.md","text":"inspect contact"}])
-        with patch("franka_player.core.decide", side_effect=AssertionError("model called")):
+        with patch("experiment_player.core.decide", side_effect=AssertionError("model called")):
             self.console.start()
             self.wait()
         exp=self.console._selected()
@@ -58,7 +58,7 @@ class ConsoleTests(unittest.TestCase):
             release.wait(3)
             return {"ok":False,"error":"tracking_error"}
         self.create()
-        with patch("franka_player.runtime.DemoRuntime.act",blocking):
+        with patch("experiment_player.runtime.DemoRuntime.act",blocking):
             self.console.start()
             self.assertTrue(entered.wait(3))
             self.console.pause()
@@ -104,7 +104,7 @@ class ConsoleTests(unittest.TestCase):
         self.assertNotIn("mutated",messages[1]["content"])
     def test_stale_observation_blocks_decisions(self):
         self.create()
-        with patch("franka_player.runtime.DemoRuntime.observe",return_value={"fresh":False}):
+        with patch("experiment_player.runtime.DemoRuntime.observe",return_value={"fresh":False}):
             self.console.start()
             self.wait()
         self.assertEqual(self.console._selected()["status"],"waiting_operator")

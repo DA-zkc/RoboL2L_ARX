@@ -1,5 +1,6 @@
 """Single station owner. Adapters alone touch devices; no generated code runs here."""
 from contextlib import contextmanager
+from robol2l_deploy import dispatch_checks as checks
 from dataclasses import fields, is_dataclass, replace
 from collections.abc import Mapping
 from enum import Enum
@@ -11,21 +12,21 @@ import threading
 import time
 from uuid import uuid4
 import numpy as np
-from .contracts import SynchronizedPlanResult, ExecutionResult, PlanResult, IKResult, Pose, Trajectory, SynchronizedTrajectory
-from .errors import ApiError, ErrorCode
-from .execution_feedback import stops_runtime, feedback, execution_value, endpoint_accuracy, motion_not_started
-from .adapters.arx_gripper_feedback import ARX_GRIPPER_TIMING
+from robol2l_deploy.common.contracts import SynchronizedPlanResult, ExecutionResult, PlanResult, IKResult, Pose, Trajectory, SynchronizedTrajectory
+from robol2l_deploy.common.errors import ApiError, ErrorCode
+from robol2l_deploy.execution_feedback import stops_runtime, feedback, execution_value, endpoint_accuracy, motion_not_started
+from robol2l_deploy.platforms.arx.adapters.arx_gripper_feedback import ARX_GRIPPER_TIMING
 
 
 def public(value):
     if isinstance(value,ApiError):
-        from .localization import chinese_error
+        from robol2l_deploy.localization import chinese_error
         return dict(code=value.code.value,message=value.message,message_zh=chinese_error(value.message,value.details),recoverable=value.recoverable,details=public(value.details))
     if is_dataclass(value): return {f.name: public(getattr(value, f.name)) for f in fields(value)}
     if isinstance(value, Mapping):
         result = {str(k): public(v) for k, v in value.items()}
         if 'code' in result and isinstance(result.get('message'),str):
-            from .localization import chinese_error
+            from robol2l_deploy.localization import chinese_error
             result['message_zh'] = chinese_error(result['message'], result.get('details'))
         return result
     if isinstance(value, np.ndarray): return value.tolist()
@@ -83,7 +84,7 @@ class StationRuntime:
         self._health_stop = threading.Event()
         self._health_thread = None
         self._device_health = {}
-        from .arx_power_health import PowerFeedback
+        from robol2l_deploy.platforms.arx.arx_power_health import PowerFeedback
         self._power_feedback = PowerFeedback()
         self.active_operation = None
         self.last_operation = None
@@ -95,9 +96,11 @@ class StationRuntime:
         self.home = json.loads(self.home_path.read_text()) if self.home_path.exists() else None
         station_home = getattr(adapter, 'station_home', None)
         if station_home is not None and self.home != station_home:
-            from .cap.storage import write_json
+            from robol2l_deploy.cap.storage import write_json
             self.home = station_home
             write_json(self.home_path, self.home)
+        self.expired_plans = set()
+        self.plan_epoch = 0
         self.plans = {}; self.observations = {}; self.jobs = {}
         self._gate = threading.Lock(); self._mutex = threading.RLock(); self._local = threading.local()
         path = self.directory / 'jobs.json'
@@ -180,7 +183,7 @@ class StationRuntime:
         if last_unknown_details and self.last_execution:
             # Enrich the displayed legacy failure from its journal; keep the
             # original job and receipt unchanged.
-            from .localization import chinese_error
+            from robol2l_deploy.localization import chinese_error
             message=last_unknown_details.get('cause_message','outcome_unknown')
             self.last_execution.update(error=message,error_zh=chinese_error(message),diagnostics=last_unknown_details)
             if motion_not_started(last_unknown_details):
@@ -255,6 +258,7 @@ class StationRuntime:
         self.event('operator_execution_abort_requested')
 
     def _signal_abort(self, *, experiment_end=False):
+        self.plan_epoch += 1
         with self._cancel_lock:
             # Ending a run cannot supersede a previously latched independent stop.
             self._experiment_end_abort = experiment_end and (
@@ -264,7 +268,7 @@ class StationRuntime:
 
     def begin_fixed_return(self, expected_generation):
         """Called under the new job's exclusive lease, before motion authorization."""
-        from .reliability import cancelled
+        from robol2l_deploy.reliability import cancelled
         with self._cancel_lock:
             if self.closed or self.faulted or self.paused or self.emergency_stopped or self.recovery_requires_inspection:
                 raise ValueError('station_faulted_or_paused')
@@ -325,7 +329,7 @@ class StationRuntime:
         self.event('device_read_failed', operation=operation, error=details, native_fault=native)
 
     def _process_native_health(self, value):
-        from .reliability import IOBudgets
+        from robol2l_deploy.reliability import IOBudgets
         kind = self._power_feedback.observe(value, time.time(), getattr(self.adapter,'io_budgets',IOBudgets()).health_stale_s)
         value['power_feedback'] = kind
         self._device_health = value
@@ -388,7 +392,7 @@ class StationRuntime:
         self._health_thread.start()
 
     def health_snapshot(self):
-        from .reliability import IOBudgets
+        from robol2l_deploy.reliability import IOBudgets
         budgets = getattr(self.adapter, 'io_budgets', IOBudgets())
         value = dict(self._device_health)
         stamp = value.get('checked_at_s')
@@ -481,6 +485,7 @@ class StationRuntime:
         capabilities = self.adapter.describe()
         arx = capabilities.get('embodiment') in ('arx_x5_2023', 'arx_x5_2023_dual')
         return dict(capabilities, motion_enabled=self.allow_motion, paused=self.paused,
+                    collision_coverage=checks.collision(self.adapter), start_check=checks.limits(self.adapter),
                     software_stop=self.emergency_status(),
                     execution_abort_supported=bool(getattr(self.adapter, 'supports_execution_abort', False)),
                     physical_session=self.physical_session.describe() if self.physical_session else None,
@@ -564,12 +569,15 @@ class StationRuntime:
             return self._public_tools()['plan_motion'](goal,start_joints,arm=arm,strategy=strategy)
         with self.lease():
             try:
+                planning_epoch = self.plan_epoch
                 before = self.adapter.binding()
                 options={k:v for k,v in dict(speed_factor=speed_factor,start_joints=start_joints,
                     interpolation_dt_s=interpolation_dt_s,maximum_trajectory_dt_s=maximum_trajectory_dt_s).items() if v is not None}
                 if arm != 'primary':
                     options['arm'] = arm
                 trajectory, payload = self.adapter.plan_motion(goal,**options)
+                if planning_epoch != self.plan_epoch or before != self.adapter.binding():
+                    raise ValueError('station_changed_during_planning')
                 key = self._store_plan(trajectory, payload, before)
                 preview=[]
                 if hasattr(self.adapter, 'preview_xyz'):
@@ -578,7 +586,7 @@ class StationRuntime:
                     # the public Trajectory and native execution retain every sample.
                     if len(preview)>60:
                         preview=[preview[i] for i in np.linspace(0,len(preview)-1,60,dtype=int)]
-                return PlanResult(True, trajectory=trajectory, diagnostics={'plan_id':key, 'backend':trajectory.planner,'preview_xyz':preview,
+                return PlanResult(True, trajectory=trajectory, diagnostics={'plan_id':key, 'backend':trajectory.planner,'collision_coverage':checks.collision(self.adapter,payload),'preview_xyz':preview,
                     **({k:payload[k] for k in ('speed_factor','max_speed_factor','duration_s','collision_checked','collision_scope','collision_missing','boundary_adjustments','automatic_scene','fk_position_residual_m','fk_rotation_residual_rad','path_position_residual_m','path_rotation_residual_rad','end_effector_references') if k in payload}
                        if isinstance(payload,dict) else {})})
             except (ApiError, ValueError) as error:
@@ -590,7 +598,7 @@ class StationRuntime:
     def _store_plan(self, trajectory, payload, binding):
         key = uuid4().hex
         self.plans[key] = dict(trajectory=trajectory, payload=payload, binding=binding,
-                               digest=fingerprint(trajectory), created=time.monotonic())
+                               epoch=self.plan_epoch, digest=fingerprint(trajectory), created=time.monotonic())
         self.event('plan', plan_id=key, trajectory=trajectory, binding=binding)
         folder = self.directory / ('plan-' + key)
         folder.mkdir()
@@ -601,12 +609,15 @@ class StationRuntime:
     def plan_pair(self, state, targets, **options):
         with self.lease():
             try:
+                planning_epoch = self.plan_epoch
                 binding = self.adapter.binding()
                 trajectory, payload = self.adapter.plan_pair(state, targets, **options)
+                if planning_epoch != self.plan_epoch or binding != self.adapter.binding():
+                    raise ValueError('station_changed_during_planning')
                 key = self._store_plan(trajectory, payload, binding)
                 return SynchronizedPlanResult(True, trajectory=trajectory, diagnostics={
                     'plan_id': key, 'duration_s': trajectory.dt_s, 'speed_factor': payload['speed_factor'],
-                    'collision_checked': payload['collision_checked'], 'collision_missing': payload['collision_missing'],
+                    'collision_coverage': checks.collision(self.adapter,payload), 'collision_checked': payload['collision_checked'], 'collision_missing': payload['collision_missing'],
                     'boundary_adjustments': payload['boundary_adjustments'],
                     **({k: payload[k] for k in ('end_effector_references',) if k in payload})})
             except (ValueError, ApiError) as exc:
@@ -626,22 +637,36 @@ class StationRuntime:
             path.write_text(json.dumps(public(dict(trajectory=trajectory,payload=plan['payload'],binding=plan['binding'])),allow_nan=False))
             self.event('public_plan_bound', plan_id=plan_id, trajectory=trajectory)
 
-    def _dispatch(self, operation, function):
+    def _dispatch(self, operation, function, *, coverage=None, epoch=None):
+        if getattr(self.adapter, 'calibration_only', False) is True and operation not in (
+                'gripper_calibration_left', 'gripper_calibration_right'):
+            return failure(ErrorCode.SAFETY_INTERLOCK, 'calibration_only_station')
         if self.emergency_stopped:
             return failure(ErrorCode.SAFETY_INTERLOCK, 'software_stop_latched')
         if self._execution_abort.is_set():
             return failure(ErrorCode.CANCELLED, 'operation_cancelled')
         if not self.allow_motion or self.paused or self.faulted:
             return failure(ErrorCode.SAFETY_INTERLOCK, 'motion_disabled_paused_or_faulted')
+        if getattr(self.adapter, 'station_path', None) is not None:
+            try:
+                self.adapter.check_workcell()
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                return failure(ErrorCode.SAFETY_INTERLOCK, 'workcell_changed: ' + str(exc))
+        if epoch is not None and epoch != self.plan_epoch:
+            return self._reject_start('control_epoch_changed')
         if self.physical_session:
             if not self.physical_session.permits(self.physical_session.task_name):return failure(ErrorCode.SAFETY_INTERLOCK,'physical_session_expired')
             self.physical_session.dispatches+=1
         job = getattr(self._local, 'job', None)
-        self.event('dispatch', operation=operation, job_id=job, dispatch='sent')
+        self.plan_epoch += 1
+        self.event('dispatch', operation=operation, job_id=job, dispatch='sent',
+                   collision_coverage=coverage or dict(status='not_checked', scope='none'))
         if job:
             self.jobs[job]['dispatch'] = 'sent'; self._persist()
         try:
             result = function()
+            if coverage is not None and isinstance(result, ExecutionResult):
+                result = replace(result, diagnostics=dict(result.diagnostics, collision_coverage=coverage))
             if not isinstance(result, ExecutionResult): raise OutcomeUnknown('missing_execution_receipt')
             if stops_runtime(result):
                 self.faulted = self.recovery_requires_inspection = True
@@ -662,7 +687,7 @@ class StationRuntime:
                 return result
             self.faulted = self.recovery_requires_inspection = True
             if diagnostics.get('cause_type')=='ControlException':
-                # libfranka explicitly reports an aborted control operation.
+                # The controller explicitly reports an aborted control operation.
                 # This is a known failure, even if no successful terminal
                 # receipt exists. Partial progress remains unknown.
                 result=ExecutionResult(False,0,error=ApiError(ErrorCode.CONTROLLER_FAILED,
@@ -692,6 +717,15 @@ class StationRuntime:
             state=self.get_robot_state();expected=trajectory.expected_start
             if (not paired and trajectory.arm not in state.arms) or state.embodiment!=trajectory.embodiment or state.joint_names!=expected.joint_names:
                 return failure(ErrorCode.INVALID_REQUEST,'robot_identity_changed')
+            plan = self._cached_plan(trajectory)
+            if not plan and fingerprint(trajectory) in self.expired_plans:
+                return self._reject_start('previous_session')
+            reason = checks.plan_error(self, plan) or checks.check_start(self.adapter, trajectory, state)
+            if reason:
+                return self._reject_start(reason)
+            coverage = checks.collision(self.adapter)
+            if (coverage['required'] or trajectory.collision_aware) and coverage['missing']:
+                return failure(ErrorCode.SAFETY_INTERLOCK, 'collision_check_unavailable')
             self.event('trajectory_start_measurement',joint_delta={a:state.joint_positions[a]-expected.joint_positions[a] for a in expected.arms},
                 joint_velocities=state.joint_velocities,gripper_positions=state.gripper_positions)
             if hasattr(self.adapter, 'plan_pair'):
@@ -703,36 +737,63 @@ class StationRuntime:
             if trajectory.gripper_positions is not None:
                 if 'set_gripper' in getattr(self.adapter, 'unsupported_operations', ()):
                     return failure(ErrorCode.UNSUPPORTED, 'gripper_trajectory_unavailable')
-                from .motion import execute_with_gripper
+                from robol2l_deploy.motion import execute_with_gripper
                 return execute_with_gripper(self,trajectory)
             return self._execute_arm(trajectory)
 
-    def _execute_arm(self, trajectory, *, targets=None, tolerance=None):
+    def invalidate_plans(self):
+        self.plan_epoch += 1
+        self.expired_plans.update(p['digest'] for p in self.plans.values())
+        self.plans.clear()
+
+    def _cached_plan(self, trajectory):
+        digest = fingerprint(trajectory)
+        return next((p for p in reversed(self.plans.values()) if p['digest'] == digest), None)
+
+    def _reject_start(self, reason):
+        self.event('trajectory_rejected', reason=reason, dispatch='not_sent')
+        return failure(ErrorCode.STALE_PLAN, reason)
+
+    def _execute_arm(self, trajectory, *, segment=False, targets=None, tolerance=None):
         # Registration is a native-curve cache, not permission to execute. A
         # constructed/edited/repeated trajectory is a valid public API input.
-        digest=fingerprint(trajectory)
-        plan=next((p for p in self.plans.values() if p['digest']==digest and p['binding']==self.adapter.binding()),None)
+        epoch = self.plan_epoch
+        plan = None if segment else self._cached_plan(trajectory)
+        reason = checks.plan_error(self, plan)
+        if reason:
+            return self._reject_start(reason)
         try:
             payload=plan['payload'] if plan else self.adapter.prepare_trajectory(trajectory)
         except ApiError as error:
             return ExecutionResult(False, 0, error=error)
         except ValueError as error:
             return failure(ErrorCode.INVALID_REQUEST, str(error))
-        self.event('trajectory_reference',trajectory=trajectory,native_cache_hit=plan is not None)
+        coverage = checks.collision(self.adapter, payload)
+        if (coverage['required'] or trajectory.collision_aware) and coverage['status'] != 'checked':
+            return failure(ErrorCode.SAFETY_INTERLOCK, 'collision_check_unavailable')
+        self.event('trajectory_reference',trajectory=trajectory,native_cache_hit=plan is not None,
+                   collision_coverage=coverage)
         if hasattr(self.adapter,'check_execution'):
             try:
                 error=self.adapter.check_execution(payload)
             except ApiError as error:
                 return ExecutionResult(False, 0, error=error)
             if error:return failure(ErrorCode.CONTROLLER_FAILED,error)
+        reason = checks.check_start(self.adapter, trajectory, self.get_robot_state(), segment=segment)
+        if reason or epoch != self.plan_epoch:
+            return self._reject_start(reason or 'control_epoch_changed')
+        reason = checks.plan_error(self, plan)
+        if reason:
+            return self._reject_start(reason)
         if hasattr(self.adapter, 'plan_pair'):
             def execute_pair():
                 return self.adapter.execute(payload, trajectory, permitted=self._segment_permitted,
                                             targets=targets, tolerance=tolerance,
                                             **({'abort_requested': self._execution_abort.is_set}
                                                if getattr(self.adapter, 'supports_execution_abort', False) else {}))
-            return self._dispatch('execute_trajectory', execute_pair)
-        return self._dispatch('execute_trajectory',lambda:self.adapter.execute(payload,trajectory))
+            return self._dispatch('execute_trajectory', execute_pair, coverage=coverage, epoch=epoch)
+        return self._dispatch('execute_trajectory',lambda:self.adapter.execute(payload,trajectory),
+                              coverage=coverage, epoch=epoch)
 
     def _segment_permitted(self):
         stopping = getattr(self._local, 'stop_requested', None)
@@ -806,8 +867,8 @@ class StationRuntime:
 
     def _public_tools(self):
         # Convenience entry points reuse CapApi composition and the same owner.
-        from .cap.api import PublicAPI
-        from .contracts import TaskContext
+        from robol2l_deploy.cap.api import PublicAPI
+        from robol2l_deploy.common.contracts import TaskContext
         if not hasattr(self,'_motion_api'):
             context=TaskContext('deployment',0,'runtime','Runtime motion API','manual',{})
             self._motion_api=PublicAPI(self,context,providers={})
@@ -835,7 +896,9 @@ class StationRuntime:
     def go_home(self,*,arm=None):
         with self.lease():
             pair = hasattr(self.adapter, 'plan_pair')
-            if pair and self.home is not None and self.home.get('device_binding') != self.adapter.home_binding:
+            if self.home is None:
+                return failure(ErrorCode.INVALID_REQUEST, 'initial_position_not_configured')
+            if pair and self.home.get('device_binding') != self.adapter.home_binding:
                 return failure(ErrorCode.INVALID_REQUEST, 'home_device_changed')
             state=self.get_robot_state()
             if self.home['embodiment']!=state.embodiment or self.home['joint_names']!=public(state.joint_names):
@@ -862,21 +925,22 @@ class StationRuntime:
 
     def step(self,action):
         if 'step' in getattr(self.adapter, 'unsupported_operations', ()):
-            from .contracts import StepResult
+            from robol2l_deploy.common.contracts import StepResult
             return StepResult(False, error=ApiError(ErrorCode.UNSUPPORTED, 'step_unavailable_on_station'))
-        from .motion import step
+        from robol2l_deploy.motion import step
         return step(self,action)
 
     def pause(self, paused=True):
         if not paused and self.emergency_stopped:
             raise ValueError('software_stop_latched')
+        self.plan_epoch += 1
         self.paused = bool(paused); self.event('operator_pause', paused=self.paused)
 
     def unlock(self):
         """Operator-pressed controller unlock: the library's own error recovery.
 
         Pressed in the console by the human standing at the station, in place of
-        the same recovery in Franka Desk; nothing in the dispatch path reaches it.
+        the same recovery at the controller; nothing in the dispatch path reaches it.
         It clears the controller's error state and moves nothing, so it works
         while this runtime still holds a latched fault. Dropping that latch stays
         with the console's human gates, which read the device back as idle first.
@@ -954,7 +1018,7 @@ class StationRuntime:
                 job.update(status='outcome_unknown', error=str(error))
                 if getattr(error,'details',None):job['error_details']=public(error.details)
             except Exception as error:
-                from .localization import chinese_error
+                from robol2l_deploy.localization import chinese_error
                 job.update(status='failed', error=str(error),message_zh=chinese_error(error))
                 if isinstance(error,ApiError):job['error_details']=public(error)
             finally:
@@ -967,19 +1031,21 @@ class StationRuntime:
                                             health=self.health_snapshot()))
 
     def localize_pixel(self, observation_id, camera_name, pixel):
-        stamp, obs, binding = self.observations[observation_id]
+        _, obs, binding = self.observations[observation_id]
+        if binding != self.adapter.binding(): raise ValueError('observation_device_changed')
         cam=obs.cameras[camera_name];x,y=map(int,pixel)
         if not (0<=y<cam.depth_m.shape[0] and 0<=x<cam.depth_m.shape[1]): raise ValueError('pixel_outside_image')
         z=cam.depth_m[y,x]
-        if z<=0: raise ValueError('invalid_depth')
+        if not np.isfinite(z) or z<=0: raise ValueError('invalid_depth')
         point=np.linalg.solve(cam.intrinsics, [x,y,1])*z
         return {'point':(cam.camera_pose.as_matrix()@np.r_[point,1])[:3].tolist(), 'frame':cam.camera_pose.frame}
 
     def measure_region(self, observation_id, camera_name, box):
-        stamp,obs,binding=self.observations[observation_id]
+        _, obs, binding = self.observations[observation_id]
+        if binding != self.adapter.binding(): raise ValueError('observation_device_changed')
         cam=obs.cameras[camera_name];x,y,w,h=map(int,box)
         if min(w,h)<=0 or min(x,y)<0 or x+w>cam.depth_m.shape[1] or y+h>cam.depth_m.shape[0]:raise ValueError('invalid_region')
-        yy,xx=np.mgrid[y:y+h,x:x+w];z=cam.depth_m[y:y+h,x:x+w];valid=z>0
+        yy,xx=np.mgrid[y:y+h,x:x+w];z=cam.depth_m[y:y+h,x:x+w];valid=np.isfinite(z) & (z>0)
         if not valid.any():raise ValueError('no_valid_depth')
         points=(np.linalg.inv(cam.intrinsics)@np.stack([xx[valid],yy[valid],np.ones(valid.sum())]))*z[valid]
         transform=cam.camera_pose.as_matrix();points=(transform[:3,:3]@points+transform[:3,3,None]).T

@@ -4,11 +4,11 @@ import json
 import threading
 import time
 from uuid import uuid4
-from .api import PublicAPI
-from .program import ProgramExecutor,compact
-from .model import messages
-from .storage import write_json
-from .continuation import RESUMABLE, load_history
+from robol2l_deploy.cap.api import PublicAPI
+from robol2l_deploy.cap.program import ProgramExecutor, compact
+from robol2l_deploy.cap.model import messages
+from robol2l_deploy.cap.storage import write_json
+from robol2l_deploy.cap.continuation import RESUMABLE, load_history
 
 
 def decision(value,extra=()):
@@ -88,7 +88,7 @@ class CapSession:
                 # Persist textual context only; images already have runtime artifact IDs.
                 write_json(self.directory/f'turn-{turn:02d}-context.json',{'system':request[0]['content'],'context':request[1]['content'][0]['text']})
                 try:
-                    from .request_evidence import cancellable_decision
+                    from robol2l_deploy.cap.request_evidence import cancellable_decision
                     with self.runtime.operation('model_decision'):
                         value=decision(cancellable_decision(self.model, request,
                             lambda: self.stop.is_set() or self.runtime.paused or self.runtime.closed))
@@ -122,12 +122,12 @@ class CapSession:
                 self.save()
         except Exception as error:
             # Provider error bodies/headers can contain secrets; do not store them.
-            from ..localization import chinese_error
+            from robol2l_deploy.localization import chinese_error
             reason=str(error) if str(error).startswith(('model_request_failed','api_key_missing','invalid_model_json')) else 'observation_verification_or_model_transport_failed'
-            from .codex_model import CODEX_ERRORS
+            from robol2l_deploy.cap.codex_model import CODEX_ERRORS
             if str(error) in CODEX_ERRORS:reason=str(error)
-            from ..errors import ApiError
-            from ..runtime import public
+            from robol2l_deploy.common.errors import ApiError
+            from robol2l_deploy.runtime import public
             if isinstance(error, ApiError): reason=error.message
             self.state.update(status='paused' if self.stop.is_set() or self.runtime.paused else 'error',
                               reason=reason,message_zh=chinese_error(reason),error_type=type(error).__name__,
@@ -189,14 +189,14 @@ class CapController:
                 state['recent_feedback'].append({'version':version['version'],
                     'source':(folder/'source.py').read_text(),
                     'feedback':json.loads((folder/'result.json').read_text())})
-            from .presentation import turns, summary
+            from robol2l_deploy.cap.presentation import turns, summary
             state['conversation']=turns(directory,state)
             state['presentation']=summary(state,state['conversation'],self.runtime)
             return state
     def turn_detail(self,session,turn):
         if len(session)!=32 or any(c not in '0123456789abcdef' for c in session):
             raise ValueError('invalid_cap_session')
-        from .presentation import read,turn_detail
+        from robol2l_deploy.cap.presentation import read, turn_detail
         directory=self.directory/session
         state=read(directory/'session.json')
         if not state:raise ValueError('cap_session_not_found')

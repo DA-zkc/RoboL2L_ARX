@@ -20,6 +20,13 @@ class StationSetupTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name)
+        from robol2l_deploy.platforms.arx.workcell import initialize
+        cell = self.folder / 'local cell'
+        initialize(cell, {'global':'FAKEG', 'left_wrist':'FAKEL', 'right_wrist':'FAKER'},
+                   {'left':'CANLEFT','right':'CANRIGHT'}, True)
+        station = patch.object(setup, 'STATION', cell/'calibration.json')
+        station.start()
+        self.addCleanup(station.stop)
         self.source = self.folder / 'original'
         self.source.write_bytes(b'checkpoint')
         self.spec = dict(weights_url=self.source.as_uri(),

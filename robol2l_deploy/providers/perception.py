@@ -8,10 +8,9 @@ import cv2
 import numpy as np
 import requests
 from cap_harness.providers.sam3.client import Sam3Provider
-from cap_harness.providers.graspnet.client import ContactGraspNetProvider
-from ..runtime import public
-from ..contracts import PointCloud, SegmentationSet
-from ..errors import ApiError, ErrorCode
+from robol2l_deploy.runtime import public
+from robol2l_deploy.common.contracts import PointCloud, SegmentationSet
+from robol2l_deploy.common.errors import ApiError, ErrorCode
 from cap_harness.geometry import matrix_to_pose
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / 'config/perception.json'
@@ -112,10 +111,4 @@ def configured_providers(environment):
     session = requests.Session();session.trust_env = False
     sam = Sam3Provider(config['sam3_url'], session=session, max_retries=0,
                       text_threshold=config.get('sam3_text_confidence_threshold', 0.5))
-    if arx:
-        return {'segmentation':SegmentationEvidence(sam,environment)}
-    grasp = ContactGraspNetProvider(config['graspnet_url'], session=session, max_retries=0,
-        grasp_to_tcp=np.array(config['grasp_to_tcp']), require_predicted_width=True,
-        maximum_width_m=config['maximum_width_m'], service_max_retries=0)
-    return {'segmentation':SegmentationEvidence(sam,environment),
-            'grasps':{'contact-graspnet':GraspEvidence(grasp,environment)}}
+    return {'segmentation': SegmentationEvidence(sam, environment)}

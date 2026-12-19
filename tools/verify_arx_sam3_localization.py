@@ -11,12 +11,12 @@ import requests
 
 from cap_harness.contracts import Segmentation
 from cap_harness.geometry import mask_to_point_cloud
-from robol2l_deploy.adapters.arx_dual import DualARXStation
-from robol2l_deploy.arx_calibration import detect, make_board
+from robol2l_deploy.platforms.arx.adapters.arx_dual import DualARXStation
+from robol2l_deploy.platforms.arx.arx_calibration import detect, make_board
 from robol2l_deploy.cap.physical_task import DualJointTask
 from robol2l_deploy.cap.program import ProgramExecutor
 from robol2l_deploy.cap.storage import write_json
-from robol2l_deploy.observations import load_observation
+from robol2l_deploy.common.observations import load_observation
 from robol2l_deploy.providers.perception import configuration
 from robol2l_deploy.runtime import StationRuntime
 
@@ -164,6 +164,6 @@ if __name__=='__main__':
     p.add_argument('output',type=Path)
     p.add_argument('--prompt',default='black and white checkerboard calibration board')
     p.add_argument('--check-board', action='store_true', help='also compare matching ChArUco corners inside all three selected masks')
-    p.add_argument('--station',type=Path,default=Path(__file__).resolve().parents[1]/'config/arx-x5-2023-dual.json')
+    p.add_argument('--station',type=Path,default=Path(__file__).resolve().parents[1]/'config/reference/arx-x5-2023-dual.json')
     args=p.parse_args()
     run(args.observation,args.output,args.prompt,args.station,args.check_board)

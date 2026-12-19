@@ -9,18 +9,18 @@ from unittest.mock import patch
 
 import numpy as np
 
-from robol2l_deploy.adapters import make_station_adapter
-from robol2l_deploy.adapters.arx_dual import EMBODIMENT
+from robol2l_deploy.platforms.arx.adapters.arx_dual import DualARXStation
+from robol2l_deploy.platforms.arx.adapters.arx_dual import EMBODIMENT
 from robol2l_deploy.cap.experiment import ExperimentController
 from robol2l_deploy.runtime import StationRuntime
 from test_arx_adapter import FakeArm, FakeKinematics
 
 
-CONFIG = Path(__file__).resolve().parents[1] / 'config/arx-x5-2023-dual.json'
+CONFIG = Path(__file__).resolve().parents[1] / 'config/reference/arx-x5-2023-dual.json'
 
 
 def fixture_station():
-    from robol2l_deploy.adapters.arx_dual import DualARXStation
+    from robol2l_deploy.platforms.arx.adapters.arx_dual import DualARXStation
     import json
     station = DualARXStation(dict(json.loads(CONFIG.read_text()), cameras={}, extrinsics=None, payload=None, commissioning=None, grasp_geometry=None), directory=CONFIG.parent)
     station.synthetic = True
@@ -49,8 +49,8 @@ class DualARXTests(unittest.TestCase):
         from robol2l_deploy.cap.api import PublicAPI
         from robol2l_deploy.cap.tasks import MockReachTask
         from dataclasses import replace
-        from robol2l_deploy.contracts import MotionStrategy
-        from robol2l_deploy.adapters.arx import TIME_QUANTUM_S
+        from robol2l_deploy.common.contracts import MotionStrategy
+        from robol2l_deploy.platforms.arx.adapters.arx import TIME_QUANTUM_S
         api = PublicAPI(self.runtime, MockReachTask.context)
         tools = api.tools()
         strategy = MotionStrategy(ik_solver='station', pose_planner='station',
@@ -82,8 +82,8 @@ class DualARXTests(unittest.TestCase):
         self.assertFalse(self.left.commands or self.right.commands)
 
     def test_recorded_return_speed_reaches_planner_without_changing_home_default(self):
-        from robol2l_deploy.contracts import ExecutionResult
-        from robol2l_deploy.adapters.arx import TIME_QUANTUM_S
+        from robol2l_deploy.common.contracts import ExecutionResult
+        from robol2l_deploy.platforms.arx.adapters.arx import TIME_QUANTUM_S
         captured = []
         def capture(trajectory):
             captured.append(trajectory)
@@ -131,12 +131,18 @@ class DualARXTests(unittest.TestCase):
             arm.close = lambda: closed.append(config['can_port'])
             return arm
 
-        pair = make_station_adapter(CONFIG, EMBODIMENT, allow_connection=True)
+        from robol2l_deploy.platforms.arx.workcell import initialize
+        folder = self.runtime.directory / 'test-cell'
+        initialize(folder, {'global':'TESTG', 'left_wrist':'TESTL', 'right_wrist':'TESTR'},
+                   {'left':'LEFTID', 'right':'RIGHTID'}, True)
+        with patch('robol2l_deploy.platforms.arx.workcell.require_links') as check:
+            pair = DualARXStation.from_file(folder/'calibration.json', allow_connection=True)
+            check.assert_called_once()
         self.addCleanup(lambda: pair.close(hardware_supported=True))
         for unit in pair.arms.values():
             unit.kin = FakeKinematics()
-        with (patch('robol2l_deploy.adapters.arx_dual.hardware_lock', lock),
-              patch('robol2l_deploy.adapters.arx.ARXDriver.realtime_ready', return_value=True),
+        with (patch('robol2l_deploy.platforms.arx.adapters.arx_dual.hardware_lock', lock),
+              patch('robol2l_deploy.platforms.arx.adapters.arx.ARXDriver.realtime_ready', return_value=True),
               patch.dict(sys.modules, bimanual=SimpleNamespace(SingleArm=sdk))):
             with self.assertRaisesRegex(Exception, 'right SDK init failed'):
                 pair.get_robot_state()
@@ -163,7 +169,7 @@ class DualARXTests(unittest.TestCase):
         self.assertEqual(self.station.reset_targets(dict(recorded, left=wrist(-.01)))['left'][-1], 0.)
 
     def test_state_preserves_sdk_fault_and_offline_joint_details(self):
-        from robol2l_deploy.errors import ApiError
+        from robol2l_deploy.common.errors import ApiError
         self.left.fault = 'fixture fault'
         self.left.offline_joints = ['joint4']
         with self.assertRaises(ApiError) as caught:
@@ -194,8 +200,9 @@ class DualARXTests(unittest.TestCase):
         self.assertIn('joint6=', plan.error.message)
         plan = self.runtime.plan_motion(wrist(.01), arm='left')
         self.right.q[-1] += .1
-        self.assertTrue(self.runtime.execute_trajectory(plan.trajectory).ok)
-        self.assertTrue(self.left.commands)
+        result = self.runtime.execute_trajectory(plan.trajectory)
+        self.assertEqual(result.error.code.value, 'stale_plan')
+        self.assertFalse(self.left.commands)
         self.assertFalse(self.right.commands)
 
     def test_partial_dispatch_latches_and_survives_restart(self):

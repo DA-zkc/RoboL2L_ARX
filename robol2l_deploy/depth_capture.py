@@ -83,7 +83,7 @@ class DepthCapture:
     def record(self, pair, aligned, frame, align):
         """Called only after wanted(); exceptions cannot interrupt acquisition."""
         try:
-            from .cameras import rectify
+            from robol2l_deploy.cameras import rectify
             import pyorbbecsdk as ob
             native_depth, native_color = pair.get_depth_frame(), pair.get_color_frame()
             target_depth = aligned.get_depth_frame()

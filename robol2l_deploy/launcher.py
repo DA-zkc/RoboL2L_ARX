@@ -11,26 +11,26 @@ import time
 from uuid import uuid4
 from urllib.parse import urlparse
 import requests
-from franka_player.server import Server, handler
-from franka_player.core import Console
-from .cap.storage import write_json
+from experiment_player.server import Server, handler
+from experiment_player.core import Console
+from robol2l_deploy.cap.storage import write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = Path(__file__).with_name('web')
-MODES = ('mock', 'panda_py', 'franky', 'arx_x5_2023_dual')
+MODES = ('mock', 'arx_x5_2023_dual')
 
 
 class HarnessLauncher:
     def __init__(self, directory, station, runtime_port=8773, launcher_port=8772):
         self.directory = Path(directory).resolve();self.directory.mkdir(parents=True, exist_ok=True)
         self.station = Path(station).resolve()
-        self.modes = ('mock', 'arx_x5_2023_dual') if os.environ.get('ROBOL2L_ARX_ONLY') == '1' else MODES
+        self.modes = MODES
         self.runtime_port, self.launcher_port = runtime_port, launcher_port
         self.client = requests.Session();self.client.trust_env = False
         self.lock = threading.RLock();self.process = None
         path = self.directory/'launcher.json'
         self.record = json.loads(path.read_text()) if path.exists() else {}
-        from .recovery import RecoveryCoordinator
+        from robol2l_deploy.recovery import RecoveryCoordinator
         self.recovery = RecoveryCoordinator(self)
 
     def save(self, action):
@@ -70,6 +70,10 @@ class HarnessLauncher:
                 state=current['runtime'] or {}
                 if state.get('busy') or state.get('cap_running'):raise ValueError('station_busy')
                 if self.record.get('backend')==backend and state and not state.get('closed'):
+                    if backend == 'arx_x5_2023_dual':
+                        from robol2l_deploy.platforms.arx.workcell import read, digest
+                        if self.record.get('station_digest') != digest(read(self.station)):
+                            raise ValueError('station_changed_supported_maintenance_required')
                     return current
                 self.stop(hardware_supported=hardware_supported)
             return self.start(backend)
@@ -98,7 +102,7 @@ class HarnessLauncher:
             if reload and current['running']:
                 return self.restart(hardware_supported=True)
             self.stop(hardware_supported=True)
-            from .arx_owner import stop_unattached_owner
+            from robol2l_deploy.platforms.arx.arx_owner import stop_unattached_owner
             stop_unattached_owner()
             self.record['hardware_disconnected']=True
             self.save('supported_hardware_maintenance_completed')
@@ -166,27 +170,35 @@ class HarnessLauncher:
             folder.mkdir(parents=True,exist_ok=history_directory is not None)
             env = dict(os.environ, ROBOL2L_LAUNCHER_URL=f'http://127.0.0.1:{self.launcher_port}',
                 ROBOL2L_MANAGED_SESSION=key)
-            command = [sys.executable, '-m', 'franka_player.server', '--port', str(self.runtime_port),
+            command = [sys.executable, '-m', 'experiment_player.server', '--port', str(self.runtime_port),
                 '--data-dir', str(folder)]
             if backend == 'mock':command += ['--hardware-mock']
             elif backend == 'arx_x5_2023_dual':
                 sdk = env.get('ARX5_SDK_DIR') or str(ROOT.parent / 'ARX5_beta')
                 env['PYTHONPATH'] = os.pathsep.join(filter(None, (sdk, env.get('PYTHONPATH'))))
-                command += ['--hardware-station', str(ROOT / 'config/arx-x5-2023-dual.json'),
+                command += ['--hardware-station', str(self.station),
                             '--robot-backend', backend, '--hardware-connect']
-            else:command += ['--hardware-station', str(self.station), '--robot-backend', backend]
+            station_digest = None
+            if backend == 'arx_x5_2023_dual':
+                from robol2l_deploy.platforms.arx.workcell import read, verify, digest, require_links
+                cfg = read(self.station)
+                verify(cfg, self.station.parent)
+                require_links(cfg)
+                station_digest = digest(cfg)
+                env['ROBOL2L_EXPECTED_STATION'] = station_digest
+                print('ARX station', self.station, cfg['phase'], station_digest, flush=True)
             with (folder/'server.log').open('ab') as log:
                 self.process = subprocess.Popen(command, cwd=ROOT, env=env,
                     stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-            self.record = dict(active=True, backend=backend, session_id=key, pid=self.process.pid,
+            self.record = dict(active=True, backend=backend, station_digest=station_digest, session_id=key, pid=self.process.pid,
                 url=f'http://127.0.0.1:{self.runtime_port}', directory=str(folder))
             self.save('start_read_only_session')
             deadline = time.monotonic()+15
             while time.monotonic() < deadline:
                 if self.probe():
                     if backend != 'mock':
-                        from .providers.services import ensure_local_services
-                        ensure_local_services(include_grasps=backend != 'arx_x5_2023_dual')
+                        from robol2l_deploy.providers.services import ensure_local_services
+                        ensure_local_services()
                         # Selecting a physical backend explicitly connects it.
                         # Use the existing read-only API and retain its feedback.
                         if backend == 'arx_x5_2023_dual':
@@ -254,7 +266,7 @@ def launcher_handler(base, manager):
                 entry={'/station':('station-entry.html','text/html'),'/station.css':('station.css','text/css'),'/station-entry.mjs':('station-entry.mjs','text/javascript')}.get(route)
                 if entry:
                     name, kind=entry
-                    return self.send(200,(ROOT/'studio_preview'/'static'/name).read_bytes(),kind)
+                    return self.send(200,(ROOT/'studio'/'static'/name).read_bytes(),kind)
             assets = {'/station':('launcher.html','text/html'), '/':('launcher.html','text/html'), '/launcher.js':('launcher.js','text/javascript'),
                 '/hardware.css':('style.css','text/css')}
             if route not in assets:return self.send(404, {'error':'not_found'})
@@ -290,8 +302,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=8772)
     parser.add_argument('--runtime-port', type=int, default=8773)
-    parser.add_argument('--station', default=str(ROOT/'config/station.json'))
-    parser.add_argument('--data-dir', default=str(ROOT/'.franka-player/panel'))
+    parser.add_argument('--station', default=os.environ.get('ROBOL2L_ARX_STATION') or str(ROOT/'.robol2l/workcell/active.json'))
+    parser.add_argument('--data-dir', default=str(ROOT/'.robol2l/panel'))
     args = parser.parse_args()
     console = Console(Path(args.data_dir)/'launcher-console',model_settings_path=Path(args.data_dir)/'model-settings.json')
     manager = HarnessLauncher(args.data_dir, args.station, args.runtime_port, args.port)
