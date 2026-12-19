@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="510" viewBox="0 0 720 510" role="img" aria-labelledby="title desc">
+<title id="title">ARX X5 deployment architecture</title>
+<desc id="desc">Studio passes the task, Meta guidance and observations to the experiment controller. Runtime validates and authorizes platform operations. Hardware and perception return measurements and tool receipts to Studio.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" markerWidth="7" markerHeight="7" refX="9" refY="5" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#52718d"/></marker></defs>
+<rect width="720" height="510" rx="20" fill="#f1f6fb"/>
+<g fill="none" stroke="#52718d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow)">
+<path d="M 330 76 H 386"/>
+<path d="M 534 116 V 138 H 360 V 158"/>
+<path d="M 360 240 V 264 H 214 V 285"/><path d="M 360 264 H 506 V 285"/>
+<path d="M 214 381 V 410 H 360 V 424"/><path d="M 506 381 V 410 H 360 V 424"/>
+<path d="M 140 452 H 22 V 76 H 44" stroke-dasharray="5 6"/>
+</g>
+<g id="studio" class="card"><rect x="44" y="36" width="286" height="80" rx="12" fill="#ffffff" stroke="#92abc0" stroke-width="1.5"/>
+<g text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif">
+<text x="187" y="68" font-size="23" font-weight="700" fill="#152d46">Studio</text>
+<text x="187" y="93" font-size="19" fill="#2c4b66">Task, Meta and review</text>
+</g></g>
+<g id="controller" class="card"><rect x="386" y="36" width="290" height="80" rx="12" fill="#ffffff" stroke="#92abc0" stroke-width="1.5"/>
+<g text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif">
+<text x="531" y="68" font-size="23" font-weight="700" fill="#152d46">Experiment controller</text>
+<text x="531" y="93" font-size="19" fill="#2c4b66">Public tool API</text>
+</g></g>
+<g id="runtime" class="card"><rect x="140" y="158" width="440" height="82" rx="12" fill="#1e537c" stroke="#1e537c" stroke-width="1.5"/>
+<g text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif">
+<text x="360" y="190" font-size="23" font-weight="700" fill="#ffffff">Runtime</text>
+<text x="360" y="215" font-size="19" fill="#e0f0ff">Validation and authorization</text>
+</g></g>
+<g id="arm" class="card"><rect x="81" y="285" width="266" height="96" rx="12" fill="#ffffff" stroke="#92abc0" stroke-width="1.5"/>
+<g text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif">
+<text x="214" y="317" font-size="23" font-weight="700" fill="#152d46">Resident ARX owner</text>
+<text x="214" y="342" font-size="19" fill="#2c4b66">Left and right X5 arms</text>
+</g></g>
+<g id="vision" class="card"><rect x="373" y="285" width="266" height="96" rx="12" fill="#ffffff" stroke="#92abc0" stroke-width="1.5"/>
+<g text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif">
+<text x="506" y="317" font-size="23" font-weight="700" fill="#152d46">Perception</text>
+<text x="506" y="342" font-size="19" fill="#2c4b66">RGB-D and SAM3 services</text>
+</g></g>
+<g id="evidence" class="card"><rect x="140" y="424" width="440" height="68" rx="12" fill="#e2f0fb" stroke="#92abc0" stroke-width="1.5"/>
+<g text-anchor="middle" font-family="Arial, Liberation Sans, sans-serif">
+<text x="360" y="456" font-size="23" font-weight="700" fill="#152d46">Execution feedback</text>
+<text x="360" y="481" font-size="19" fill="#2c4b66">Measured states and tool receipts</text>
+</g></g>
+</svg>

@@ -14,26 +14,16 @@ RoboL2L Studio provides a code-as-policy experiment environment for two ARX X5 (
 - **Operator control.** Confirm the initial return, authorize each further counted attempt, take manual control of either arm, and manage software stop and recovery using the resident owner.
 - **Reproducible evidence.** Inspect a stored observation, code and individual call receipts, compare run outcomes, and export the original evidence ZIP. Archived replay is a separate, explicitly authorized operation.
 
-```mermaid
-flowchart LR
-    A[Studio: task, Meta, review] --> B[Experiment controller and public tools]
-    B --> C[Runtime: validation and authorization]
-    C --> D[Resident ARX owner]
-    D --> E[Left and right X5 arms]
-    C --> F[RGB-D and SAM3 services]
-    E --> G[Measured states and receipts]
-    F --> G
-    G --> A
-```
+![ARX architecture: Studio and the experiment controller send validated requests to the resident owner and perception services. Measurements and tool receipts return to Studio.](docs/images/architecture.svg)
 
 `cap_harness/` contains the adapted ASPIRE public API. The experiment controller, evidence components and common utilities provide the shared protocol. The ARX platform package owns the two-arm integration, CAN, calibration and tool geometry. The resident owner handles device access and dispatch. Physical runs require a commissioned dual-arm workcell.
 
 ## Get the source
 
-For the combined ZIP, verify the accompanying SHA-256, extract it, and enter `Deployment_ARX`. If you have access to the platform branch, you can also clone it:
+For the combined ZIP, verify the accompanying SHA-256, extract it, and enter `Deployment_ARX`. Or clone this repository:
 
 ```bash
-git clone --branch Deployment_ARX --single-branch https://github.com/Wzz-D/RoboL2L.git "$HOME/RoboL2L_ARX"
+git clone https://github.com/DA-zkc/RoboL2L_ARX.git "$HOME/RoboL2L_ARX"
 cd "$HOME/RoboL2L_ARX"
 git rev-parse HEAD
 ```
