@@ -12,7 +12,7 @@ The combined archive places the manifests next to the branch directories. For a 
 
 ## 2. Run offline tests without the control stack
 
-Install git, python3.12-venv, libgl1, libglib2.0-0, libseccomp2 and Node.js 22 first. Package installation needs network access or a local wheelhouse. Tests use fixtures and do not require a login, weights or a robot. For browser checks, install Playwright’s Chromium system dependencies before disconnecting, as shown in the branch README.
+Install git, python3.12-venv, libgl1, libglib2.0-0, libseccomp2 and Node.js 22 first. Package installation needs network access or a local wheelhouse. Tests use fixtures and do not require a login, weights or a robot. For browser checks, install Playwright’s Chromium system dependencies before disconnecting, as shown in [software acceptance](maintenance.md#run-software-acceptance).
 
 During networked dependency preparation, the next commands obtain the locked reference assets, verify hashes and generate the inertial models locally. Alternatively supply the pinned SDK using `--sdk-root` and an existing official model directory using `--model-root`.
 
@@ -24,7 +24,7 @@ PYTHONPATH=. .venv-dev/bin/python -B tools/prepare_arx_models.py --offline
 .venv-dev/bin/python -B scripts/preflight.py --software
 ```
 
-Inspect every FAIL and SKIP. A missing worker dependency must be fixed on Linux. Keep process isolation enabled. A test failure before a device is connected should be resolved before moving on. See the branch README for the extended browser checks. The CI workflow tests the checkout and a Git archive independently. The fixture requirements pin direct dependencies only. Save the actual pip freeze, Ubuntu packages, native SDK commits and build output for each host.
+Inspect every FAIL and SKIP. A missing worker dependency must be fixed on Linux. Keep process isolation enabled. A test failure before a device is connected should be resolved before moving on. See [software acceptance](maintenance.md#run-software-acceptance) for the extended browser checks. The CI workflow tests the checkout and a Git archive independently. The fixture requirements pin direct dependencies only. Save the actual pip freeze, Ubuntu packages, native SDK commits and build output for each host.
 
 ## 3. Prepare the control stack
 

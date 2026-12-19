@@ -11,4 +11,4 @@ Use **Hardware** to inspect each arm's reported mode and faults, the last fresh 
 
 Recovering the current hold uses fresh measured arm and gripper targets. An acknowledgement records what the controller accepted. Check that the arms are physically holding before removing support. Confirm any later return or new run separately.
 
-The operator guide explains the [stop and recovery controls](../TUTORIAL.md#4-stop-and-recover). Device role and service setup are in the [installation guide](install-and-reproduce.md).
+The operator guide explains the [stop and recovery controls](operator-reference.md#4-stop-and-recover). Device role and service setup are in the [installation guide](install-and-reproduce.md).
