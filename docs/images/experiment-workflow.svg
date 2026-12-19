@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="816" height="1140" viewBox="0 0 816 1140" role="img" aria-labelledby="title desc">
+<title id="title">RoboL2L Studio experiment workflow</title>
+<desc id="desc">Eleven steps from scene preparation to archiving. Validation failures return to code writing. Repairable outcomes without motion reuse the observation and version. A new counted attempt returns to operator authorization.</desc>
+<defs>
+ <marker id="forward" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#739288"/></marker>
+ <marker id="retry" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#4b7a6b"/></marker>
+ <marker id="repeat" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#9c7140"/></marker>
+</defs>
+<rect width="816" height="1140" rx="26" fill="#f2f4ef"/>
+<g font-family="Manrope, system-ui, Segoe UI, sans-serif">
+<rect x="34" y="31" width="14" height="4" rx="2" fill="#51886e"/>
+<text x="57" y="38" font-size="15" fill="#386756" font-weight="700" letter-spacing=".65">RoboL2L Studio</text>
+<text x="32" y="76" font-size="37" fill="#192d28" font-weight="750" >Experiment workflow</text>
+<g><rect x="34" y="94" width="107" height="29" rx="7" fill="#fff" stroke="#dbe4dd"/><circle cx="50" cy="108" r="4.5" fill="#528056"/><text x="69" y="113" font-size="14" fill="#345149" font-weight="600" >Operator</text></g>
+<g><rect x="151" y="94" width="108" height="29" rx="7" fill="#fff" stroke="#dbe4dd"/><circle cx="167" cy="108" r="4.5" fill="#2d6657"/><text x="186" y="113" font-size="14" fill="#345149" font-weight="600" >System</text></g>
+<g><rect x="269" y="94" width="104" height="29" rx="7" fill="#fff" stroke="#dbe4dd"/><circle cx="285" cy="108" r="4.5" fill="#2f665b"/><text x="304" y="113" font-size="14" fill="#345149" font-weight="600" >Agent</text></g>
+<g><rect x="383" y="94" width="118" height="29" rx="7" fill="#fff" stroke="#dbe4dd"/><path d="M395 108H412" stroke="#897057" stroke-width="2" stroke-dasharray="4 3"/><text x="418" y="113" font-size="14" fill="#345149" font-weight="600" >Loop</text></g>
+<g fill="none" stroke="#739288" stroke-width="1.75" marker-end="url(#forward)">
+<path d="M408 211V224"/>
+<path d="M408 294V307"/>
+<path d="M408 377V390"/>
+<path d="M408 460V473"/>
+<path d="M408 543V556"/>
+<path d="M408 626V639"/>
+<path d="M408 709V722"/>
+<path d="M408 792V805"/>
+<path d="M408 875V888"/>
+<path d="M408 958V971"/>
+</g>
+<g fill="none" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5 5">
+<!-- Rejected code: from validation back to writing. Separate height from the return path. -->
+<path d="M192 675H158 Q150 675 150 667 V606 Q150 598 158 598 H189" stroke="#4b7a6b" marker-end="url(#retry)"/>
+<!-- No motion during the attempt: assessment back to writing. -->
+<path d="M624 841H646 Q654 841 654 833 V601 Q654 593 646 593 H627" stroke="#4b7a6b" marker-end="url(#retry)"/>
+<!-- Counted attempt: operator must authorize the next return. -->
+<path d="M192 924H30Q22 924 22 916V268Q22 260 30 260H189" stroke="#9c7140" marker-end="url(#repeat)"/>
+</g>
+<g class="fit note"><rect x="35" y="611" width="105" height="63" rx="9" fill="#edf5ef" stroke="#d4e5d9"/>
+<text x="47" y="633" font-size="13" fill="#346053" font-weight="750" >If rejected</text>
+<text x="47" y="655" font-size="13" fill="#354d43" font-weight="500" >Revise code</text></g>
+<g class="fit note"><rect x="665" y="660" width="138" height="97" rx="9" fill="#edf5ef" stroke="#d4e5d9"/>
+<text x="677" y="682" font-size="13" fill="#346053" font-weight="750" >No motion</text>
+<text x="677" y="704" font-size="13" fill="#354d43" font-weight="500" >If repair is allowed,</text>
+<text x="677" y="722" font-size="13" fill="#354d43" font-weight="500" >reuse the view</text>
+<text x="677" y="740" font-size="13" fill="#354d43" font-weight="500" >and version.</text></g>
+<g class="fit note"><rect x="35" y="855" width="142" height="96" rx="9" fill="#f8f1e5" stroke="#e7d6b8"/>
+<text x="47" y="877" font-size="13" fill="#755326" font-weight="750" >Next attempt</text>
+<text x="47" y="899" font-size="13" fill="#354d43" font-weight="500" >Restore the scene;</text>
+<text x="47" y="917" font-size="13" fill="#354d43" font-weight="500" >authorize a return</text>
+<text x="47" y="935" font-size="13" fill="#354d43" font-weight="500" >before continuing.</text></g>
+<g class="fit card" data-stage="1">
+<rect x="192" y="144" width="432" height="66" rx="12" fill="#e6efe3" stroke="#b9d0b7" stroke-width="1.2"/>
+<rect x="207" y="157" width="31" height="28" rx="7" fill="#527756"/>
+<text x="222.5" y="176" font-size="14" fill="#ffffff" font-weight="760" text-anchor="middle">01</text>
+<text x="251" y="173" font-size="19" fill="#1c332e" font-weight="730" >Prepare the scene and task</text>
+<text x="251" y="195" font-size="14" fill="#425f54" font-weight="500" >Set the goal, success criterion and optional Meta.</text>
+<text x="609" y="170" font-size="12" fill="#264b2e" font-weight="650" text-anchor="end">Operator</text>
+</g>
+<g class="fit card" data-stage="2">
+<rect x="192" y="227" width="432" height="66" rx="12" fill="#e6efe3" stroke="#b9d0b7" stroke-width="1.2"/>
+<rect x="207" y="240" width="31" height="28" rx="7" fill="#527756"/>
+<text x="222.5" y="259" font-size="14" fill="#ffffff" font-weight="760" text-anchor="middle">02</text>
+<text x="251" y="256" font-size="19" fill="#1c332e" font-weight="730" >Start or authorize return</text>
+<text x="251" y="278" font-size="14" fill="#425f54" font-weight="500" >Confirm the workcell is ready for the next attempt.</text>
+<text x="609" y="253" font-size="12" fill="#264b2e" font-weight="650" text-anchor="end">Operator</text>
+</g>
+<g class="fit card" data-stage="3">
+<rect x="192" y="310" width="432" height="66" rx="12" fill="#ffffff" stroke="#dce5df" stroke-width="1.2"/>
+<rect x="207" y="323" width="31" height="28" rx="7" fill="#dfeee7"/>
+<text x="222.5" y="342" font-size="14" fill="#27594b" font-weight="760" text-anchor="middle">03</text>
+<text x="251" y="339" font-size="19" fill="#1c332e" font-weight="730" >Return to the saved pose</text>
+<text x="251" y="361" font-size="14" fill="#425f54" font-weight="500" >Return to the saved arm and gripper targets.</text>
+<text x="609" y="336" font-size="12" fill="#27594b" font-weight="650" text-anchor="end">System</text>
+</g>
+<g class="fit card" data-stage="4">
+<rect x="192" y="393" width="432" height="66" rx="12" fill="#ffffff" stroke="#dce5df" stroke-width="1.2"/>
+<rect x="207" y="406" width="31" height="28" rx="7" fill="#dfeee7"/>
+<text x="222.5" y="425" font-size="14" fill="#27594b" font-weight="760" text-anchor="middle">04</text>
+<text x="251" y="422" font-size="19" fill="#1c332e" font-weight="730" >Record the starting state</text>
+<text x="251" y="444" font-size="14" fill="#425f54" font-weight="500" >First attempt only, after the return.</text>
+<text x="609" y="419" font-size="12" fill="#27594b" font-weight="650" text-anchor="end">System</text>
+</g>
+<g class="fit card" data-stage="5">
+<rect x="192" y="476" width="432" height="66" rx="12" fill="#ffffff" stroke="#dce5df" stroke-width="1.2"/>
+<rect x="207" y="489" width="31" height="28" rx="7" fill="#dfeee7"/>
+<text x="222.5" y="508" font-size="14" fill="#27594b" font-weight="760" text-anchor="middle">05</text>
+<text x="251" y="505" font-size="19" fill="#1c332e" font-weight="730" >Read a fresh observation</text>
+<text x="251" y="527" font-size="14" fill="#425f54" font-weight="500" >Observe the current scene before writing code.</text>
+<text x="609" y="502" font-size="12" fill="#27594b" font-weight="650" text-anchor="end">System</text>
+</g>
+<g class="fit card" data-stage="6">
+<rect x="192" y="559" width="432" height="66" rx="12" fill="#f6faf8" stroke="#c4dacd" stroke-width="1.2"/>
+<rect x="207" y="572" width="31" height="28" rx="7" fill="#d3e8df"/>
+<text x="222.5" y="591" font-size="14" fill="#235144" font-weight="760" text-anchor="middle">06</text>
+<text x="251" y="588" font-size="19" fill="#1c332e" font-weight="730" >Write the program</text>
+<text x="251" y="610" font-size="14" fill="#425f54" font-weight="500" >PRE-A analysis → code → PRE-B prediction</text>
+<text x="609" y="585" font-size="12" fill="#235144" font-weight="650" text-anchor="end">Agent</text>
+</g>
+<g class="fit card" data-stage="7">
+<rect x="192" y="642" width="432" height="66" rx="12" fill="#ffffff" stroke="#dce5df" stroke-width="1.2"/>
+<rect x="207" y="655" width="31" height="28" rx="7" fill="#dfeee7"/>
+<text x="222.5" y="674" font-size="14" fill="#27594b" font-weight="760" text-anchor="middle">07</text>
+<text x="251" y="671" font-size="19" fill="#1c332e" font-weight="730" >Validate the program</text>
+<text x="251" y="693" font-size="14" fill="#425f54" font-weight="500" >Check the candidate before dispatch.</text>
+<text x="609" y="668" font-size="12" fill="#27594b" font-weight="650" text-anchor="end">System</text>
+</g>
+<g class="fit card" data-stage="8">
+<rect x="192" y="725" width="432" height="66" rx="12" fill="#ffffff" stroke="#dce5df" stroke-width="1.2"/>
+<rect x="207" y="738" width="31" height="28" rx="7" fill="#dfeee7"/>
+<text x="222.5" y="757" font-size="14" fill="#27594b" font-weight="760" text-anchor="middle">08</text>
+<text x="251" y="754" font-size="19" fill="#1c332e" font-weight="730" >Authorize and execute</text>
+<text x="251" y="776" font-size="14" fill="#425f54" font-weight="500" >Runtime checks authorization, then runs the code.</text>
+<text x="609" y="751" font-size="12" fill="#27594b" font-weight="650" text-anchor="end">System</text>
+</g>
+<g class="fit card" data-stage="9">
+<rect x="192" y="808" width="432" height="66" rx="12" fill="#f6faf8" stroke="#c4dacd" stroke-width="1.2"/>
+<rect x="207" y="821" width="31" height="28" rx="7" fill="#d3e8df"/>
+<text x="222.5" y="840" font-size="14" fill="#235144" font-weight="760" text-anchor="middle">09</text>
+<text x="251" y="837" font-size="19" fill="#1c332e" font-weight="730" >Save feedback and review</text>
+<text x="251" y="859" font-size="14" fill="#425f54" font-weight="500" >Keep receipts, trajectories and images; record POST.</text>
+<text x="609" y="834" font-size="12" fill="#235144" font-weight="650" text-anchor="end">Agent</text>
+</g>
+<g class="fit card" data-stage="10">
+<rect x="192" y="891" width="432" height="66" rx="12" fill="#e6efe3" stroke="#b9d0b7" stroke-width="1.2"/>
+<rect x="207" y="904" width="31" height="28" rx="7" fill="#527756"/>
+<text x="222.5" y="923" font-size="14" fill="#ffffff" font-weight="760" text-anchor="middle">10</text>
+<text x="251" y="920" font-size="19" fill="#1c332e" font-weight="730" >Decide whether to continue</text>
+<text x="251" y="942" font-size="14" fill="#425f54" font-weight="500" >Motion counts; the next return needs approval.</text>
+<text x="609" y="917" font-size="12" fill="#264b2e" font-weight="650" text-anchor="end">Operator</text>
+</g>
+<g class="fit card" data-stage="11">
+<rect x="192" y="974" width="432" height="66" rx="12" fill="#ffffff" stroke="#dce5df" stroke-width="1.2"/>
+<rect x="207" y="987" width="31" height="28" rx="7" fill="#dfeee7"/>
+<text x="222.5" y="1006" font-size="14" fill="#27594b" font-weight="760" text-anchor="middle">11</text>
+<text x="251" y="1003" font-size="19" fill="#1c332e" font-weight="730" >Archive the results</text>
+<text x="251" y="1025" font-size="14" fill="#425f54" font-weight="500" >On completion, operator stop or exhausted budget.</text>
+<text x="609" y="1000" font-size="12" fill="#27594b" font-weight="650" text-anchor="end">System</text>
+</g><path d="M34 1061H782" fill="none" stroke="#d4e0d8"/>
+<text x="34" y="1091" font-size="14" fill="#345149" font-weight="550" >The operator controls resets and decides when another attempt is appropriate.</text><text x="34" y="1114" font-size="14" fill="#526b5f" font-weight="450" >The run record preserves what the program did and what the system observed.</text>
+</g></svg>

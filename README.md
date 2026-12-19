@@ -14,7 +14,13 @@ RoboL2L Studio provides a code-as-policy experiment environment for two ARX X5 (
 - **Operator control.** Confirm the initial return, authorize each further counted attempt, take manual control of either arm, and manage software stop and recovery using the resident owner.
 - **Reproducible evidence.** Inspect a stored observation, code and individual call receipts, compare run outcomes, and export the original evidence ZIP. Archived replay is a separate, explicitly authorized operation.
 
-![ARX architecture: Studio and the experiment controller send validated requests to the resident owner and perception services. Measurements and tool receipts return to Studio.](docs/images/architecture.svg)
+### How an experiment runs
+
+Use this diagram to follow a Studio run from task setup to archived evidence. Solid arrows show the normal sequence; dashed arrows show when the workflow returns to an earlier step. The labels distinguish operator decisions from work done by Studio's Runtime and the coding agent.
+
+![Experiment workflow from task setup to archived evidence. Dashed arrows show code validation retries, same-version repair without motion, and operator-authorized return for the next counted attempt.](docs/images/experiment-workflow.svg)
+
+A rejected program returns to code revision before dispatch. If no motion occurred and the run is eligible for repair, the agent can revise the same version using the original observation. A new counted attempt requires the operator to prepare the scene and authorize return; Studio then reads a fresh observation before the agent writes the next version. See the [operator tutorial](TUTORIAL.md#2-start-observe-and-review) for the controls and version-counting rules.
 
 `cap_harness/` contains the adapted ASPIRE public API. The experiment controller, evidence components and common utilities provide the shared protocol. The ARX platform package owns the two-arm integration, CAN, calibration and tool geometry. The resident owner handles device access and dispatch. Physical runs require a commissioned dual-arm workcell.
 
