@@ -21,7 +21,9 @@ from experiment_player.server import Server, handler
 from robol2l_deploy.adapters.mock import MockAdapter
 from robol2l_deploy.runtime import StationRuntime
 from robol2l_deploy.web import hardware_handler
+from studio.live import ARX, ReadPort
 from studio.native_ui import native_surface
+from studio.server import handler_class
 
 
 def require(ok, info):
@@ -84,7 +86,7 @@ def fixture(root):
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{server.server_port}", runtime
+        yield f"http://127.0.0.1:{server.server_port}", runtime, server
     finally:
         server.shutdown()
         server.server_close()
@@ -93,8 +95,20 @@ def fixture(root):
         console.shutdown()
 
 
+class FixtureReadPort(ReadPort):
+    """Present ARX identity only to the smoke's GET-only evidence reader."""
+    def obj(self, name, query=None):
+        value = super().obj(name, query)
+        if name == "session":
+            return dict(value, backend=ARX, session_id="software-smoke-station")
+        if name == "state":
+            return dict(value, session_id="software-smoke-station",
+                        capabilities=dict(value["capabilities"], robot_backend=ARX, synthetic=False))
+        return value
+
+
 def experiment_check(root, client):
-    with fixture(root) as (url, runtime):
+    with fixture(root) as (url, runtime, server):
         def get(path):
             response = client.get(url+path, timeout=5)
             response.raise_for_status()
@@ -125,11 +139,16 @@ def experiment_check(root, client):
             time.sleep(.05)
         else:
             raise RuntimeError("mock task did not settle")
-        require(result.get("status") not in {"error","idle"}, f"mock run failed: {result.get('status')}")
+        require(result.get("status") not in {"error","idle"}, f"mock run failed: {result.get('status')} {result.get('error') or result.get('message')}")
         sid = result["session_id"]
         require(sid and not runtime.allow_motion, "missing experiment ID or motion enabled in fixture")
         preview = post("preview", {})
         require(preview["context"]["skills"]["name"] == installed["name"], "wrong Meta in prompt")
+        require(get("/api/live/state").json()["online"] is False, "ordinary mock must fail physical identity")
+        # Keep the production gate intact. Share exactly this fixture's loopback Runtime
+        # and substitute only its hardware identity for the read-only evidence handler.
+        port = server.server_port
+        server._studio_reader = handler_class(port, FixtureReadPort(port))
         download = get("/api/live/evidence/"+sid+"/export")
         require(download.headers.get("Content-Type","").startswith("application/zip"), "wrong evidence MIME")
         with ZipFile(BytesIO(download.content)) as bundle:
