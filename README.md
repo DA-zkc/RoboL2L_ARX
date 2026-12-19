@@ -4,9 +4,9 @@
 
 RoboL2L Studio provides a code-as-policy experiment environment for two ARX X5 (2023) robot arms. A coding agent receives the task, a captured observation and optional Meta guidance, generates a complete robot program, and reviews measured execution feedback. Researchers can inspect every program revision and tool receipt, intervene between attempts, and export the evidence for subsequent analysis.
 
-![Two ARX X5 arms handing over a basket in a real-robot experiment](docs/images/real-experiment.jpg)
+![ARX Studio Experiment desk in read-only mode](docs/images/experiment-desk.png)
 
-*Real-robot experiment: two ARX X5 arms hand over a basket.*
+*Read-only Studio preview. The workcell image and status use software fixtures; no robot is connected.*
 
 ## Overview
 

@@ -22,12 +22,6 @@ Learn the complete RoboL2L experiment workflow, then use the reference sections 
 3. Choose **Review and start**, inspect the draft and choose **Return and start**. Wait until **Reset the fixture scene** appears. Everything here is simulated, including return and execution.
 4. Choose **Reset and continue**, confirm in the dialog, and wait for the completed run. Choose **View history**, select a run to inspect **Run timeline**, and choose **Use task again** to populate a new draft. Under **Calibration**, create and inspect a simulated batch. Its samples and validations apply only to the simulation.
 
-![Software simulation waiting for scene reset](docs/images/simulation-reset.png)
-
-*Software-only simulation with a waiting operator decision.*
-
-![Software simulation history](docs/images/simulation-history.png)
-
 Stop both Python processes with Ctrl+C. All remaining sections assume the real operator console unless stated otherwise.
 
 ## 1. Prepare the experiment
