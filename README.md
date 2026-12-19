@@ -14,7 +14,7 @@ This is the ARX X5 deployment of RoboL2L. Use Studio to run a code-as-policy exp
 
 1. **Get the code.** Clone the [deployment repository](https://github.com/DA-zkc/RoboL2L_ARX), or extract the [verified release archive](docs/ubuntu-preflight.md#1-check-the-release-before-installing-dependencies). Record the commit or archive digest.
 2. **Set up your workcell.** Follow the [installation and commissioning guide](docs/install-and-reproduce.md). Use your own accepted calibration and starting target; the example configuration is not a live station.
-3. **Open Studio** from the commissioned checkout: `bash scripts/start-studio.sh`. Open the [local launcher](http://127.0.0.1:8772/) and follow [Run the first experiment](docs/reproduce.md) to set the task and Meta condition, review the run and export an evidence ZIP.
+3. **Open Studio** from the commissioned checkout: `bash scripts/start-studio.sh`. Open the [local launcher](http://127.0.0.1:8772/) and follow [Run the first experiment](TUTORIAL.md) to set the task and Meta condition, review the run and export an evidence ZIP.
 
 ## Reference
 

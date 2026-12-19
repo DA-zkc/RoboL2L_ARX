@@ -1,6 +1,6 @@
 # ARX Studio operator reference
 
-Start with [Run the first experiment](reproduce.md). This reference covers detailed workspace operations, attempt accounting, manual intervention and recovery. Physical commands require an accepted local workcell, a qualified operator and the site's approved procedures. The software preview has no control authority.
+Start with [Run the first experiment](../TUTORIAL.md). This reference covers detailed workspace operations, attempt accounting, manual intervention and recovery. Physical commands require an accepted local workcell, a qualified operator and the site's approved procedures. The software preview has no control authority.
 
 ## 0. Try Studio offline
 

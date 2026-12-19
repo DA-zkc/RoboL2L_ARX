@@ -12,4 +12,4 @@ Record the exact software commit or release digest for the run. The [maintenance
 4. Complete [local review and activation](workcell.md) using the [calibration workflow](calibration.md) for a new camera mount or changed geometry. Collect varied ChArUco poses on both sides, retain the holdout results, and record the active calibration ID. The launcher is ready for a first experiment when both arm identities and fresh feedback, all three color/depth camera roles, the stop channel and the saved start target have been checked.
 
 
-Next: [Run the first experiment](reproduce.md).
+Next: [Run the first experiment](../TUTORIAL.md).
